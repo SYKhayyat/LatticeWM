@@ -2829,3 +2829,41 @@ And two of the project's own tripwires fired before a human noticed anything: th
 policy-generic ceiling in ~tests/test-surface.lisp~, and gate 12 on four documents
 whose prose had gone stale in the same commit. That is the machinery working as
 designed, and it is the first time it has stopped a change rather than recorded one.
+
+
+* Proposal: searchable launcher module (2026-09-25)
+:PROPERTIES:
+:CUSTOM_ID: launcher-proposal
+:END:
+
+The next extension proposal is a searchable launcher for the running LatticeWM
+image. This is not a second window manager, a second daemon, or a replacement for
+=M-x=. It is a source-and-action layer over the minibuffer and command machinery
+that LatticeWM already ships. The rationale and acceptance criteria are in
+[[https://github.com/SYKhayyat/LatticeWM/issues/97][issue #97]] and the local
+issue draft is [[file:../issues/005-searchable-launcher.md][issues/005-searchable-launcher.md]].
+
+The proposed first module is named ~launcher~ and lives outside =~src/=. It
+registers candidates from XDG desktop entries, executables in =$PATH=, projects
+from the existing =~projects~ extension, arithmetic, and user-defined Lisp actions.
+A candidate carries a title, optional subtitle, source, stable identity, and an
+action. Selecting it executes the action in the live image; errors are reported
+through the existing notification path and do not terminate the session.
+
+The first implementation should use the existing minibuffer rather than introduce
+another prompt or renderer. Matching and ranking are documented generic functions
+and may be replaced or specialised. Initial ranking is configurable fuzzy
+subsequence matching with prefix, substring, tie-break, and optional frecency terms.
+The module must compose with =~projects~ and must not own project state.
+
+The first version explicitly excludes a second daemon, a native X11/Wayland
+renderer, a network search provider, an out-of-process plugin protocol, and a
+replacement for the existing command palette. These are possible later adapters,
+not prerequisites for proving that a searchable action surface belongs in the
+LatticeWM extension model.
+
+Before implementation, answer the open design questions in issue #97: whether to
+reuse the existing minibuffer directly, whether frecency persistence belongs in
+the first version, which clipboard backend to use, whether the extension belongs
+in this repository or the planned =~latticewm-contrib~ repository, and how desktop
+commands should be represented without silently invoking an untrusted shell string.
