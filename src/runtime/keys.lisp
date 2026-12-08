@@ -103,7 +103,15 @@ because a half-entered chord that silently ran a global binding is the single
 most confusing thing a keymap can do."
   (when (and (p:keys-suspended-p) (not (equal key (p:way-back-key))))
     (return-from handle-key nil))
-  (let ((policy (p:current-policy)))
+  (let ((policy (p:current-policy))
+        ;; #160: the chord, for the command log.  Inside a submap the second
+        ;; key alone says nothing, so it is logged after the submap's name.
+        (*command-source*
+          (list :key (if *pending-keymap*
+                         (format nil "~a ~a"
+                                 (or (keymap-name *pending-keymap*) "submap")
+                                 (key-to-string key))
+                         (key-to-string key)))))
     (cond
       ;; The help overlay is dismissed by anything, including the key that
       ;; opened it.  A help screen you have to remember how to close is a help
@@ -163,4 +171,7 @@ typing-in-an-empty-pane, which is what gives the empty pane something to be."
             (character (when (<= #x20 keysym #x7e) (code-char keysym)))
             (command (guarded "key-unbound"
                        (p:key-unbound policy *world* (or character keysym)))))
-       (when command (run-command command) t)))))
+       (when command
+         (let ((*command-source* (list :empty-pane (or character keysym))))
+           (run-command command))
+         t)))))

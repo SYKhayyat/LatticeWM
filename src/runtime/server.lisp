@@ -453,6 +453,10 @@ command or event is being handled — see P:*SEAT*, which is what every caller
 inside a key press gets without saying anything)."
   (and *world* (c:world-cursor *world* seat)))
 
+;; The command log (#160) asks for the cursor before and after every command,
+;; and the policy layer that keeps the log has no world to ask.
+(setf *command-cursor-function* 'current-path)
+
 (defun current-node (&optional (path (current-path)))
   "The node the cursor is on."
   (and *world* (c:resolve-path (c:world-root *world*) path)))

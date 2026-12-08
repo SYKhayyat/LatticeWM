@@ -195,7 +195,8 @@ here.  A compositor without the protocol plans nothing and is told so once."
   (run-hooks :gesture-start plan)
   (logmsg :debug "gesture fired: ~d finger~:p -> ~a"
           (getf plan :fingers) (getf plan :command))
-  (run-command (getf plan :command))
+  (let ((*command-source* (list :gesture (getf plan :fingers))))
+    (run-command (getf plan :command)))
   (after-command))
 
 ;;; ------------------------------------------------------------- the commands

@@ -282,7 +282,8 @@ GUARDED because this runs during an unwind that is already in progress.  A
 second failure there is not information the user typed a form to get, and a
 cleanup that signals would replace a useful answer with an unhelpful one."
   (lambda ()
-    (let ((*package* (find-package '#:latticewm/user)))
+    (let ((*package* (find-package '#:latticewm/user))
+          (*command-source* :socket))
       (unwind-protect (eval form)
         (guarded "pushing the consequences of a form"
           (after-command))))))

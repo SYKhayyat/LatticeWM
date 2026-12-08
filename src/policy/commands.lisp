@@ -180,16 +180,83 @@ returns nothing.  This is the third shape, and there is exactly one of it."
   (setf *command-wrappers* (remove function *command-wrappers*))
   nil)
 
+(defvar *command-source* :lisp
+  "Where the command now being run came from, for the command log (#160).
+
+:LISP (a REPL, a configuration file, a timer) unless a caller says otherwise.
+The callers that know better bind it: a key press binds (:KEY \"s-f\"), a
+character typed into an empty pane binds (:EMPTY-PANE #\\x), a gesture binds
+(:GESTURE FINGERS), M-x binds :PROMPT, the control socket binds :SOCKET, and
+tools/replay.lisp binds :REPLAY.  A dynamic variable rather than an argument,
+because every one of those reaches RUN-COMMAND through code that has no reason
+to know it is being logged.")
+
+(defvar *command-cursor-function* nil
+  "A function of no arguments answering where the cursor is, or NIL.
+
+The policy layer has no world to ask, so the runtime installs this when it
+loads.  The command log calls it before and after every command.")
+
+(defvar *command-depth* 0
+  "How many RUN-COMMANDs are on the stack around the current one.
+
+Zero for a command a person (or a script) asked for; one or more for a command
+another command ran.  The log keeps both and a replay runs only depth zero,
+because replaying `repeat' and then also the command it repeated would run it
+twice.")
+
+(defun log-command (name arguments before after)
+  "One :DEBUG line saying that NAME ran with ARGUMENTS, and where it came from.
+
+THE LINE IS A READABLE PLIST AFTER THE WORD `command', so that tools/replay.lisp
+can take a log a person produced on bare metal and drive a headless session
+through the same sequence.  Arguments are printed with ~S; one that cannot be
+read back (a window object, say) is written as what it is and a replay reports
+the entry as skipped rather than guessing.
+
+One line, whatever the printer was set to: the pretty printer breaks a long
+plist across lines, and a reader that takes the log a line at a time would then
+see half a form."
+  (when (and *log-level*
+             (<= (getf +log-levels+ *log-level* 1) (getf +log-levels+ :debug)))
+    (let ((plist (list :name name :args arguments :source *command-source*
+                       :depth *command-depth* :before before :after after)))
+      (logmsg :debug "command ~a"
+              (let ((*print-pretty* nil) (*print-length* nil)
+                    (*print-level* nil) (*print-readably* nil)
+                    (*print-circle* nil) (*package* (find-package '#:cl-user)))
+                (prin1-to-string plist))))))
+
+(defun command-cursor ()
+  "Where the cursor is now, for the log.  NIL when nothing can say."
+  (and *command-cursor-function*
+       (ignore-errors (funcall *command-cursor-function*))))
+
 (defun run-command (name &rest arguments)
   "Look NAME up and run it with ARGUMENTS.
 
 An unknown command logs and returns NIL rather than signalling: commands come
 from key bindings and from configuration files, where a typo should produce a
-message and a working window manager rather than a broken session."
+message and a working window manager rather than a broken session.
+
+Every command that runs is logged at :DEBUG, with its source and the cursor
+before and after (#160): `what did I press before it went wrong' needs an
+answer, and the log of effects alone cannot give one."
   (let ((command (find-command name)))
     (cond
       ((null command) (logmsg :warn "no such command: ~a" name) nil)
       (t
+       (let ((before (command-cursor))
+             (depth *command-depth*))
+         (multiple-value-prog1
+             (let ((*command-depth* (1+ depth)))
+               (apply #'run-found-command command arguments))
+           (let ((*command-depth* depth))
+             (log-command (command-name command) arguments before
+                          (command-cursor)))))))))
+
+(defun run-found-command (command &rest arguments)
+  "RUN-COMMAND's body, once NAME has been found: wrappers, guard, repeat."
        (let ((string (command-name command))
              ;; Decide repeatability up front (it may only look at the command
              ;; and its arguments) but do not *commit* the repeat target yet.
@@ -215,7 +282,7 @@ message and a working window manager rather than a broken session."
              ;; an action that never happened.  A command is the repeat target
              ;; only once it has actually run to completion and unvetoed.
              (when (and repeatable ran)
-               (setf *last-command* (cons string arguments))))))))))
+               (setf *last-command* (cons string arguments)))))))
 
 ;;; -------------------------------------------------- interactive arguments
 ;;;

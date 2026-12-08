@@ -829,6 +829,11 @@ are what a person means by the arrangement, and both are copy-stable."
           +emitted-properties+))
 
 ;;; ==================================================================== the run
+;;;
+;;; THE NEXT FORM IS A MARKER.  tools/session.lisp (replay, sequences) evaluates
+;;; this file up to it and no further, so everything above is the fixture and
+;;; everything below is integration's own checks.  Keep it the first form of
+;;; the run, and keep the fixture above it.
 
 (setf *river* (start-river))
 

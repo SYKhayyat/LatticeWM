@@ -1,0 +1,58 @@
+# `make sequences' with a seed nobody chose, every night (#167).
+#
+# check.yml runs the sequences on the fixed seed, 167, so a push is judged
+# against the same 24 sequences every time, and a red run is about the diff.
+# That makes it a regression test.  It does not go looking for anything new.
+# This job does: a new seed each night, and more and longer sequences than a
+# push can afford to wait for.
+#
+# A failure here is one of two things.  It is a new bug, whose shrunk sequence
+# is in the build/sequences artifact.  File it, then add it to *expected* in
+# tools/sequences.lisp, so the fixed seed's run keeps it from coming back.  Or
+# it is an expected failure that stopped failing, which means a fix landed and
+# its *expected* line has to go.  To run the same thing locally:
+#
+#   nix-shell --run 'make sequences SEED=<the seed in the log> SEQUENCES=60 STEPS=20'
+
+name: nightly
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'seed (empty for a random one)'
+        required: false
+
+jobs:
+  sequences:
+    name: random command sequences under headless river
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v27
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/common-lisp
+          key: fasl-nix-${{ hashFiles('**/*.lisp', '**/*.asd', 'flake.lock') }}
+          restore-keys: fasl-nix-
+      - name: make sequences
+        env:
+          SEED_INPUT: ${{ github.event.inputs.seed }}
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          seed="${SEED_INPUT:-$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')}"
+          echo "seed $seed"
+          nix-shell --run "make build sequences SEED=$seed SEQUENCES=60 STEPS=20 REQUIRE_INTEGRATION=1"
+      - name: keep the shrunk sequences
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sequences-${{ github.run_id }}
+          path: build/sequences/

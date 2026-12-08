@@ -8,6 +8,9 @@
 #   make             build and run the gates
 #   make test        the unit suite
 #   make integration a real river, headless, driven as a client
+#   make sequences   random command sequences under headless river, rules
+#                    checked after every step (#167); SEED= and STEPS= to vary
+#   make replay LOG= drive headless river through a :debug log's commands (#160)
 #   make check       all of the above -- what CI runs, and what to run before
 #                    pushing.  Fails rather than skips when river or a terminal
 #                    emulator is missing; REQUIRE_INTEGRATION=0 to forgive that
@@ -69,7 +72,8 @@ endif
 RUN         := $(REGISTRY) LATTICEWM_ROOT="$(CURDIR)" $(LISP) --noinform --non-interactive \
                  --load tools/prelude.lisp
 
-.PHONY: all deps toolchain build gates test integration check image image-fast \
+.PHONY: all deps toolchain build gates test integration sequences replay check \
+        image image-fast \
         release bench run run-bare surface surface-check config install install-check \
         revendor-check \
         uninstall dist clean distclean help
@@ -140,6 +144,31 @@ integration: toolchain
 	@LATTICEWM_REQUIRE_INTEGRATION="$(REQUIRE_INTEGRATION)" \
 	  $(RUN) --load tools/integration.lisp
 
+# RANDOM COMMANDS, CHECKED AFTER EVERY ONE (#167).  The bare-metal session of
+# 2026-12-07 found three layout bugs in minutes that 3,500 unit checks and the
+# whole integration run had not, because every one of them needed an *order*
+# nobody had written down.  This writes the orders down at random, checks the
+# invariants after each step, shrinks a failure to the fewest steps that still
+# fail, and prints it as command log lines that `make replay' runs.  `check'
+# uses a fixed seed so CI is reproducible; .github/workflows/nightly.yml uses a
+# fresh one every night.  Known bugs are expected failures keyed to their
+# issue, and one that stops failing fails the run, so the table cannot rot.
+SEED      ?=
+STEPS     ?=
+SEQUENCES ?=
+
+sequences: toolchain
+	@LATTICEWM_REQUIRE_INTEGRATION="$(REQUIRE_INTEGRATION)" \
+	  LATTICEWM_SEED="$(SEED)" LATTICEWM_STEPS="$(STEPS)" \
+	  LATTICEWM_SEQUENCES="$(SEQUENCES)" \
+	  $(RUN) --load tools/sequences.lisp
+
+# Replays the command lines of a log written at :debug (#160).
+LOG ?=
+
+replay: toolchain
+	@LOG="$(LOG)" $(RUN) --load tools/replay.lisp
+
 # What CI runs, and what to run before pushing.  It said "should run" from the
 # day the workflow landed until the day the workflow first passed, which is a
 # smaller distance than it sounds and was worth closing.
@@ -157,7 +186,7 @@ integration: toolchain
 # `make integration' for the forgiving version, or `make check
 # REQUIRE_INTEGRATION=0' if you want the old behaviour back and know why.
 check: REQUIRE_INTEGRATION = 1
-check: build gates test integration surface-check
+check: build gates test integration sequences surface-check
 
 # save-lisp-and-die does not cost live redefinition: the dumped core retains
 # the compiler, so SWANK connects and DEFMETHOD still works at runtime.  This

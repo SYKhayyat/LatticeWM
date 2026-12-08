@@ -347,6 +347,7 @@ You never edit this package.")
    #:command-arguments #:*commands* #:undocumented-commands
    #:*last-command* #:*not-repeatable*
    #:*command-wrappers* #:add-command-wrapper #:remove-command-wrapper
+   #:*command-source* #:*command-cursor-function*
    #:*seat*
    #:define-argument-type #:argument-type #:argument-type-name
    #:argument-type-prompt #:argument-type-candidates
@@ -533,6 +534,8 @@ You never edit this package.")
    #:*command-wrappers*
    #:add-command-wrapper
    #:remove-command-wrapper
+   #:*command-source*
+   #:*command-cursor-function*
    #:*seat*
    #:*last-command*
    #:*not-repeatable*

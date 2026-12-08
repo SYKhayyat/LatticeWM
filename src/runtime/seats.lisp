@@ -453,6 +453,6 @@ an application -- because the binding is not enabled then."
     (let ((command (guarded "key-unbound"
                      (p:key-unbound (p:current-policy) *world* character))))
       (when command
-        (logmsg :debug "empty pane: ~a -> ~a" character command)
-        (run-command command)
+        (let ((*command-source* (list :empty-pane character)))
+          (run-command command))
         (after-command)))))

@@ -336,6 +336,63 @@ it has a writable state directory."
     (is (null p::*command-wrappers*)
         "removing every wrapper empties the list rather than leaving a stub")))
 
+;;; ---------------------------------------------- every command, in the log
+;;;
+;;; #160.  The log line is what `make replay' reads back, so the test pins the
+;;; shape it reads: a plist after "command ", with the source the caller bound,
+;;; the depth, and the cursor on either side.
+
+(p:defcommand command-that-runs-another-for-test ()
+  "Runs COMMAND-FOR-WRAPPER-TEST, so that one keypress logs two lines."
+  (p:run-command "command-for-wrapper-test"))
+
+(defun command-lines (text)
+  "The plists of TEXT's command log lines, oldest first."
+  (let ((marker "[debug] command "))
+    (with-input-from-string (in text)
+      (loop for line = (read-line in nil)
+            while line
+            for at = (search marker line)
+            when at
+              collect (let ((*read-eval* nil))
+                        (read-from-string line t nil
+                                          :start (+ at (length marker))))))))
+
+(test every-command-is-logged-with-its-source-and-cursor
+  (let* ((cursor 0)
+         (p:*command-cursor-function* (lambda () (list :at (incf cursor))))
+         (text (let ((p:*log-file* nil)
+                     (p:*log-to-stderr* t)
+                     (p:*log-level* :debug)
+                     (p:*log-stream* (make-string-output-stream))
+                     (*wrapper-marks* '()))
+                 (let ((p:*command-source* (list :key "s-x")))
+                   (p:run-command "command-that-runs-another-for-test"))
+                 (get-output-stream-string p:*log-stream*)))
+         (lines (command-lines text)))
+    (is (= 2 (length lines)) "the outer command and the one it ran: ~s" text)
+    (destructuring-bind (inner outer) lines
+      (is (string= "command-that-runs-another-for-test" (getf outer :name)))
+      (is (equal '(:key "s-x") (getf outer :source))
+          "the chord the caller bound is what the line says")
+      (is (= 0 (getf outer :depth)) "the keypress's own command is depth 0")
+      (is (= 1 (getf inner :depth))
+          "and the one it ran is marked, so replay does not run it twice")
+      (is (equal '(:at 1) (getf outer :before))
+          "the cursor is read before the command runs")
+      (is (equal '(:at 4) (getf outer :after))
+          "and again after everything it ran has finished"))))
+
+(test an-unknown-command-logs-no-command-line
+  (let ((text (let ((p:*log-file* nil)
+                    (p:*log-to-stderr* t)
+                    (p:*log-level* :debug)
+                    (p:*log-stream* (make-string-output-stream)))
+                (p:run-command "no-command-has-this-name-for-test")
+                (get-output-stream-string p:*log-stream*))))
+    (is (null (command-lines text))
+        "a name that ran nothing must not replay as if it had")))
+
 (test removing-a-wrapper-that-was-never-added-is-not-an-error
   ;; It is called from a REPL, by somebody whose wrapper has just wedged their
   ;; session, who does not remember whether the ADD took.  Signalling there

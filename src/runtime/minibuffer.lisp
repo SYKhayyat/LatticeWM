@@ -651,7 +651,8 @@ This is what makes the command registry a user interface rather than an
 implementation detail.  Before it existed, M-x could reach the commands taking
 no arguments and told you to open a REPL for the rest — which is a reasonable
 thing to say to a Lisp programmer and no answer at all to anybody else."
-  (let ((arguments (command-arguments command)))
+  (let ((arguments (command-arguments command))
+        (*command-source* :prompt))
     (cond
       ((null arguments) (run-command (command-name command)) (after-command))
       ((not (command-interactive-p command))
@@ -659,7 +660,10 @@ thing to say to a Lisp programmer and no answer at all to anybody else."
                (command-name command) (command-lambda-list command)))
       (t (read-arguments command arguments
                          (lambda (values)
-                           (apply #'run-command (command-name command) values)
+                           ;; Bound again: the answer arrives keys later, long
+                           ;; after the binding above has gone.
+                           (let ((*command-source* :prompt))
+                             (apply #'run-command (command-name command) values))
                            (after-command)))))))
 
 ;;; ==================================================================
