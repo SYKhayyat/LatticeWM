@@ -211,6 +211,15 @@ rather than fixed here.
 - [x] #99 a form that times out waiting for the WM thread still runs later. (Low)
 - [x] #100 --eval silently ignores everything after the first form on a line. (Low)
 
+## Phase 1.5 — Correctness: what running commands in sequence finds
+
+Wrong answers that no single-feature test reaches, found by `make sequences`
+(#167) on its own.  Each one is an expected failure in `tools/sequences.lisp`'s
+`*expected*`, keyed to its issue.  That keeps CI green while the bug is open, and
+turns it red the day the bug stops reproducing, so the fix has to take the line out.
+- [ ] #169 after `lattice:disable`, directional `focus` signals: the plane stays in the tree and the conventional policy has no `step-address` for a grid. The resolving test is enable, disable, then motion in four directions with no signal.
+- [ ] #170 launcher exports none of `enable`/`disable`/`enabled-p`, and its `disable` throws away `*extra-sources*` for good; the lattice has no `enabled-p`. The resolving test is gate 25 passing for both, with their entries gone from `*contract-expected*`.
+
 ## Phase 2 — Closed module work (verify, already shipped)
 - [x] #21 — duplicate of #10: named app-id-matched arrangements shipped as `save-layout`/`restore-layout` in `extensions/layout-persistence`.
 - [x] #22 — rules engine: `:app-id-glob`/`:title-glob`/`:parent-app-id`/`:priority` in `src/policy/lifecycle.lisp`, tests in `tests/test-lifecycle.lisp`.

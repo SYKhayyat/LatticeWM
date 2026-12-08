@@ -3168,7 +3168,8 @@ release procedure at the top of that file"
            (spelled '((16 . "sixteen") (17 . "seventeen") (18 . "eighteen")
                       (19 . "nineteen") (20 . "twenty") (21 . "twenty-one")
                       (22 . "twenty-two") (23 . "twenty-three")
-                      (24 . "twenty-four") (25 . "twenty-five")))
+                      (24 . "twenty-four") (25 . "twenty-five")
+                      (26 . "twenty-six")))
            (word (cdr (assoc total spelled)))
            ;; "Gate 14 is the one the other eighteen could not ask" is a claim
            ;; about the count too, and it is the count minus the gate doing the
@@ -3771,6 +3772,118 @@ against, and a cache built against a different one is dropped rather than
 loaded.  Nothing else notices: the compiler cannot see a stale fasl and the
 integration suite reports it as a protocol desync in an untouched section."
             (reverse problems)))))
+
+(banner 25 "every extension can be enabled, disabled and enabled again")
+;; #168.  Seven extensions (#165) could only be loaded and never switched off,
+;; and nothing noticed, because nothing asked.  Each new extension meets the
+;; contract in doc/EXTENDING.org only as far as its author remembers it.
+;;
+;; SO THIS RUNS THE CONTRACT AND DOES NOT JUST LOOK FOR THE NAMES.  Load, then
+;; ENABLE, ENABLED-P, DISABLE, ENABLED-P, and ENABLE once more.  After DISABLE
+;; the state the contract covers has to match what was there before ENABLE:
+;; the hooks, the command wrappers and the class of the policy in force.
+;;
+;; KNOWN FAILURES ARE LISTED BY ISSUE, AND A LISTED ONE THAT PASSES FAILS THE
+;; GATE.  Otherwise a fix would leave an entry here that excuses whatever
+;; breaks next.
+
+(defparameter *contract-expected*
+  '(("buffers" . 165) ("declared-sessions" . 165) ("grid" . 165)
+    ("kbd-overview" . 165) ("scrolling-columns" . 165) ("session-dump" . 165)
+    ("transient-rules" . 165)
+    ("launcher" . 170) ("lattice" . 170))
+  "System name -> the open issue that explains why it does not pass yet.")
+
+(defun contract-snapshot ()
+  (let ((hooks '()))
+    (maphash (lambda (name functions)
+               (when functions (push (cons name (copy-list functions)) hooks)))
+             (symbol-value (sym "latticewm/policy::*hooks*")))
+    (list :hooks (sort hooks #'string< :key (lambda (c) (symbol-name (car c))))
+          :command-wrappers (copy-list
+                             (symbol-value (sym "latticewm/policy::*command-wrappers*")))
+          :policy-class (class-name
+                         (class-of (funcall (sym "latticewm/policy:current-policy")))))))
+
+(defun contract-problems (package enable-arguments)
+  "What is wrong with PACKAGE's ENABLE/DISABLE/ENABLED-P, as a list of strings."
+  (flet ((exported (name)
+           (multiple-value-bind (symbol status) (find-symbol name package)
+             (and (eq status :external) (fboundp symbol) symbol))))
+    (let* ((names '("ENABLE" "DISABLE" "ENABLED-P"))
+           (functions (mapcar #'exported names))
+           (missing (loop for n in names for f in functions unless f collect n)))
+      (when missing
+        (return-from contract-problems
+          (list (format nil "does not export ~{~(~a~)~^, ~}" missing))))
+      (destructuring-bind (on off enabled-p) functions
+        ;; From the policy start-up installs, not whatever an earlier gate or
+        ;; load left in *POLICY*.  The first run of this gate began with
+        ;; master-stack already composed in, so its ENABLE did nothing and
+        ;; its DISABLE "failed" to put back a class it never took away.
+        (progv (list (sym "latticewm/policy:*policy*"))
+            (list (make-instance (sym "latticewm/policy:conventional-policy")))
+          (let ((before (contract-snapshot))
+                (problems '()))
+            (handler-case
+                (progn
+                  (apply on enable-arguments)
+                  (unless (funcall enabled-p)
+                    (push "enabled-p is false after enable" problems))
+                  (funcall off)
+                  (when (funcall enabled-p)
+                    (push "enabled-p is still true after disable" problems))
+                  (let ((after (contract-snapshot)))
+                    (loop for (key value) on before by #'cddr
+                          unless (equal value (getf after key))
+                            do (push (format nil "disable did not restore ~(~a~): ~s, then ~s"
+                                             key value (getf after key))
+                                     problems)))
+                  (apply on enable-arguments)
+                  (unless (funcall enabled-p)
+                    (push "enabled-p is false after enabling a second time" problems))
+                  (funcall off))
+              (error (condition)
+                (push (format nil "signalled: ~a" condition) problems)))
+            (nreverse problems)))))))
+
+(let ((results '()))
+  (dolist (directory (sort (directory (merge-pathnames "extensions/*/" *root*))
+                           #'string< :key #'namestring))
+    (let ((name (car (last (pathname-directory directory)))))
+      (when (probe-file (merge-pathnames (format nil "~a.asd" name) directory))
+        (push (cons name
+                    (handler-case
+                        (progn
+                          (handler-bind ((warning #'muffle-warning))
+                            (asdf:load-system name))
+                          (contract-problems (string-upcase name) '()))
+                      (error (condition)
+                        (list (format nil "does not load: ~a" condition)))))
+              results))))
+  ;; The lattice lives outside extensions/ and is switched on and off the same
+  ;; way, so the same contract holds for it.
+  (push (cons "lattice" (contract-problems "LATTICE" '(:cols 1 :rows 1 :keys nil)))
+        results)
+  (setf results (nreverse results))
+  (let ((passing 0))
+    (dolist (result results)
+      (destructuring-bind (name . problems) result
+        (let ((issue (cdr (assoc name *contract-expected* :test #'string=))))
+          (cond ((and problems issue)
+                 (format t "  ~a: expected failure (#~d): ~{~a~^; ~}~%"
+                         name issue problems))
+                (problems
+                 (fail 25 "~a: ~{~a~^; ~}" name problems))
+                (issue
+                 (fail 25 "~a passes now, but is still listed as failing (#~d).  ~
+If #~d fixed it, take it out of *CONTRACT-EXPECTED*." name issue issue))
+                (t (incf passing))))))
+    (dolist (entry *contract-expected*)
+      (unless (assoc (car entry) results :test #'string=)
+        (fail 25 "~a is listed in *CONTRACT-EXPECTED* (#~d) but no such system was checked"
+              (car entry) (cdr entry))))
+    (format t "  ~d of ~d systems meet the contract~%" passing (length results))))
 
 ;;; ---------------------------------------------------------------- verdict
 
