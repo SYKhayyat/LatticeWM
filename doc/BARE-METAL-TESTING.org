@@ -1,0 +1,231 @@
+#+TITLE: Testing LatticeWM on bare metal, with Claude driving
+#+STARTUP: showall
+
+The nested suite (=make check=) proves that the model is right.  It cannot
+prove what a person sees at a real console: overlays left on screen, focus
+landing somewhere invisible, a key that no longer does what the cheat sheet
+says.  The first bare-metal session (2026-12-07) found twelve such issues,
+#153 to #164, in about two hours, none of which the suite had caught.  This
+document is how to run the next sessions.
+
+* The method
+
+One rule makes it work: *Claude acts, the person reports what they see.*
+
+1. Claude runs one command through the control socket
+   (=./latticewm --eval '(form)'=).
+2. Claude says what *should* happen, in one or two lines.
+3. The person answers in a few words: "yes", "nothing", "black", "lines",
+   "lost", or how it felt.
+4. Claude compares that with the model (window rects, the cursor, fullscreen
+   flags, the saved tree), and then either moves on or digs.
+5. A mismatch that is clearly a bug is filed as an issue straight away, with
+   the evidence.  A mismatch that is still unclear is written down and
+   reproduced later.
+
+Don't delegate the driving to a cheaper model.  Each step is a tiny command,
+and the hard part is reading the answer: "it closed" turned out to mean "an
+overlay went away".
+
+When the person presses keys themselves, they say which keys before they
+press them.  The log does not record commands yet (#160), so a key nobody
+named is lost evidence.
+
+* Setup
+
+| Script         | What it does                                                                    |
+|----------------+---------------------------------------------------------------------------------|
+| =lattice-go=   | From a bare TTY: starts river + LatticeWM, logs to =~/latticewm-logs/=.         |
+|                | Extra arguments go to latticewm: =lattice-go --no-config --no-restore=.         |
+| =lattice-land= | Started by river: waits for the socket, opens foot running =lattice-back=.      |
+| =lattice-back= | Attaches to (or creates) tmux session =lattice= running Claude; detaches others. |
+
+Claude survives a WM crash because it runs inside tmux.  After a crash, run
+=lattice-back= from any terminal, or from the TTY.
+
+Before each session:
+- =nix-shell --run 'make check'= passes on the commit being tested.  Note the
+  sha at the top of the session's notes.
+- Decide whether to restore the last layout.  Restoring carries old trees and
+  viewports along (#157, #163); =--no-restore= gives a clean start.
+- The hardware log (=tools/hardware-check.lisp=, loaded by init.lisp) appends
+  to =~/latticewm-hardware.txt=.  It is skipped with =--no-config=.
+
+** Getting out (tell the person this first, every session)
+
+| Situation                        | Do                                                              |
+|----------------------------------+-----------------------------------------------------------------|
+| Lost, can't reach anything       | Press nothing; say "lost".  Claude restores state over the socket. |
+| Can't reach Claude's terminal    | Ctrl+Alt+F3, log in, =lattice-back=.                            |
+| Need the screen back now         | Shift+Super+Escape quits the WM; =lattice-go= starts it again.  |
+| Back to KDE                      | Quit the WM, then Ctrl+Alt+F1 (or F2).                          |
+
+Recovery forms Claude can run over the socket:
+- =(latticewm/runtime:relayout :force t)= redraws everything and clears stale
+  overlays (#155, #158).
+- =(latticewm/runtime::request-fullscreen w nil)= takes a stuck window out of
+  fullscreen (#162).
+- =(latticewm/policy::run-command "zoom-reset")=: any command, by name.
+
+** Evidence to capture for every finding
+
+- The model:
+  : (mapcar (lambda (w) (list (latticewm/core:window-title w)
+  :                           (latticewm/core:window-rect w)
+  :                           (latticewm/core:window-fullscreen-p w)))
+  :         (latticewm/runtime::all-windows))
+  plus =latticewm/core:world-cursor= and the policy class.
+- The saved tree: =~/.local/state/latticewm/state.lisp=.  Copy it at the
+  moment of the finding; it is rewritten every few seconds.
+- The WM log since the last step, without the =saved layout= and =keys bound=
+  lines.
+- The person's words, verbatim.
+- No screenshots unless the person offers one.  Asking is faster and does not
+  intrude.
+
+* Sessions
+
+Each session is about an hour.  Do them in order: a later session is only
+meaningful once the earlier layers are known good.  Re-run a session after
+any fix that touches its area.
+
+** Session 1: the core alone (=lattice-go --no-config --no-restore=)
+
+The conventional tiler, with no lattice and no extensions.  This is the
+baseline that every later finding is compared against.
+
+- [ ] Spawn: Super+Return, Super+O, Super+B.  Note which ones open, and where.
+- [ ] Split both ways (Super+D, Super+S).  Does the status line show which is
+      which?
+- [ ] Focus with Super+HJKL and arrows across 4+ panes, including at the
+      screen edges.
+- [ ] Move (Shift), swap (Alt), resize (Ctrl).  Every direction.
+- [ ] Equalize (Super+E).
+- [ ] Empty panes: close versus clear (Super+Q / Shift+Super+Q); the
+      "t e b f" hint shows; typing t spawns a terminal into the pane.
+- [ ] Fullscreen on, off; on, then close the window; on, then switch
+      workspace.
+- [ ] Minimize (Super+M), and get the window back.
+- [ ] Workspaces: Super+1..0, PageUp/PageDown, Super+N; send a window
+      across and back.
+- [ ] Floats: make one, drag it, Super+grave to focus floats, anchor one.
+- [ ] Mouse: click-to-focus on every kind of pane; count the misses (#158).
+- [ ] Undo and redo of each structural change above.
+- [ ] Help (Super+/), eval (Super+;), restart (Shift+Super+R): does the
+      layout survive the restart?
+- [ ] Watch the log: no =may only be sent during= warnings (#155).
+
+** Session 2: the lattice
+
+=lattice-go= with the usual init.lisp (lattice at 1x1), after #153, #154
+and #162 are fixed.
+
+- [ ] The startup viewport really is 1x1 (#157), on every workspace.
+- [ ] Focus within a cell stops at the edge; focus between cells skips empty
+      cells (#154).
+- [ ] Ctrl+Super resizes (#153), and the keys that were moved off it work
+      where they now live.
+- [ ] Zoom out, in, reset, and fit.  Each one with a fullscreen window
+      present (#162).
+- [ ] Pan with keys, and drag the plane with the mouse.
+- [ ] Move a pane to a neighbouring cell with the keyboard, and then by
+      dragging; each window appears exactly once afterwards (#163).
+- [ ] Split-cell, move-cell-contents, goto-named-cell (Super+p), tidy.
+- [ ] Coordinate overlay and map: labels in the right places, and nothing
+      left behind after they close (#155).
+- [ ] Preview (all workspaces) and peek: click a panel, and dismiss with any
+      key.
+- [ ] Leave a cell empty, walk away, come back: is it dropped
+      (=*tidy-on-leave*=)?
+- [ ] Restart with the lattice on, then reboot-style: quit and =lattice-go=
+      again.
+
+** Session 3: each extension alone
+
+Start each one from the lattice baseline.  Enable it live over the socket,
+use it for a few minutes, and disable it live.  Pass/fail:
+- enabling changes only what the extension is about;
+- the policy class shows it *composed* (for example
+  =MASTER-STACK-OVER-LATTICE-POLICY=), not replaced (#156);
+- disabling gives back exactly the behaviour before it, and the tree is
+  unchanged.
+
+Enable/disable (16):
+
+| Extension           | Try                                                     |
+|---------------------+---------------------------------------------------------|
+| master-stack        | 1, 2, 5 windows in a cell; with nested splits (#164)    |
+| floating-only       | everything floats; tiling returns on disable (#156)     |
+| tabs                | tab bar, cycle, close a tab                             |
+| nested-cells        | a cell inside a cell; focus in and out                  |
+| focus-follows-mouse | move across panes, floats, empty cells                  |
+| launcher            | open, search, launch, cancel                            |
+| keyboard-macros     | record, replay, replay across cells                     |
+| command-journal     | start, do things, stop, replay, save                    |
+| window-rules        | a rule for foot; spawn and check where it lands         |
+| rules-as-methods    | same rule as a method; it wins or loses as documented   |
+| layout-persistence  | save, wreck the layout, restore                         |
+| window-restarts     | kill a client; does it come back where it was           |
+| auto-respawn        | kill a respawned program; does it respawn               |
+| projects            | open a project; its layout and programs appear          |
+| idle-lock           | short timeout; it locks, and it unlocks                 |
+| thumbnails          | thumbnails in the preview; cost while idle (#161)       |
+
+The lattice itself is on the same footing: =(lattice:disable)= gives back the
+conventional tiler with every window still there, and =(lattice:enable :cols 1
+:rows 1)= puts it back.  Round-trip it with windows in several cells, and with
+an extension composed over it.
+
+Load-only today (7): buffers, declared-sessions, grid, kbd-overview,
+scrolling-columns, session-dump, transient-rules.  These have no disable,
+which breaks the contract (#165).  Until #165 is fixed, load each one with
+=(asdf:load-system "name")=, use it, and restart the WM before the next.
+Once it is fixed, they join the table above.
+
+** Session 4: extensions together
+
+Pairs that compete for the same thing, each enabled in *both orders* and
+disabled in *both orders*:
+
+- Layout: master-stack × floating-only × tabs × nested-cells, and with
+  scrolling-columns and grid loaded.
+- Rules: window-rules × rules-as-methods × transient-rules: who wins for one
+  window?
+- Focus: focus-follows-mouse × tabs, × nested-cells, × the lattice's empty
+  cells.
+- State: layout-persistence × window-restarts × projects × the core's own
+  restore: three different answers to "where does this window go after a
+  restart?"
+- Recording: keyboard-macros × command-journal, recording at the same time.
+
+Then the person's real setup: everything they would actually run, for a full
+working hour, noting every surprise.
+
+** Session 5: the hardware
+
+- [ ] An external monitor plugged in, unplugged, and plugged in while a
+      window is fullscreen.
+- [ ] Lid close (PowerDevil does nothing on lid close here; check the WM does
+      not either).
+- [ ] Suspend and resume, with windows on the lattice.
+- [ ] Input devices: names show up in the log (#159); touchpad tap and
+      scroll; per-device settings.
+- [ ] Keyboard layout switching, if used.
+- [ ] Brightness and volume keys: does anything eat them?
+
+* Turning findings into fixes
+
+Each issue gets a test before its fix: unit-level if the model is wrong, an
+integration section (nested river) if only the protocol shows it.  A finding
+counts as fixed when the test fails without the fix, passes with it, and the
+bare-metal step that found it passes when re-run.  Some issues need
+invariants that apply everywhere rather than single tests: one leaf per
+window (#163), and every core command still bound after every extension
+enables (#153).  Those are the cheapest way to catch the next bug of the
+same kind.
+
+* Session log
+
+| Date       | Commit | Session            | Found                                          |
+|------------+--------+--------------------+------------------------------------------------|
+| 2026-12-07 | v0.3.0 | first contact, ad hoc | #153–#165 |
