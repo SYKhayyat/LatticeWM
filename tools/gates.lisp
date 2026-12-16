@@ -1793,7 +1793,15 @@ with."
           "names nothing the program owns, so it cannot be false"))))
 
 (defparameter *working-documents*
-    '("PLAN.md" "AI_ISSUE_ROUTING.md" "CONTRIBUTING.md")
+    '("PLAN.md" "AI_ISSUE_ROUTING.md" "CONTRIBUTING.md"
+      ;; #166: the bare-metal session method.  Ruled `working' by the owner,
+      ;; and the ruling is arguable from the document itself: it is a set of
+      ;; steps a session follows at a real console, with `- [ ]` items that
+      ;; record what one session found and the next one still owes.  So it is
+      ;; not *current* -- an unchecked item is work left, not a false sentence
+      ;; about the program -- and it is not *historical*, because the next
+      ;; session edits it.  That is the definition this list was written for.
+      "doc/BARE-METAL-TESTING.org")
   "Documents about the work rather than about the program.
 
 SESSION DOCUMENTS: PLAN.md is the routing table AI_ISSUE_ROUTING.md tells every
