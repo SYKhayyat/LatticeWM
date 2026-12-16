@@ -29,6 +29,7 @@
            #:container #:hooks #:minibuffer #:ipc #:state #:tags #:verbs #:wire
            #:devices
            #:capture
+           #:pointer
            #:shares
            #:states
            #:boundaries #:pixels #:versions #:wait-until
@@ -111,6 +112,18 @@ name.  Two of these checks are about what the feature must NOT do -- a follower
 may not add a second layout entry, and the workspace invariant must still move
 a stranger off a shared index -- and those are the ones that keep the
 exception the feature needs from becoming the collapse it replaced.")
+
+(def-suite pointer :in model
+  :description "The drag, from button down to button up -- the fifth door into
+the layout and the only one a mouse has.  River's op_delta is CUMULATIVE, so the
+operation remembers the rectangle it started from and every test here is about
+that remembering rather than about the arithmetic (which test-registry asks
+separately): a repeated delta moves nothing twice, one drag is one undo step
+recorded at the button rather than per motion event, a policy can claim the press
+and then no drag starts at all, and a seat that is not the default keeps its own
+cursor.  The protocol half -- op_start_pointer and op_end through DEFER-TO-MANAGE
+-- is integration-tier, because a deferred thunk only runs inside a manage
+sequence.")
 
 (def-suite stacking :in model
   :description "RAISE, LOWER and PIN (#13).  Tiled windows do not overlap, so

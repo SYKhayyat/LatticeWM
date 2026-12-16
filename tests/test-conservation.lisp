@@ -453,3 +453,74 @@ idiom — and it must not disturb what is already there."
           (check-every-window-is-placed-once
            world (conservation-placements policy world)
            (format nil "after a ~a split" axis)))))))
+
+(defun placed-windows (placements)
+  "The windows PLACEMENTS puts on screen, in order, duplicates and all.
+
+The same reading CHECK-EVERY-WINDOW-IS-PLACED-ONCE makes -- a placement is
+(NODE PATH RECT VISIBLE), so a window is on screen when its placement is a
+visible leaf holding one -- but as a list rather than as assertions, for the one
+test that needs to ask how many times a particular window is there."
+  (loop for placement in placements
+        for node = (first placement)
+        for visible = (fourth placement)
+        when (and visible (typep node 'c:leaf) (c:leaf-window node))
+          collect (c:leaf-window node)))
+
+(test putting-a-window-away-and-bringing-it-back-conserves-the-screen
+  "MINIMIZE takes a window out of the tree and RESTORE puts it back, and both
+are conservation questions: a window that is away must not be placed, and one
+that comes back must be placed exactly once.
+
+WHY THIS IS NOT IN THE WALK.  The walk drives verbs that rearrange what is on
+screen; minimize is the one that takes something off it, so it needs an
+invariant of its own -- the multiset is the *mapped* windows, not every window
+the world knows about.  A restore that put a second copy in the tree is the
+failure this asks about, and it is the one #163 looked like from the outside."
+  (let ((policy (policy))
+        (world (conservation-world)))
+    (with-a-driveable-world (policy world)
+      (p:on-window-open policy world (win "a"))
+      (p:on-window-open policy world (win "b"))
+      (p:on-window-open policy world (win "c"))
+      (let* ((windows (conservation-windows world))
+             (first-window (first windows)))
+        (is (= 3 (length windows)) "three windows are on screen to begin with")
+        (r::minimize-window first-window)
+        (let* ((placements (conservation-placements policy world))
+               (on-screen (placed-windows placements)))
+          (is (= 2 (length on-screen))
+              "a window that is away is not laid out: ~s" on-screen)
+          (is-false (member first-window on-screen :test #'eq)
+                    "and it is not among them")
+          (is-false (c:leaf-holding (c:world-root world) first-window)
+                    "and the tree does not hold it anywhere: away means out of the layout")
+          (is-true (c:window-home-path first-window)
+                   "the place it came from is remembered, so restore has somewhere to go")
+          (check-a-container-tiles policy (c:world-root world)
+                                   (conservation-output-rect world)
+                                   "with one window away")
+          (check-every-window-is-placed-once world placements
+                                             "with one window away")
+          (check-focus-is-a-place policy world "with one window away"))
+        (r::restore-window first-window)
+        (let* ((placements (conservation-placements policy world))
+               (on-screen (placed-windows placements)))
+          (is (= 3 (length on-screen)) "bringing it back lays out three again")
+          (is (= 1 (count first-window on-screen :test #'eq))
+              "the restored window is in exactly one place, not two")
+          (is (= 1 (count first-window (conservation-windows world) :test #'eq))
+              "and the tree mentions it once")
+          ;; WHERE it comes back is the policy's business -- ON-RESTORE's own
+          ;; docstring promises the slot it left *when that slot still exists*,
+          ;; and taking a leaf out of a split of three renumbers its siblings,
+          ;; so the old path may name a different pane.  What is not policy's
+          ;; business is that the cursor ends up on it, because a window brought
+          ;; back somewhere the cursor is not is a window the user cannot see.
+          (is (eq first-window (c:world-window-at world (c:world-cursor world)))
+              "the cursor is standing on the window that came back")
+          (check-a-container-tiles policy (c:world-root world)
+                                   (conservation-output-rect world)
+                                   "after the restore")
+          (check-every-window-is-placed-once world placements "after the restore")
+          (check-focus-is-a-place policy world "after the restore"))))))

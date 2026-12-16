@@ -280,3 +280,63 @@ the arithmetic the next frame gets."
           (is-true (not (equal widths-before widths-after))
                    "and the new policy's gaps are in the frame: ~s vs ~s"
                    widths-before widths-after))))))
+
+(test a-window-opened-after-a-swap-is-answered-by-the-new-policy
+  "A window that arrives AFTER the object changed is the case the swap tests
+above cannot see: they open their windows first, so every window they lay out
+was placed by the policy that has since been replaced.
+
+This asks the two questions that makes different.  ON-WINDOW-OPEN is the new
+policy's answer (so the window lands where the new layout says, not where the
+old one would have), and LAYOUT-NODE places it (so a policy that answers
+questions about windows it has seen and not about the one that just arrived is
+caught).  The invariants are the conservation ones, because a window opened into
+a world laid out by a different class is exactly the situation where a policy
+hands back a children list that leaves it out."
+  (let ((first-policy (policy))
+        (second-policy (make-instance 'a-tall-policy))
+        (world (conservation-world)))
+    (let ((r:*world* world) (p:*policy* first-policy) (p:*seat* nil)
+          (r:*server* nil))
+      (p:on-window-open first-policy world (win "a"))
+      (p:on-window-open first-policy world (win "b"))
+      (setf p:*policy* second-policy)
+      ;; The window the swap tests never had: it arrives after the change.
+      (let ((late (win "late")))
+        (p:on-window-open second-policy world late)
+        (is-true (c:leaf-holding (c:world-root world) late)
+                 "the window the new policy was asked to open is in the tree")
+        (let ((placements (p:layout-node second-policy (c:world-root world)
+                                         (c:make-rect 0 0 1000 800))))
+          (is (= 1 (count late
+                          (loop for placement in placements
+                                for node = (first placement)
+                                when (and (fourth placement)
+                                          (typep node 'c:leaf))
+                                  collect (c:leaf-window node))
+                          :test #'eq))
+              "and is placed exactly once, not zero times and not twice")
+          (check-every-window-is-placed-once
+           world placements "after a window arrived post-swap")
+          (check-focus-is-a-place second-policy world
+                                  "after a window arrived post-swap"))
+        ;; The new policy's gap is in the frame of the window it was asked
+        ;; about -- so this cannot pass with the old policy still answering.
+        (let* ((split (find-if (lambda (node) (typep node 'c:split))
+                               (mapcar #'first
+                                       (p:layout-node second-policy
+                                                      (c:world-root world)
+                                                      (c:make-rect 0 0 1000 800)))))
+               (rect (c:make-rect 0 0 1000 800)))
+          (is-true split "the three windows share a split")
+          (when split
+            (let* ((children (p:layout-children second-policy split rect))
+                   (spent (* (p:gaps second-policy split)
+                             (1- (length children))))
+                   (total (reduce #'+ children
+                                  :key (lambda (entry)
+                                         (* (c:rect-w (cdr entry))
+                                            (c:rect-h (cdr entry)))))))
+              (is (= (- (* 1000 800) (* spent 800)) total)
+                  "and the gaps between them are the NEW policy's, not the old ~
+                   one's: ~d children spending ~d" (length children) spent))))))))

@@ -248,6 +248,11 @@ written beside it) is not checked against the state it ended in; `make replay`
 drives the commands and has no opinion about the result.  Filed by the same
 audit; needs a compositor and a decision about the snapshot's format.
 
+- [ ] #173 gate 1 is red on a cold FASL cache under the pinned nix shell and green on the
+next run: six `ON-PACKAGE-VARIANCE` warnings from compile-then-load.  Found while running
+`make check` in the project's own shell; the classifier is a function, so the resolving
+test is a unit check over it rather than a build.
+
 ## Phase 3 — Module roadmap (Info, order by dependency)
 - [x] #4 cell primitives (closed; the grid, viewport and addressing layers).
 - [x] #32 whole-cell subtree operations — `move-cell-contents`, `copy-cell`, `delete-cell`; one tree step each. (658d033)

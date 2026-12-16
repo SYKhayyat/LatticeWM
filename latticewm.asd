@@ -442,6 +442,11 @@ without a compositor — which is the whole model."
      ;; After conservation: it borrows CONSERVATION-WORLD, the layout walk and
      ;; the two checkers, which is the same rule test-capture follows.
      (:file "test-coverage")
+     ;; The drag as an *operation*: what it remembers, when it settles, and who
+     ;; it belongs to.  test-registry asks the arithmetic (POINTER-DRAG-RECT);
+     ;; this asks the bookkeeping around it, which had no test at all -- the
+     ;; pointer was the one route into the program with no unit fence.
+     (:file "test-pointer")
      (:file "test-examples"))))
   :perform (test-op (o c)
              ;; Signal on a failing verdict rather than discarding it: RUN-ALL
