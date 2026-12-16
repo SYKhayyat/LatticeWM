@@ -220,6 +220,8 @@ turns it red the day the bug stops reproducing, so the fix has to take the line 
 - [ ] #169 after `lattice:disable`, directional `focus` signals: the plane stays in the tree and the conventional policy has no `step-address` for a grid. The resolving test is enable, disable, then motion in four directions with no signal.
 - [ ] #170 launcher exports none of `enable`/`disable`/`enabled-p`, and its `disable` throws away `*extra-sources*` for good; the lattice has no `enabled-p`. The resolving test is gate 25 passing for both, with their entries gone from `*contract-expected*`.
 
+- [ ] #171 `river_window_manager_v1::unavailable` has no handler, so a session the compositor refuses window management for runs on and says nothing. Found by gate 8's new converse check (the one in this commit that asks whether every event an interface we attach to can send has a handler or a written reason). Needs a live compositor to verify; the reason table names the reproduction.
+
 ## Phase 2 — Closed module work (verify, already shipped)
 - [x] #21 — duplicate of #10: named app-id-matched arrangements shipped as `save-layout`/`restore-layout` in `extensions/layout-persistence`.
 - [x] #22 — rules engine: `:app-id-glob`/`:title-glob`/`:parent-app-id`/`:priority` in `src/policy/lifecycle.lisp`, tests in `tests/test-lifecycle.lisp`.
@@ -230,6 +232,21 @@ turns it red the day the bug stops reproducing, so the fix has to take the line 
 
 ## Phase 2.5 — Quality: the harness and the documents
 - [x] #103 `make check` never compares the generated documents to the tree, so `main` can be red while a local run is green; the comparison lives only in CI. (Info) — `make surface-check` regenerates into a scratch directory and diffs, is part of `check`, and CI edits a document to prove it still fails.
+
+- [x] the fences this branch added — `tests/test-registry.lisp`,
+`tests/test-conservation.lisp`, `tests/test-coverage.lisp`, and the second half
+of gate 8 — are the fences this project's own audit asked for over *computed
+populations*: every key/empty-pane key/gesture/pointer operation names a command
+that exists and every command has at least one route a person can take; every
+decision generic is answered by every shipped policy class; children tile their
+parent exactly and every window is placed exactly once, over a seeded walk of
+eighteen operations; and every event a handled interface can send is answered or
+ignored with a written reason.  Each one was proved able to go red by a mutant
+recorded in the commit message.
+- [ ] #172 replaying a real recorded session (`wm-*.log` + the layout snapshot
+written beside it) is not checked against the state it ended in; `make replay`
+drives the commands and has no opinion about the result.  Filed by the same
+audit; needs a compositor and a decision about the snapshot's format.
 
 ## Phase 3 — Module roadmap (Info, order by dependency)
 - [x] #4 cell primitives (closed; the grid, viewport and addressing layers).

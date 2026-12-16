@@ -753,6 +753,76 @@ nothing.  Together they say breadth *and* depth.")
 ;; ON-EVENTS makes each handler name its interface, and derives the event list
 ;; from the CASE clauses themselves so the two cannot drift.  This checks that
 ;; list against the vendored XML -- the same XML gate 5 pins.
+;;
+;; AND THE OTHER DIRECTION IS THE STRONGER ONE.  The half above asks whether
+;; every handler we wrote has an event to listen for; the half below asks
+;; whether every event an interface we *attach to* can send has a handler or a
+;; written reason it does not.  The first is a check on a hand-written clause,
+;; the second is a check on silence -- and silence is what the WINDOW-MANAGER-\
+;; UNAVAILABLE mistake looked like: a compositor saying something and a client
+;; that never heard it looks exactly like a compositor saying nothing.
+;;
+;; The reasons are data, in the shape gate 16's allowlist and gate 23's
+;; *UNTESTED-COMMANDS* already use, and with the same three checks around them:
+;; an event with neither a handler nor a reason fails, a reason for an event
+;; that is now handled fails (the list only shrinks), and a reason naming an
+;; event the interface does not declare fails (a promise about a ghost).
+(defparameter *events-deliberately-ignored*
+  '(;; Every entry is (INTERFACE (EVENT . "why nothing here listens")).
+    ;; Gate 8 reads it in both directions: an event with neither a handler nor
+    ;; a reason fails, and a reason for an event that is handled, or for one the
+    ;; interface does not declare, fails too.
+    ("river_seat_v1"
+     (:wl-seat . "Nothing here needs a wl_seat proxy: every request this program makes about a seat -- set_xcursor_theme, pointer_warp, pointer bindings -- is on river_seat_v1 itself, and river reports pointer entry and motion on the same object rather than on a wl_pointer.  See the ON-EVENTS clause in src/runtime/seats.lisp.")
+     (:shell-surface-interaction . "A shell surface (a layer surface, from an extension) was interacted with.  Acted on where it can be: RIVER_LAYER_SHELL_SEAT_V1's focus-exclusive events are what LAYER-SHELL-HOLDS-KEYBOARD-P reads, and src/runtime/layer.lisp attaches those.  This event is river telling a client about a surface it did not make."))
+
+    ("river_xkb_binding_v1"
+     (:released . "A binding fires on PRESSED, which is what a key means here: repeating is the window manager's own REPEAT command, not the compositor's, so nothing in the tree has a use for a key-up.")
+     (:stop-repeat . "Repeat belongs to REPEAT, for the reason above; this event stops a compositor-side repeat this program never starts."))
+
+    ("river_xkb_bindings_seat_v1"
+     (:modifiers-update . "Needs a modifiers_watch request that nothing sends, and nothing reads the answer: src/runtime/seats.lisp's own comment records that a (:MODIFIERS ...) clause here could never fire, and it was removed rather than invented into a feature nobody asked for."))
+
+    ("river_input_device_v1"
+     (:done . "End of the initial burst of events about one device."))
+
+    ("river_xkb_keyboard_v1"
+     (:done . "End of the initial burst, as above."))
+
+    ("wl_output"
+     (:geometry . "river_output_v1 reports the position and size this program uses (see ATTACH-OUTPUT); wl_output's own geometry describes the physical panel, which nothing here asks about.")
+     (:mode . "As above: river_output_v1's dimensions are what a layout divides.  The mode list is a property of the panel rather than of the desktop.")
+     (:done . "An ordering marker for the three events above, none of which is used.")
+     (:description . "A human-readable model name, printed by nothing: the status line and --list-outputs name an output by its river name."))
+
+    ("river_window_manager_v1"
+     (:unavailable . "FILED #171 -- needs verification against a compositor that sends it.  The pinned XML says the server sends this INSTEAD of every other event, as the first and only event, when window management is not available (another window manager already running).  This program binds the global and waits for WINDOW and MANAGE-START, so when the event is sent it hears nothing, ever: a window manager that is running and managing nothing, with nothing said to anybody.  The reproduction is two clients on one display -- start LatticeWM, then start a second river_window_manager_v1 client -- and read what this one logs.  No unit test can reach it; it is an event from the compositor."))
+
+    ("ext_image_copy_capture_session_v1"
+     (:shm-format . "One shm format is asked for and the frame reports the size it arrived at; a second supported format is the compositor's menu, not news.")
+     (:dmabuf-device . "dmabuf is not used: src/runtime/pixels.lisp reads captures through wl_shm, so an exportable device is a route this program does not take.")
+     (:dmabuf-format . "As above."))
+
+    ("ext_image_copy_capture_frame_v1"
+     (:transform . "The compositor applies it to the buffer it copies; nothing here asks for a transformed copy, and the frame's buffer is used as it arrives.")
+     (:damage . "A hint for a client that copies repeatedly and wants to diff.  A one-shot capture has nothing to diff against.")
+     (:presentation-time . "The frame's timestamp; nothing here times a capture against a clock."))
+
+    ("river_libinput_device_v1"
+     (:done . "End of the burst of default and current events.")
+     (:calibration-matrix-current . "INFORMATIONAL, and not even the compositor's default: this program decides every device setting from its own options and rules (src/policy/devices.lisp) and sends it, so what the device was is not what it is going to be.  The one CURRENT value that matters for a different reason -- rotation, which a tablet's orientation changes under it -- is handled."))))
+
+(defparameter *event-families-deliberately-ignored*
+  '(("river_libinput_device_v1" "-DEFAULT"
+     . "Every *_default event on a libinput configuration object is the compositor's answer for a device it has just announced, and this program never reads a setting back: it decides the value from its own options and rules and sends it (src/policy/devices.lisp).  A family rather than twenty lines, and checked in both directions -- every declared event with this suffix is ignored by this rule, and a suffix that matches nothing is a rule about a ghost."))
+  "Interfaces whose events share one reason, matched on the event's name.
+
+A suffix rule rather than an entry per event, because twenty copies of one
+sentence is not documentation.  The gate checks that each rule matches at least
+one declared event, so a rule left behind by a re-vendor fails rather than
+sitting there covering nothing -- and the explicit table wins where both could
+apply, so a single event can be taken back out of a family with one line.")
+
 (flet ((events-of (interface)
          ;; Keywordised the way wayflan does it: underscores to dashes.
          (let ((found '()))
@@ -795,7 +865,87 @@ nothing.  Together they say breadth *and* depth.")
             checked (length (call "latticewm/runtime:all-handled-events")))
     (if bad
         (fail 8 "~{~%    ~a~}" (reverse bad))
-        (format t "  every one of them exists~%"))))
+        (format t "  every one of them exists~%")))
+  ;; ---- and every event those interfaces can send is answered or explained ----
+  (flet ((reason-for (interface event)
+           "The written reason EVENT is ignored on INTERFACE, or NIL.
+
+An explicit entry wins; otherwise a family rule whose suffix the event's name
+ends with.  One function so that the three checks below cannot disagree about
+what `ignored with a reason' means."
+           (or (cdr (assoc event
+                           (cdr (assoc interface *events-deliberately-ignored*
+                                       :test #'string=))
+                           :test #'eq))
+               (loop for (family suffix . reason)
+                       in *event-families-deliberately-ignored*
+                     when (and (string= family interface)
+                               (<= (length suffix) (length (symbol-name event)))
+                               (string= suffix (symbol-name event)
+                                        :start2 (- (length (symbol-name event))
+                                                   (length suffix))))
+                       return reason))))
+    (let ((answered 0) (explained 0) (silent '()) (stale '()) (ghosts '()))
+      (dolist (entry (call "latticewm/runtime:all-handled-events"))
+        (destructuring-bind (interface . handled) entry
+          (dolist (event (events-of interface))
+            (let ((reason (reason-for interface event)))
+              (cond
+                ((member event handled)
+                 (incf answered)
+                 (when reason
+                   (push (format nil "~a ~s is handled, and a reason says it ~
+                                     is ignored (~a).  A reason for something ~
+                                     that is answered is the list going the ~
+                                     wrong way"
+                                 interface event reason)
+                         stale)))
+                (reason (incf explained))
+                (t (push (format nil "~a can send ~s and nothing handles or ~
+                                      explains it"
+                                 interface event)
+                         silent)))))))
+      ;; And no reason may name an event the interface does not declare.
+      (dolist (entry *events-deliberately-ignored*)
+        (destructuring-bind (interface . reasons) entry
+          (let ((real (events-of interface)))
+            (if (null real)
+                (push (format nil "~a is not an interface in the pinned XML"
+                              interface)
+                      ghosts)
+                (dolist (pair reasons)
+                  (unless (member (car pair) real)
+                    (push (format nil "~a has no ~s event, so a reason for it ~
+                                       explains nothing"
+                                  interface (car pair))
+                          ghosts)))))))
+      ;; And a family rule that matches no declared event is a rule about a ghost.
+      (dolist (rule *event-families-deliberately-ignored*)
+        (destructuring-bind (interface suffix . reason) rule
+          (declare (ignore reason))
+          (let ((real (events-of interface)))
+            (if (null real)
+                (push (format nil "~a is not an interface in the pinned XML"
+                              interface)
+                      ghosts)
+                (unless (some (lambda (event)
+                                (let ((name (symbol-name event)))
+                                  (and (<= (length suffix) (length name))
+                                       (string= suffix name
+                                                :start2 (- (length name)
+                                                           (length suffix))))))
+                              real)
+                  (push (format nil "no ~a event ends in ~a, so that family ~
+                                     rule explains nothing"
+                                interface suffix)
+                        ghosts))))))
+      (format t "  ~d event~:p declared across those interfaces: ~d handled, ~d deliberately ignored~%"
+              (+ answered explained) answered explained)
+      (let ((problems (append (nreverse silent) (nreverse stale)
+                              (nreverse ghosts))))
+        (if problems
+            (fail 8 "~{~%    ~a~}" problems)
+            (format t "  every one of them is answered or explained~%"))))))
 
 ;;; ---------------------------------------------------------------- gate 9
 

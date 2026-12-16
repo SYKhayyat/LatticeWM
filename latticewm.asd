@@ -431,6 +431,17 @@ without a compositor — which is the whole model."
      ;; registry, so the one function deciding whether the program starts on
      ;; anybody's machine had no test at all.
      (:file "test-versions")
+     ;; The registry and the routes into it: the only file that asks about the
+     ;; whole command surface at once -- the keymap, the empty-pane table, the
+     ;; gesture table and M-x.  BEFORE the examples, deliberately: an example
+     ;; defines commands, and a population that grows or shrinks depending on
+     ;; which suite ran first is exactly the hand-maintained-list problem in a
+     ;; different costume.  This asks about the shipped surface.
+     (:file "test-registry")
+     (:file "test-conservation")
+     ;; After conservation: it borrows CONSERVATION-WORLD, the layout walk and
+     ;; the two checkers, which is the same rule test-capture follows.
+     (:file "test-coverage")
      (:file "test-examples"))))
   :perform (test-op (o c)
              ;; Signal on a failing verdict rather than discarding it: RUN-ALL
