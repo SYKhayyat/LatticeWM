@@ -220,7 +220,11 @@ turns it red the day the bug stops reproducing, so the fix has to take the line 
 - [ ] #169 after `lattice:disable`, directional `focus` signals: the plane stays in the tree and the conventional policy has no `step-address` for a grid. The resolving test is enable, disable, then motion in four directions with no signal.
 - [ ] #170 launcher exports none of `enable`/`disable`/`enabled-p`, and its `disable` throws away `*extra-sources*` for good; the lattice has no `enabled-p`. The resolving test is gate 25 passing for both, with their entries gone from `*contract-expected*`.
 
-- [ ] #171 `river_window_manager_v1::unavailable` has no handler, so a session the compositor refuses window management for runs on and says nothing. Found by gate 8's new converse check (the one in this commit that asks whether every event an interface we attach to can send has a handler or a written reason). Needs a live compositor to verify; the reason table names the reproduction.
+- [ ] #171 `river_window_manager_v1::unavailable` is never handled: **verified against the pinned
+river**, a second LatticeWM on one display logs `[debug] manager event :UNAVAILABLE NIL`, restores a
+layout and announces "LatticeWM running" while holding no window management; at the default `:INFO`
+level none of it is visible and the log says *bound*, then *running*.  The resolving test is an
+integration section that binds the manager twice and requires a `:WARN` naming it, or an exit.
 
 ## Phase 2 — Closed module work (verify, already shipped)
 - [x] #21 — duplicate of #10: named app-id-matched arrangements shipped as `save-layout`/`restore-layout` in `extensions/layout-persistence`.
@@ -252,6 +256,11 @@ audit; needs a compositor and a decision about the snapshot's format.
 next run: six `ON-PACKAGE-VARIANCE` warnings from compile-then-load.  Found while running
 `make check` in the project's own shell; the classifier is a function, so the resolving
 test is a unit check over it rather than a build.
+
+- [ ] #174 `make test` writes into the real `~/.local/state/latticewm`: measured before/after one run,
+the log grows by 25 889 bytes with the suite's own messages and `scratchpad-claims.lisp` is rewritten.
+`tools/integration.lisp` redirects `XDG_STATE_HOME` to a scratch directory and is clean; `tools/test.lisp`
+does not.
 
 ## Phase 3 — Module roadmap (Info, order by dependency)
 - [x] #4 cell primitives (closed; the grid, viewport and addressing layers).
