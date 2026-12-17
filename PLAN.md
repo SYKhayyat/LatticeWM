@@ -266,6 +266,15 @@ does not.
 capturing two.  Filed from the frequency with the red line; the diagnosis (whether the capture cache key or the
 frame the two paths share is wrong) is #175's to make.
 
+- [ ] #176 the pointer glue's proxy half and the touch-gesture arrival have no fence that can run alone -- the
+pointer half is covered by `tools/integration.lisp:2083` and that fact was only prose in a comment; the gesture
+arrival is covered by nothing on this machine.
+- [ ] #177 the pinned river (0.4.6) cannot serve `river_touch_gestures_v1`, so a shipped feature is planned,
+reported and untested end to end.  Needs a compositor >= 0.5.0 in the matrix, and the integration gesture skips
+turned into checks.
+- [ ] #178 `default-seat` signals when `*server*` is `NIL` -- the state a headless fence naturally builds.  One
+guard, and the design choice of what it should answer.
+
 ## Phase 3 — Module roadmap (Info, order by dependency)
 - [x] #4 cell primitives (closed; the grid, viewport and addressing layers).
 - [x] #32 whole-cell subtree operations — `move-cell-contents`, `copy-cell`, `delete-cell`; one tree step each. (658d033)
