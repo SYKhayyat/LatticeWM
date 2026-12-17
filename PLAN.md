@@ -262,6 +262,10 @@ the log grows by 25 889 bytes with the suite's own messages and `scratchpad-clai
 `tools/integration.lisp` redirects `XDG_STATE_HOME` to a scratch directory and is clean; `tools/test.lisp`
 does not.
 
+- [ ] #175 the deck's `one look captured 1 picture` check fails in about a quarter of integration runs,
+capturing two.  Filed from the frequency with the red line; the diagnosis (whether the capture cache key or the
+frame the two paths share is wrong) is #175's to make.
+
 ## Phase 3 — Module roadmap (Info, order by dependency)
 - [x] #4 cell primitives (closed; the grid, viewport and addressing layers).
 - [x] #32 whole-cell subtree operations — `move-cell-contents`, `copy-cell`, `delete-cell`; one tree step each. (658d033)
