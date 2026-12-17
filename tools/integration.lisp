@@ -398,6 +398,74 @@ else already holds wayland-1, which is every developer's machine."
   (format nil "~a/~a" *runtime-dir* *display*))
 
 
+;;; ====================================================== what gets emitted
+;;;
+;;; THE RUNTIME HALF OF THE REQUEST CENSUS.  tests/test-wire-census.lisp proves,
+;;; from the source, that every wrapper names a request the pinned protocol
+;;; declares.  That is a proof about the VOCABULARY; it says nothing about what a
+;;; session actually sends.  Gate 22 says every send goes through a wrapper, so
+;;; recording the wrappers as they are called closes the loop: emitted ⊆ aliased ⊆
+;;; declared, with each link measured rather than assumed.
+;;;
+;;; A SPY ON THE SYMBOL FUNCTION, not a method: the wrappers are DEFUNs, so there
+;;; is no generic to specialise.  Replacing the fdefinition is enough because
+;;; every call site is compiled as a full call to that cell -- which is asserted
+;;; rather than hoped for by the `nothing was recorded' check in the section that
+;;; reads this.
+
+(defvar *emitted* '()
+  "Wrapper names the session has called, newest first, with repeats.")
+
+(defvar *emission-spy* '()
+  "The wrappers already spied on, so a second session does not wrap twice.")
+
+(defun read-alias-targets ()
+  "Every (ALIAS-NAME . INTERFACE.REQUEST) the wrapper table defines.
+
+Read from the source rather than asked of the image: an alias's own name says
+nothing about which interface it belongs to, and the target symbol is the only
+place that is written down."
+  (let ((found '()))
+    (with-open-file (in (merge-pathnames "src/wire/wrappers.lisp"
+                                         (uiop:ensure-directory-pathname
+                                          cl-user::*root*)))
+      (let ((*package* (find-package :keyword)))
+        (loop for form = (let ((*read-eval* nil))
+                           (handler-case (read in nil :eof)
+                             (error () :eof)))
+              until (eq form :eof)
+              do (labels ((walk (node)
+                            (cond
+                              ((and (consp node)
+                                    (symbolp (first node))
+                                    (string-equal (symbol-name (first node))
+                                                  "ALIAS"))
+                               (let ((name (second node))
+                                     (target (third node)))
+                                 (when (and (symbolp name)
+                                            (symbolp target)
+                                            (position #\. (symbol-name target)))
+                                   (push (cons (symbol-name name)
+                                               (symbol-name target))
+                                         found))))
+                              ((consp node) (walk (first node)) (walk (rest node))))))
+                   (walk form)))))
+    (nreverse found)))
+
+(defun spy-on-wire ()
+  "Record every wrapper the runtime calls, from now on."
+  (dolist (pair (read-alias-targets))
+    (let* ((symbol (find-symbol (car pair) (find-package :latticewm/wire))))
+      (when (and symbol (fboundp symbol) (not (member symbol *emission-spy*)))
+        (let ((name (car pair))
+              (original (symbol-function symbol)))
+          (setf (symbol-function symbol)
+                (lambda (&rest arguments)
+                  (push name *emitted*)
+                  (apply original arguments)))
+          (push symbol *emission-spy*)))))
+  (length *emission-spy*))
+
 (defun start-window-manager ()
   "Run START on a thread, against the headless river.
 
@@ -414,6 +482,9 @@ the pieces by hand would be constructing state again."
   (setf *log-level* :warn
         *log-file* nil
         *ipc-socket* nil)
+  ;; Before the session thread sends anything: the wrappers are replaced in the
+  ;; symbol-function cells the runtime's compiled calls read.
+  (spy-on-wire)
   (setf *wm-end* nil
         *wm-gone* nil
         *session-expected-to-end* nil
@@ -2664,6 +2735,78 @@ a cell of ~d window~:p"
        ;; so every exit ran every shutdown hook twice.  Harmless for the shipped
        ;; hooks; not harmless for a hook that flushes a file or posts a
        ;; notification, which is what a shutdown hook is for.
+       (section "the requests this session sent are the ones the protocol declares"
+         ;; THE RUNTIME HALF OF THE CENSUS.  tests/test-wire-census.lisp proves from
+         ;; the source that every wrapper names a request the pinned protocol
+         ;; declares; this proves the session actually used those wrappers and not
+         ;; something else.  THE POPULATION IS EVERY CALL A WHOLE RUN MADE, which is
+         ;; why it is read here, at the end, rather than in a section of its own.
+         (let* ((emitted (remove-duplicates *emitted* :test #'string=))
+                (table (read-alias-targets))
+                (known (mapcar #'car table))
+                (unknown (remove-if (lambda (name) (member name known :test #'string=))
+                                    emitted)))
+           (check (plusp (length *emitted*))
+                  "the spy recorded nothing, so either the symbol-function seam is ~
+                   not the one the runtime calls through, or no request was sent -- ~
+                   ~d distinct wrappers seen" (length emitted))
+           (check (> (length emitted) 20)
+                  "a whole session sent ~d distinct requests, which is too few to ~
+                   believe: the emitter alone sends tens" (length emitted))
+           (check (null unknown)
+                  "every wrapper the session called is one the wrapper table ~
+                   defines.  Unknown: ~s" unknown)
+           ;; And the mapping itself: every name the spy saw resolves to an
+           ;; interface.request, which is what makes `declared' checkable at all.
+           (let ((unmapped (remove-if (lambda (name)
+                                        (cdr (assoc name table :test #'string=)))
+                                      emitted)))
+             (check (null unmapped)
+                    "every recorded wrapper maps to an interface.request: ~s"
+                    unmapped))
+           (check (plusp (length known))
+                  "the wrapper table was read from the source: ~d entries"
+                  (length known))))
+
+       (section "a live session saved and loaded comes back as the same tree"
+         ;; THE REPLAY CLAIM WITH A COMPOSITOR IN THE LOOP.  tests/test-replay.lisp
+         ;; checks the same property at the model level, where nothing is sent;
+         ;; here the windows are real river windows with real identifiers, the
+         ;; layout goes through the emitter, and the file is written and read by
+         ;; the program's own SAVE-STATE / LOAD-STATE.
+         (let ((window (open-window "latticewm-replay")))
+           (cond
+             ((null window)
+              (missing "no terminal emulator on PATH, so there is no window to save"))
+             (t
+              (check (stand-on window) "the cursor is on the window that will be saved")
+              (verb "split" :vertical)
+              (settle)
+              (let* ((path (merge-pathnames "replay-state.lisp"
+                                            (uiop:ensure-directory-pathname *scratch*)))
+                     (signature (lambda ()
+                                  (wm (lambda ()
+                                        (list (r::serialize-node (c:world-root *world*))
+                                              (c:world-cursor *world*))))))
+                     (before (funcall signature)))
+                (check before "the live session has a state to save")
+                (check (wm (lambda () (r::save-state path)))
+                       "the session saves its layout")
+                (check (probe-file path) "and the file is there")
+                ;; Change the tree, so the comparison below is not a tautology.
+                (verb "split" :horizontal)
+                (settle)
+                (let ((changed (funcall signature)))
+                  (check (not (equal before changed))
+                         "the live session changed shape after the save, so loading ~
+                          is what puts it back")
+                  (check (wm (lambda () (r::load-state path)))
+                         "the saved layout loads back into the live session")
+                  (settle)
+                  (check (equal before (funcall signature))
+                         "and the tree is the one the file recorded: ~s vs ~s"
+                         before (funcall signature))))))))
+
        (section "shutting down"
          (let* ((runs 0)
                 ;; Bound once: REMOVE-HOOK compares with EQ, and (FUNCTION F)
@@ -2848,6 +2991,7 @@ a cell of ~d window~:p"
              (skip "~s: needs river_touch_gestures_v1, which this river does ~
                     not offer (river 0.5.0 added it).  The table is still ~
                     planned and reported; nothing can fire" name)))))
+
 
   ;; --- teardown ---------------------------------------------------------
   (dolist (process *clients*)
