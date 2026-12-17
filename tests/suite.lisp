@@ -103,6 +103,22 @@ compositor: which windows a name reaches, what a picker offers for two of them
 that share one, and whether choosing an entry lands on it.  #34 is the first
 inhabitant -- the door that lets you reach a window you have not labelled.")
 
+(def-suite replay :in model
+  :description "A session saved and loaded comes back as the same tree, the same
+commands from the same seed land in the same tree, and every command a recorded
+log names is still a command.  #172: the audit asked for replay against the layout
+the session left behind, and the recorded debug snapshot cannot carry it -- it has
+a #<STANDARD-CLASS ...> in it and keys ten windows by two titles -- so the state
+asked about is the saved layout, which is readable and keyed on the window
+identifier.")
+
+(def-suite wire-census :in model
+  :description "What river declares on the interfaces this program sends on, and
+what it never sends.  The other direction of gate 8: that gate asks whether every
+EVENT river can send is answered or ignored with a reason; this asks the same of
+REQUESTS, over the interface vocabulary the wrapper table defines.  Thirteen
+unsent requests with their reasons, and the three checks around the list.")
+
 (def-suite shares :in model
   :description "One workspace across several monitors (#96), which is the one
 place a display question and a model question meet: a group draws one plane

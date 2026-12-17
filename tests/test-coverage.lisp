@@ -189,6 +189,30 @@ dispatches through it."))
   "Twenty pixels, which is not the shipped answer and is visible in the rects."
   20)
 
+(defun windows-by-output (policy world)
+  "Which output lays out each window, as a sorted alist on the window.
+
+THE CLAIM `SAME WINDOW, SAME PLACE' NEEDS THE OUTPUT, not only the rectangle: two
+screens of the same size give identical rectangles, so a swap that moved a window
+from one monitor to the other would pass a rectangles-only comparison.  Asked the
+way the emitter asks -- OUTPUT-CONTENTS, one entry per screen -- so this is the
+same arithmetic the next frame gets."
+  (let ((r:*world* world)
+        (table '()))
+    (dolist (entry (r::output-contents policy))
+      (destructuring-bind (output node prefix) entry
+        (declare (ignore prefix))
+        (let ((placements (p:layout-node policy node (c:output-rect output))))
+          (dolist (placement placements)
+            (let ((child (first placement)))
+              (when (typep child 'c:leaf)
+                (let ((window (c:leaf-window child)))
+                  (when window
+                    (push (cons window (c:output-name output)) table)))))))))
+    (sort table (lambda (a b)
+                  (string< (c:window-identifier (first a))
+                           (c:window-identifier (first b)))))))
+
 (test replacing-the-policy-object-keeps-every-window-and-the-place
   "The live-edit claim, at the scale of a whole policy: swap the object, lay out
 again, and nothing the user cares about has moved except the thing the new
@@ -211,6 +235,7 @@ path, because a place is a path and not a rectangle."
                                            (c:node-windows (c:world-root world)))
                                    #'string<))
              (place-before (c:world-cursor world))
+             (outputs-before (windows-by-output first-policy world))
              (widths-before (mapcar (lambda (entry) (c:rect-w (third entry)))
                                     (p:layout-node first-policy
                                                    (c:world-root world)
@@ -230,6 +255,11 @@ path, because a place is a path and not a rectangle."
               "every window the tree held, it still holds")
           (is (equal place-before place-after)
               "and the cursor is on the same place: ~s" place-after)
+          (is (equal outputs-before (windows-by-output second-policy world))
+              "every window is laid out on the same OUTPUT as before the swap -- ~
+               not only in the same rectangle, which two screens of one size ~
+               would make indistinguishable: ~s vs ~s"
+              outputs-before (windows-by-output second-policy world))
           (is (= (length (c:node-windows (c:world-root world)))
                  (length (remove-duplicates (c:node-windows (c:world-root world))
                                             :test #'eq)))
@@ -579,3 +609,42 @@ screen still adding up in the form each kind promises."
                  (car entry))
         (is-true (plusp (length (cdr entry)))
                  "~a is deferred with no written reason" (car entry))))))
+
+(test a-policy-swap-moves-no-window-to-the-other-screen
+  "The `same output' half of the swap promise, which one screen cannot see.
+
+TWO SCREENS OF ONE SIZE, so a window that moved from the left to the right keeps
+its rectangle exactly -- the mistake this is written against is a comparison of
+rectangles, which would pass.  What is asserted is the output each window is laid
+out on, computed the way the emitter computes it (OUTPUT-CONTENTS, then the
+policy's answer per screen)."
+  (multiple-value-bind (world left right) (two-output-world)
+    (declare (ignore right))
+    (let ((first-policy (policy))
+          (second-policy (make-instance 'a-tall-policy)))
+      (let ((r:*world* world) (p:*policy* first-policy) (p:*seat* nil)
+            (r:*server* nil) (r::*echo-message* nil))
+        (p:on-window-open first-policy world (win "a"))
+        (p:on-window-open first-policy world (win "b"))
+        ;; Put a window on the second screen, so "same output" has two answers to
+        ;; distinguish rather than one.
+        (setf (c:world-cursor world) (c:world-cursor world right))
+        (p:on-window-open first-policy world (win "c"))
+        (let ((before (windows-by-output first-policy world)))
+          (is (= 2 (length (remove-duplicates (mapcar #'cdr before)
+                                              :test #'string=)))
+              "the two screens are both showing a window to begin with: ~s"
+              before)
+          (setf p:*policy* second-policy)
+          (let ((after (windows-by-output second-policy world)))
+            (is (equal before after)
+                "every window is on the screen it was on: ~s vs ~s" before after)
+            (dolist (entry after)
+              (is-true (member (cdr entry) (list "left" "right")
+                               :test #'string=)
+                       "window ~a is on a screen that exists (~a)"
+                       (c:window-identifier (car entry)) (cdr entry))))
+          ;; And back, which is a config reload rather than a new layout.
+          (setf p:*policy* first-policy)
+          (is (equal before (windows-by-output first-policy world))
+              "swapping back leaves every window on the same screen too"))))))

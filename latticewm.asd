@@ -442,6 +442,14 @@ without a compositor — which is the whole model."
      ;; After conservation: it borrows CONSERVATION-WORLD, the layout walk and
      ;; the two checkers, which is the same rule test-capture follows.
      (:file "test-coverage")
+     ;; What river declares on the interfaces this program sends on, and what it
+     ;; never sends: the request half of gate 8's census.  Reads the vendored XML
+     ;; and the wrapper table, so it needs no compositor.
+     (:file "test-wire-census")
+     ;; Replay: the saved layout as the readable snapshot, the seeded walk as the
+     ;; recording, and the real logs as a population of command names.  After
+     ;; test-conservation, whose walk and fixtures this borrows.
+     (:file "test-replay")
      ;; The drag as an *operation*: what it remembers, when it settles, and who
      ;; it belongs to.  test-registry asks the arithmetic (POINTER-DRAG-RECT);
      ;; this asks the bookkeeping around it, which had no test at all -- the
