@@ -340,3 +340,242 @@ hands back a children list that leaves it out."
               (is (= (- (* 1000 800) (* spent 800)) total)
                   "and the gaps between them are the NEW policy's, not the old ~
                    one's: ~d children spending ~d" (length children) spent))))))))
+
+;;; ==================================================================
+;;; The second axis: the container, not only the policy.
+;;; ==================================================================
+;;;
+;;; THE FENCE ABOVE VARIES ONE ARGUMENT.  It asks whether a decision generic
+;;; is answered by a policy class, and it answers with SUBTYPEP on the policy.
+;;; #169 walked through the gap that leaves: `(conventional-policy, lattice:grid)`
+;;; is a legal pair for the policy argument and fatal for the container one --
+;;; STEP-ADDRESS has methods on SPLIT, STACK and (from the lattice) GRID, but
+;;; none that answers a GRID *under a conventional policy*, where there is no
+;;; LATTICE-MIXIN to supply one.  So the directional key signals in the middle
+;;; of a focus step, and no test could see it: subtypep on the policy says yes,
+;;; and the only test that constructs a grid was in the lattice's own suite,
+;;; which runs with the lattice's own policy.
+;;;
+;;; SO THIS ASKS IT THROUGH THE VERBS INSTEAD OF THE METHOD TABLE.  The
+;;; population is computed twice: every shipped policy class that can be
+;;; instantiated, and every container kind the *program itself* can build out
+;;; of verbs -- a split (open two windows), a stack (TAB-PANE), and a grid
+;;; (LATTICE:ENABLE then DISABLE, which is exactly the sequence that leaves a
+;;; grid under a policy with no idea what to do with one).  Nothing here
+;;; invents a fixture for a class; the kinds are the ones a person gets.
+;;;
+;;; Asking the method table instead was tried and rejected: a call's other
+;;; arguments differ per generic, so "is there an applicable method" needs an
+;;; arity and an order the test would be guessing at, and a fence that guesses
+;;; reports on its own guesses.
+
+(defparameter *motion-deferred-kinds*
+  '((:grid
+     . "FILED #169.  STEP-ADDRESS has methods on SPLIT and STACK
+(src/policy/defaults-motion.lisp:19 and :33) and the lattice adds one for its own
+GRID -- but only to a policy that is a LATTICE-MIXIN.  Under any other policy a
+grid left in the tree has no answer: LATTICE:DISABLE puts the policy back and
+leaves the plane where it is, which its own docstring calls deliberate, and that
+promise is kept by LAYOUT-CHILDREN -- which has a C:CONTAINER fallback,
+src/policy/layout.lisp:148 -- and broken by STEP-ADDRESS, which has none.  So a
+directional key signals one step after somebody switches the lattice off.
+
+The decision this defers is whether an unknown container is inert for motion as
+it is for layout, or should step as one pane.  That decision belongs to #169 and
+not to a test commit."))
+  "Container kinds whose directional keys signal under some shipped policy.
+
+A KIND rather than a (class . kind) pair, because the hole is not per class: it
+is every policy that is not a lattice one, and enumerating those by name would
+make every new policy class a new line here -- the list would grow with the
+program instead of shrinking with the work.
+
+Three checks around it: a direction that signals for a kind with no entry fails;
+a signal where the policy in force IS a lattice one fails, because the reason
+written here would then be wrong about it; and an entry for a kind that no longer
+signals under any shipped class fails, so the list only shrinks when #169 is
+decided.")
+
+(defparameter *motion-non-tiling*
+  '(("FLOATING-ONLY-POLICY"
+     . "FLOATS everything by design: opening a window makes a float, not a leaf
+in a split, so there is no tiling tree for :SPLIT or :STACK to be built in.  The
+kind is missing because this policy does not have kinds, not because a verb
+failed -- so what is asserted instead is the promise this class does make, that
+it asks for a float."))
+  "Shipped policy classes that build no tiling tree, with the reason.
+
+Asked before the kinds, because a fence that demanded a split from a policy whose
+whole point is that there are no splits would report a design decision as a
+defect.  An entry for a class that does build the kinds fails, so it can only
+shrink.")
+
+(defparameter *motion-non-instances*
+  '(("LATTICE-MIXIN"
+     . "A mixin: no layout of its own, composed over whatever policy is in
+force.  Instantiating it would invent a policy the program never makes.")
+    ("MASTER-STACK-MIXIN"
+     . "A mixin, for the same reason: it shapes a container and does not decide a
+policy."))
+  "Shipped policy classes that are not policies on their own, with the reason.
+
+A class that cannot be instantiated and is not here fails, so no policy is
+skipped on this axis in silence.")
+
+(defun instantiable-policy-class (class)
+  "CLASS as a policy object, or NIL when it is a mixin rather than a policy.
+
+A mixin has no meaning on its own: LATTICE-MIXIN and MASTER-STACK-MIXIN are
+composed over something.  Asked by trying, because the question is what the
+class does, and answered with NIL rather than an error so the population can be
+computed without a hand list of which are real."
+  (handler-case (make-instance class)
+    (error () nil)))
+
+(defun check-directions-signal-nothing-unexplained (pair kind exercised)
+  "Ask all four directions for PAIR, and judge what happened.
+
+Signalling is allowed only for a kind with a written deferral, and only when the
+policy in force is not a lattice one -- the reason written for :GRID describes
+that case and nothing else.  EXERCISED records that some shipped class really did
+signal for KIND, which is what lets the table shrink when #169 is decided."
+  (let ((signalled
+          (loop for direction in '(:left :right :up :down)
+                for condition = (nth-value 1 (ignore-errors (r:focus direction)))
+                when condition
+                  collect (format nil "~(~a~): ~a" direction condition)))
+        (entry (assoc kind *motion-deferred-kinds*)))
+    (if signalled
+        (let ((lattice-policy-p
+                (let* ((package (find-package :lattice))
+                       (name (and package (find-symbol "LATTICE-MIXIN" package)))
+                       (grid-mixin (and name (find-class name nil))))
+                  (and grid-mixin (typep p:*policy* grid-mixin)))))
+          (is-true entry
+                   "~a: a directional key signalled and nothing explains it -- ~
+                    ~{~a~^; ~}" pair signalled)
+          (when entry
+            (is-false lattice-policy-p
+                      "~a signalled, and the policy in force IS a lattice one, ~
+                       so the reason written for this kind does not describe ~
+                       what happened" pair)
+            (is-true (plusp (length (cdr entry)))
+                     "~a is deferred without a written reason" pair)
+            (setf (gethash kind exercised) t)))
+        (is-false entry
+                  "~a is deferred and no longer signals.  Delete the entry, and ~
+                   the reason with it, so the list only shrinks" pair))))
+
+(defun check-the-kind-adds-up (pair kind policy world)
+  "The screen still adds up, in the form each kind promises.
+
+A split and a plane place every window exactly once; a STACK shows one of its
+tabs and is the one kind where a window in the tree and not on screen is the
+design rather than the bug."
+  (let ((placements (conservation-placements policy world)))
+    (if (eq kind :stack)
+        (let ((on-screen (placed-windows placements)))
+          (is (= 1 (length on-screen))
+              "~a: a stack shows exactly one of its tabs, and this one shows ~d"
+              pair (length on-screen)))
+        (check-every-window-is-placed-once
+         world placements (format nil "~a kind" pair)))))
+
+(defun the-kind-was-built-p (world kind)
+  "Whether WORLD's tree actually holds a container of KIND.
+
+A FENCE THAT BUILDS NOTHING AND ASKS NOTHING IS WORSE THAN NO FENCE, so this is
+asked of every kind before any direction is.  It is also what keeps the grid case
+honest: LATTICE:ENABLE on a world with no workspace to wrap does nothing, and the
+four directional keys would then be answered about a split."
+  (let ((found nil)
+        (grid-class (let* ((package (find-package :lattice))
+                           (name (and package (find-symbol "GRID" package))))
+                      (and name (find-class name nil)))))
+    (c:map-nodes (lambda (node)
+                   (when (ecase kind
+                           (:split (typep node 'c:split))
+                           (:stack (typep node 'c:stack))
+                           (:grid (and grid-class (typep node grid-class))))
+                     (setf found t)))
+                 (c:world-root world))
+    found))
+
+(defun a-kind-world (kind)
+  "A world with two windows and one container KIND the program built itself.
+
+Returns (values world windows).  :SPLIT is what opening two windows gives;
+:STACK is TAB-PANE; :GRID is LATTICE:ENABLE followed by DISABLE, which leaves the
+plane where it is."
+  (let ((world (conservation-world))
+        (policy (p:current-policy)))
+    (let ((windows (list (win "a") (win "b"))))
+      (let ((r:*world* world))
+        (dolist (window windows) (p:on-window-open policy world window))
+        (ecase kind
+          (:split nil)
+          (:stack (r:tab-pane))
+          (:grid (funcall (symbol-function (find-symbol "ENABLE" :lattice)))
+                 (funcall (symbol-function (find-symbol "DISABLE" :lattice))))))
+      (values world windows))))
+
+(test every-kind-the-program-can-build-answers-every-directional-key
+  "Four directions, three container kinds, every shipped policy that is a policy.
+
+WHAT THIS CATCHES is the shape of #169: a container kind left in the tree by an
+extension that switched off, under a policy that has no method for it.  The
+assertion is not that the cursor moved -- an empty pane is a legal place and some
+directions have nowhere to go -- it is that asking did not signal, plus the
+screen still adding up in the form each kind promises."
+  (let ((lattice-enable (find-symbol "ENABLE" :lattice))
+        (exercised (make-hash-table)))
+    (is-true (and lattice-enable (fboundp lattice-enable))
+             "the lattice system is loaded, so the :GRID kind can be built")
+    (when (and lattice-enable (fboundp lattice-enable))
+      (dolist (class (shipped-policy-classes))
+        (let ((instance (instantiable-policy-class class)))
+          (if (null instance)
+              (is-true (assoc (string (class-name class)) *motion-non-instances*
+                              :test #'string=)
+                       "~a cannot be instantiated and nothing here says why, so ~
+                        the whole axis was skipped for it without a word"
+                       (class-name class))
+              (dolist (kind '(:split :stack :grid))
+                (let* ((p:*policy* instance)
+                       (r:*server* nil)
+                       (p:*seat* nil)
+                       (built (multiple-value-list (a-kind-world kind)))
+                       (world (first built))
+                       (kind-windows (second built))
+                       ;; THE CLASS IS READ AFTER THE KIND IS BUILT.  ENABLE and
+                       ;; DISABLE change-class the policy object in place, so
+                       ;; the class the directions are asked under is not the
+                       ;; one this loop started with.
+                       (pair (format nil "~a . ~s"
+                                     (class-name (class-of p:*policy*)) kind))
+                       (no-kinds (assoc (string (class-name (class-of p:*policy*)))
+                                        *motion-non-tiling* :test #'string=)))
+                  (setf r:*world* world)
+                  (if (and no-kinds (member kind '(:split :stack)))
+                      (is-true (every (lambda (window)
+                                        (ignore-errors
+                                          (p:should-float-p p:*policy* window)))
+                                      kind-windows)
+                               "~a is listed as building no ~a kind, and it does ~
+                                not ask for a float either" pair kind)
+                      (progn
+                        (is-true (the-kind-was-built-p world kind)
+                                 "~a: the ~a kind is in the tree, so the four ~
+                                  directions are asked about it" pair kind)
+                        (check-directions-signal-nothing-unexplained
+                         pair kind exercised)
+                        (check-the-kind-adds-up pair kind instance world))))))))
+      (dolist (entry *motion-deferred-kinds*)
+        (is-true (gethash (car entry) exercised)
+                 "~a is deferred and no shipped policy signals for it any more"
+                 (car entry))
+        (is-true (member (car entry) '(:split :stack :grid))
+                 "~a is deferred, and this test does not build that kind"
+                 (car entry))
+        (is-true (plusp (length (cdr entry)))
+                 "~a is deferred with no written reason" (car entry))))))
