@@ -13,7 +13,8 @@
 A letter GOes to its window; SHIFT+letter PULL-marks it; RET gathers the
 marked ones where you started; ESC cancels.  Snap-back restores the exact
 prior trees.")
-  (:export #:*letter-layout*
+  (:export #:enable #:disable #:enabled-p
+           #:*letter-layout*
            #:*windows-function*
            #:active-p
            #:enter-overview

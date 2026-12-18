@@ -44,7 +44,7 @@ motion runs straight through the cell boundary as though it were not there.")
    ;; the policy
    #:lattice-mixin #:lattice-policy #:lattice-policy-class
    #:*zoom-mode* #:*zoom-ladder* #:*cell-width* #:*cell-height* #:*cell-gap*
-   #:*skip-empty-cells* #:*coordinate-overlay* #:*tidy-on-leave*
+   #:*coordinate-overlay* #:*tidy-on-leave*
    #:*coordinate-tint* #:coordinate-hue #:tag-cell
    ;; the Z axis: infinitely many planes, one behind another
    #:*default-viewport* #:*new-workspace-zoom* #:*new-workspace-origin*
@@ -52,7 +52,7 @@ motion runs straight through the cell boundary as though it were not there.")
    #:cursor-plane #:cursor-grid #:cursor-cell #:cursor-grid-path
    #:workspace-entry-cell #:new-workspace-viewport
    ;; using it
-   #:enable #:enable-in #:disable #:install-lattice-keys
+   #:enable #:enable-in #:disable #:enabled-p #:install-lattice-keys
    #:install-lattice-vocabulary
    #:*overlay-scale* #:*overlay-background* #:*overlay-foreground*
    #:*overlay-min-cell* #:cell-label #:draw-coordinate-overlay

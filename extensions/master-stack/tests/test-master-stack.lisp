@@ -73,6 +73,49 @@ pane and a stack column of three."
                "and every pane is inside the frame it was drawn for"))
       (ms:disable))))
 
+(test a-nested-split-is-flattened-into-one-master-and-one-stack
+  "Issue #164: an old split tree (a window split, then split again) was drawn
+as a spiral -- master-stack applied itself to every nested split, giving three
+columns.  Flattening the split subtree for layout gives exactly one master
+pane and every other pane in one stack column, and the tree is untouched."
+  (with-fresh-world
+    (let* ((leaf-a (c:make-leaf (make-instance 'c:window :app-id "a")))
+           (leaf-b (c:make-leaf (make-instance 'c:window :app-id "b")))
+           (leaf-c (c:make-leaf (make-instance 'c:window :app-id "c")))
+           (leaf-d (c:make-leaf (make-instance 'c:window :app-id "d")))
+           (inner (c:make-split :horizontal (list leaf-c leaf-d)))
+           (right (c:make-split :vertical (list leaf-b inner)))
+           (root (c:make-split :horizontal (list leaf-a right)))
+           (world (c:make-world :root root)))
+      (let ((r:*world* world)
+            (before (t*::shape root)))
+        (ms:enable)
+        (unwind-protect
+             (let* ((placements (p:layout-node p:*policy* root
+                                               (c:make-rect 0 0 1000 800)))
+                    (leaves (remove-if-not
+                             (lambda (pl) (typep (first pl) 'c:leaf))
+                             placements))
+                    (rects (mapcar #'third leaves)))
+               (is (= 4 (length rects)) "all four windows are placed")
+               (is (= 2 (length (remove-duplicates (mapcar #'c:rect-x rects))))
+                   "two columns: the master column and the stack column")
+               (let* ((xs (mapcar #'c:rect-x rects))
+                      (left (reduce #'min xs))
+                      (masters (remove-if-not (lambda (r) (= (c:rect-x r) left))
+                                              rects)))
+                 (is (= 2 (length (remove-duplicates xs)))
+                     "no third x: every non-master pane shares the stack column")
+                 (is (= 1 (length masters))
+                     "exactly one pane is the master")
+                 (is (= 3 (length (remove-if-not
+                                   (lambda (r) (> (c:rect-x r) left))
+                                   rects)))
+                     "and the other three are in the stack column")))
+          (ms:disable))
+        (is (equal before (t*::shape root))
+            "disabling gives the original tree back, nothing had moved")))))
+
 (test the-tree-is-untouched
   "Only the arrangement changed.  This is why switching layouts loses no
 window: the splits are still there, still nested, still holding what they

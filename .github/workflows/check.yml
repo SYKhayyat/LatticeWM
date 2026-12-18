@@ -7,7 +7,7 @@
 # test entirely — so the one check that receives state rather than constructing
 # it was the one check nothing ran unattended.
 #
-# Five jobs now, and each answers a question the others cannot.
+# Six jobs now, and each answers a question the others cannot.
 #
 #   check  — the whole of `make check': build, twenty-five gates, the unit suite, and
 #            the integration suite against a headless river, with
@@ -58,6 +58,14 @@
 #            when river bumped river_window_manager_v1 from 4 to 5 in a *patch*
 #            release.  Leaving it to `nix build' on somebody's laptop is how
 #            that gets found at a login screen instead.
+#
+#   newer-river — a channel unpinned from flake.lock, so the integration
+#            suite runs against a river new enough for
+#            river_touch_gestures_v1 (>= 0.5.0, #177).  The locked 0.4.6 can
+#            only exercise the gesture table and runtime seam; this job is
+#            where the real touch-gesture objects are configured.  If the
+#            channel still has an older river the step says so and skips rather
+#            than failing on a compositor it cannot fetch.
 #
 #   surface — `make surface && git diff --exit-code doc/'.  Two lines, and
 #            they convert the largest unbacked claim in the corpus into a fact.
@@ -333,3 +341,41 @@ jobs:
           fi
           cp /tmp/OPTIONS.txt.kept doc/OPTIONS.txt
           git diff --exit-code -- doc/
+
+  newer-river:
+    name: headless river >= 0.5.0 (touch gestures)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v27
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+      - name: what river is in the unpinned channel?
+        id: river
+        run: |
+          set -eu
+          version=$(nix-instantiate --eval -E '(import <nixpkgs> {}).river.version' | tr -d '"\n')
+          echo "channel river is $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if nix-instantiate --eval -E "with import <nixpkgs> {}; lib.versionAtLeast \"$version\" \"0.5.0\"" | grep -qx true
+          then
+            echo "enough=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enough=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::nixos-unstable currently has river $version, below 0.5.0; river_touch_gestures_v1 integration skipped"
+          fi
+      - uses: actions/cache@v4
+        if: steps.river.outputs.enough == 'true'
+        with:
+          path: ~/.cache/common-lisp
+          key: fasl-newer-river-${{ steps.river.outputs.version }}-${{ hashFiles('**/*.lisp', '**/*.asd') }}
+          restore-keys: fasl-newer-river-
+      - name: integration against river >= 0.5.0
+        if: steps.river.outputs.enough == 'true'
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          nix-shell -I nixpkgs=channel:nixos-unstable shell-river-newer.nix \
+            --run 'make build integration REQUIRE_INTEGRATION=1'

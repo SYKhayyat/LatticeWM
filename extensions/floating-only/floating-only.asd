@@ -28,7 +28,7 @@ unconditional yes.  The conventional tree is never entered."
 
 (defsystem "floating-only/tests"
   :description "Tests for the floating-only policy."
-  :depends-on ("floating-only" "latticewm/tests" "fiveam")
+  :depends-on ("floating-only" "master-stack" "latticewm/tests" "fiveam")
   :serial t
   :components
   ((:module "tests"

@@ -410,6 +410,7 @@ form of \"sharing\" a Wayland compositor allows — a surface has one geometry,
 so two outputs cannot display the *same* window twice; see #96.  The cursor's
 output is the leader and keeps the workspace; the other screen joins it.  Give
 it again to span three or four; the output joins the group already there."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :direction)
   (let* ((here (cursor-output))
          (target (and here (output-in-direction-not-sharing here direction))))
@@ -434,6 +435,7 @@ it again to span three or four; the output joins the group already there."
 The rest of the group keeps sharing among themselves.  The plane that was
 shared stays on the leader; the screen you are on is given the next free
 workspace, because the one it was looking at is still the group's."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((output (cursor-output)))
     (if (null (and output (c:output-share-group output)))
         (notify "this workspace is not shared")
@@ -443,6 +445,7 @@ workspace, because the one it was looking at is still the group's."
 
 (defcommand list-shared ()
   "List every shared workspace and the screens showing it."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((groups '()))
     (dolist (output (all-outputs))
       (let ((group (c:output-share-group output)))
@@ -489,6 +492,7 @@ FOLLOW takes the cursor with the workspace, for the keyboard to arrive where the
 work you just moved now is.  Without it you stay and look at what you traded
 for, which is right when you are shipping a distraction away and wrong when you
 are following your work."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :direction)
   (let* ((here (cursor-output))
          (target (and here (ignore-errors (resolve-output which))))
@@ -525,6 +529,7 @@ are following your work."
 
 (defcommand list-outputs ()
   "Show every screen: what it is called, how big it is, and what it is showing."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (let ((outputs (all-outputs))
         (here (cursor-output)))
@@ -596,6 +601,7 @@ that the table a human reads and the table the runtime consults cannot drift."
 
 `M-x pin-workspace 3 HDMI-A-1'.  The imperative half of *WORKSPACE-PINS*: the
 same table, edited by a command instead of by a config file."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :number :output)
   (let ((name (and output (c:output-name output))))
     (cond ((null name) (notify "that screen has no name yet") nil)
@@ -618,6 +624,7 @@ same table, edited by a command instead of by a config file."
 
 (defcommand unpin-workspace (which)
   "Let a workspace go anywhere again."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :number)
   (let ((entry (and (integerp which)
                     (assoc which *workspace-pins* :test #'eql))))
@@ -630,6 +637,7 @@ same table, edited by a command instead of by a config file."
 
 (defcommand pins ()
   "List the workspace pins, and whether each screen is here."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (show-help-page
    "workspace pins"
    (if (null *workspace-pins*)

@@ -24,7 +24,8 @@
     (values (results-status results) (length results))))
 
 (defmacro with-launcher (&body body)
-  `(let ((l:*actions* '())
+  `(let ((l::*enabled* t)
+         (l:*actions* '())
          (l:*extra-sources* '())
          (l:*enable-desktop-source* t)
          (l:*enable-path-source* t)
@@ -257,3 +258,25 @@ and the callback runs the record the chosen title names."
         (setf r::*prompt* nil)
         (funcall callback "note"))
       (is (eq :yes ran) "the chosen record ran"))))
+
+(test enable-disable-keeps-sources-and-round-trips
+  "Loading launcher is invisible until ENABLE, ENABLE/DISABLE round-trips
+idempotently, and DISABLE no longer discards the user's extra sources (#170)."
+  (let ((l::*enabled* nil)
+        (l:*extra-sources* '())
+        (l:*actions* '()))
+    (is-false (l:enabled-p))
+    (is-false (l:launch "nothing") "disabled: launching refuses")
+    (l:define-source "mine" (lambda () '()))
+    (l:enable)
+    (l:enable)
+    (is-true (l:enabled-p))
+    (is (= 1 (length l:*extra-sources*)) "the source is there")
+    (l:disable)
+    (is-false (l:enabled-p))
+    (is (= 1 (length l:*extra-sources*))
+        "disable keeps the user's extra sources")
+    (l:enable)
+    (is-true (l:enabled-p) "enabling a second time after disable works")
+    (is (= 1 (length l:*extra-sources*)) "and they are still there")
+    (l:disable)))

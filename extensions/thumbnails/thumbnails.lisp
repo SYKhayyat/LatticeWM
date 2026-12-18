@@ -186,6 +186,7 @@ variable read and no capture is ever attempted: OFF is not `capture and discard'
 With no argument it toggles.  =M-x thumbnails on= and =M-x thumbnails off= are
 the explicit forms, and either word is accepted before it is parsed as a
 preference -- a command that only toggles is a command you cannot script."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :string)
   (let* ((word (and state (string-downcase (string-trim '(#\space #\tab) state))))
          (wanted (cond ((null word) (not *thumbnails*))
@@ -212,6 +213,7 @@ preference -- a command that only toggles is a command you cannot script."
 For a window that changed while the deck was open, and for the case where a
 picture is simply wrong: the cache is the one piece of stale state this module
 keeps."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (r:notify "forgot ~d picture~:p" (forget-pictures)))
 
 ;;; ============================================================== plumbing

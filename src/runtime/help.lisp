@@ -163,6 +163,7 @@ a window is not on screen.
 
 Everything here is read, nothing is changed: this is the page you open when you
 are about to use one of the verbs and want to know what it will do."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :window)
   (let* ((state (c:window-state *world* window))
          (output (current-output))

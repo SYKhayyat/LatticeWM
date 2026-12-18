@@ -163,6 +163,7 @@ Nothing here is animated on a compositor's behalf: windows belong to the
 compositor and river has no animation request.  What fades is what this program
 draws itself -- the keymap page, the map, a peek -- and this lists the
 transitions that have been given a time of their own."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (cons (cons :default (list *animation-curve* *animation-duration*))
         (loop for transition in (animation-transitions)
@@ -176,6 +177,7 @@ transitions that have been given a time of their own."
 The transition is a keyword -- `:open' for the keymap page arriving, `:peek' for
 a glance at the whole plane -- and this is a table entry, not a mode: take it
 away with M-x FORGET-ANIMATION and the shipped pair applies again."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :transition :animation-curve :animation-duration)
   (setf (animation-for transition) (list curve duration))
   transition)
@@ -184,6 +186,7 @@ away with M-x FORGET-ANIMATION and the shipped pair applies again."
   "Take a transition's own timing away; the shipped default applies again.
 
 Answers T when there was something to take away."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :animation-transition)
   (prog1 (and (member (animation-key transition) (animation-transitions)) t)
     (animation-forget transition)))

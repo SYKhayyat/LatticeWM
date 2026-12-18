@@ -424,6 +424,7 @@ not a thumbnail: it reports whether the three globals are bound, how many
 foreign toplevels the compositor listed, which of them matched, and -- when a
 frame arrived -- its size and a checksum of the pixels.  The checksum is the
 check that catches \"a frame arrived, and it is a black rectangle\"."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :string)
   (let ((report (capture-report name)))
     (cond

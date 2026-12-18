@@ -75,16 +75,19 @@ permission to lose what was recorded."
 
 A journal in progress keeps its entries: START twice is one journal with
 more in it, not two journals."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (cond (*recording* (r:notify "already recording") nil)
         (t (setf *recording* t) t)))
 
 (r:defcommand stop-journal ()
   "Stop recording.  The entries stay until cleared or saved-and-cleared."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (cond ((not *recording*) (r:notify "not recording") nil)
         (t (setf *recording* nil) t)))
 
 (r:defcommand clear-journal ()
   "Forget every recorded entry.  Saved journals are files; they stay."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (setf *journal* '())
   nil)
 
@@ -116,6 +119,7 @@ with a journals/ subdirectory we can write."
 
 (r:defcommand save-journal-as (name)
   "Write the journal to file NAME, keeping it in memory as well."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :name)
   (let ((file (journal-file name)))
     (cond
@@ -134,6 +138,7 @@ with a journals/ subdirectory we can write."
 
 (r:defcommand load-journal (name)
   "Replace the in-memory journal with saved journal NAME's entries."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :journal-name)
   (let ((file (journal-file name)))
     (cond
@@ -173,6 +178,7 @@ other than what happened."
 Into THIS session -- into a fresh one tomorrow after loading the journal it
 saved.  An entry that fails is reported and skipped, because a journal is a
 list of intentions and the world they meet has moved on."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((total (length *journal*)) (failed 0))
     (dolist (entry *journal*)
       (unless (guarded-run (car entry) (cdr entry))

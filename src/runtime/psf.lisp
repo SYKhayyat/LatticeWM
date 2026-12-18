@@ -132,6 +132,7 @@ for."
 The whole of what changing the font takes, from a prompt, with no restart:
 the overlays are redrawn from the new metrics on the next frame.  For a
 font in one place only, write a FONT-FOR method instead."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :shell-command)
   (handler-case
       (let ((font (load-psf (string-trim " " command))))

@@ -352,6 +352,7 @@ Returns the number of commands spawned, or NIL when there is no recorded
 session or its version is not this one's.  A recorded command whose window
 never arrives leaves the empty pane it was promised — the honest outcome
 when an application has gone missing."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((file (session-file)))
     (when (and file (probe-file file))
       (let ((form (guarded-read file)))

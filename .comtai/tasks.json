@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "next_id": 26,
+  "next_id": 28,
   "tasks": [
     {
       "id": 1,
@@ -145,7 +145,7 @@
     {
       "id": 11,
       "title": "#158 bare-metal display umbrella",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src"
@@ -154,12 +154,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.036060135Z",
-      "updated": "2026-12-18T20:38:05.036060135Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 12,
       "title": "#165 seven extensions gave no enable/disable",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "extensions"
@@ -168,12 +168,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.055236627Z",
-      "updated": "2026-12-18T20:38:05.055236627Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 13,
       "title": "#156 floating-only replaces policy class instead of composing",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src"
@@ -182,12 +182,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.074524664Z",
-      "updated": "2026-12-18T20:38:05.074524664Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 14,
       "title": "#170 launcher enable/disable/enabled-p and lattice enabled-p",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src"
@@ -196,12 +196,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.092493967Z",
-      "updated": "2026-12-18T20:38:05.092493967Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 15,
       "title": "#169 lattice:disable directional focus signals",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src"
@@ -210,12 +210,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.113448574Z",
-      "updated": "2026-12-18T20:38:05.113448574Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 16,
       "title": "#157 lattice:enable :cols/:rows ignored when layout restores",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src"
@@ -224,12 +224,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.171844069Z",
-      "updated": "2026-12-18T20:38:05.171844069Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 17,
       "title": "#164 master-stack applies to every nested split",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src"
@@ -238,12 +238,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.202944871Z",
-      "updated": "2026-12-18T20:38:05.202944871Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 18,
       "title": "#154 separate focus within a cell from focus between cells",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src"
@@ -252,12 +252,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.230431375Z",
-      "updated": "2026-12-18T20:38:05.230431375Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 19,
       "title": "#153 lattice:enable takes Ctrl+Super resize keys",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src"
@@ -266,12 +266,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.315168959Z",
-      "updated": "2026-12-18T20:38:05.315168959Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 20,
       "title": "#168 gate 25 empty *contract-expected* and commands",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "tools/gates.lisp"
@@ -280,12 +280,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.379148630Z",
-      "updated": "2026-12-18T20:38:05.379148630Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 21,
       "title": "#172 replay --expect against layout snapshot",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "tools/integration.lisp"
@@ -294,12 +294,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.413033585Z",
-      "updated": "2026-12-18T20:38:05.413033585Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 22,
       "title": "#176 record pointer/gesture fence coverage",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "tests/test-pointer.lisp"
@@ -308,12 +308,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.438185270Z",
-      "updated": "2026-12-18T20:38:05.438185270Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 23,
       "title": "#177 gesture path untested with river >= 0.5.0",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "tools"
@@ -322,12 +322,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.459502650Z",
-      "updated": "2026-12-18T20:38:05.459502650Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 24,
       "title": "#161 zoomed-out lattice shows only program names",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src"
@@ -336,17 +336,45 @@
         "kind": "manual"
       },
       "created": "2026-12-18T20:38:05.488682812Z",
-      "updated": "2026-12-18T20:38:05.488682812Z"
+      "updated": "2026-12-18T22:41:14.370494294Z"
     },
     {
       "id": 25,
       "title": "FILE: integration echo-area alternate-buffer check flaked once in two runs",
-      "state": "todo",
+      "state": "done",
       "origin": {
         "kind": "manual"
       },
       "created": "2026-12-18T21:12:42.540414355Z",
-      "updated": "2026-12-18T21:12:42.540414355Z"
+      "updated": "2026-12-18T22:52:00.284861579Z"
+    },
+    {
+      "id": 26,
+      "title": "FILE: #158 pane draws black on bare metal (repro with --log-level debug + rects)",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/emit.lisp"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T22:40:53.970825919Z",
+      "updated": "2026-12-18T22:40:53.970825919Z"
+    },
+    {
+      "id": 27,
+      "title": "FILE: #158 fullscreen leaves other panes as lines that take focus (repro on bare metal)",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/emit.lisp"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T22:40:53.986456667Z",
+      "updated": "2026-12-18T22:40:53.986456667Z"
     }
   ]
 }

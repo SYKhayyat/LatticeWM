@@ -40,9 +40,13 @@
   "A fresh world whose workspace has been turned into a grid."
   `(let ((r:*world* (c:make-world))
          (p:*policy* (make-instance 'p:conventional-policy)))
-     (open-windows ,windows)
-     (g:grid ,columns)
-     ,@body))
+     (g:enable)
+     (unwind-protect
+          (progn
+            (open-windows ,windows)
+            (g:grid ,columns)
+            ,@body)
+       (g:disable))))
 
 (defun the-grid (&optional (world r:*world*))
   (c:resolve-path (c:world-root world) '(0)))
@@ -244,9 +248,13 @@ pointer to the left edge at every boundary."
 (test grid-columns-outside-a-grid-says-so-rather-than-refusing-silently
   (let ((r:*world* (c:make-world))
         (p:*policy* (make-instance 'p:conventional-policy)))
-    (open-windows 2)
-    (is (stringp (g:grid-columns 3))
-        "the echo area was told why nothing happened")))
+    (g:enable)
+    (unwind-protect
+         (progn
+           (open-windows 2)
+           (is (stringp (g:grid-columns 3))
+               "the echo area was told why nothing happened"))
+      (g:disable))))
 
 (test running-grid-again-sets-the-width-instead-of-nesting
   (with-grid (:windows 5 :columns 2)
@@ -304,3 +312,17 @@ method, and two windows in a split are two panes rather than two cells."
       (is (not (g:grid-p (c:resolve-path root '(0))))
           "the workspace is still a stack, because nothing turned it into a
 grid -- the module is loaded, and that is all"))))
+
+(test enable-disable-registers-and-removes-the-kind
+  "Loading grid is invisible until ENABLE: the :GRID kind RESTYLE offers is
+registered by ENABLE and removed by DISABLE, and enabling twice is safe."
+  (let ((g::*enabled* nil))
+    (is-false (g:enabled-p))
+    (is-false (r:container-kind-registered-p :grid))
+    (g:enable)
+    (g:enable)
+    (is-true (g:enabled-p))
+    (is-true (r:container-kind-registered-p :grid))
+    (g:disable)
+    (is-false (g:enabled-p))
+    (is-false (r:container-kind-registered-p :grid))))

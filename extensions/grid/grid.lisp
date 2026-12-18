@@ -17,6 +17,49 @@
 
 (in-package #:grid)
 
+;;; ------------------------------------------------------------- lifecycle
+
+(defvar *enabled* nil
+  "True while the grid module is enabled.
+
+Loading the module defines the kind, methods and commands; ENABLE registers the
+:GRID container kind with RESTYLE and DISABLE removes it, so merely loading is
+invisible until enabled.")
+
+(defun enabled-p ()
+  "True while the grid module is enabled."
+  *enabled*)
+
+(defun register-kind ()
+  (r:define-container-kind
+   :grid
+   (lambda (children &key argument)
+     (make-instance 'grid-container
+                    :columns (and (integerp argument) (plusp argument) argument)
+                    :children (copy-list children)))
+   :description "cells in reading order, N columns wide"))
+
+(defun enable ()
+  "Turn the grid module on: register the :GRID container kind for RESTYLE.
+Idempotent."
+  (unless *enabled*
+    (setf *enabled* t)
+    (register-kind))
+  t)
+
+(defun disable ()
+  "Turn the grid module off: unregister :GRID so RESTYLE no longer offers it."
+  (when *enabled*
+    (setf *enabled* nil)
+    (r:remove-container-kind :grid))
+  t)
+
+(defun require-enabled ()
+  "True when enabled, otherwise say so in the echo area and answer NIL."
+  (if *enabled*
+      t
+      (progn (r:notify "grid is not enabled") nil)))
+
 ;;; ------------------------------------------------------------- the option
 
 (p:define-option *grid-columns* nil
@@ -202,14 +245,6 @@ guarantees validity at the end."
 ;;; the kind is registered, and so does any other command that asks the registry
 ;;; what this program can arrange.  The constructor is what RESTYLE calls with
 ;;; the children it finds in the container being changed.
-(r:define-container-kind
- :grid
- (lambda (children &key argument)
-   (make-instance 'grid-container
-                  :columns (and (integerp argument) (plusp argument) argument)
-                  :children (copy-list children)))
- :description "cells in reading order, N columns wide")
-
 ;;; ------------------------------------------------------- reachability
 
 ;;; A CONFIGURATION FILE IS READ IN LATTICEWM/USER, so an option whose symbol
@@ -235,14 +270,16 @@ do to one half of a workspace."
 This is the grid's version of zoom, and it changes nothing about the tree: only
 the divisor in the drawing.  Says so in the echo area when the cursor is not in
 a grid, rather than refusing silently."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :number)
-  (let ((grid (current-grid)))
-    (if (null grid)
-        (r:notify "the cursor is not in a grid")
-        (progn
-          (setf (grid-column-count grid) (max 1 columns))
-          (r:relayout :force t)
-          (r:notify "grid: ~d columns" (column-count grid))))))
+  (when (require-enabled)
+    (let ((grid (current-grid)))
+      (if (null grid)
+          (r:notify "the cursor is not in a grid")
+          (progn
+            (setf (grid-column-count grid) (max 1 columns))
+            (r:relayout :force t)
+            (r:notify "grid: ~d columns" (column-count grid)))))))
 
 (r:defcommand grid (&optional (columns nil))
   "Turn the container the cursor is in into a grid of COLUMNS columns.
@@ -260,7 +297,10 @@ Running it on a container that is already a grid sets the width instead of
 nesting one grid inside another, because that is what a person means by running
 it twice, and a grid inside a grid is still one M-x restyle away for anyone who
 wants one."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :number)
+  (unless (require-enabled)
+    (return-from grid nil))
   (let* ((world r:*world*)
          (path (r:current-path))
          (container (and world (r:cursor-container path))))

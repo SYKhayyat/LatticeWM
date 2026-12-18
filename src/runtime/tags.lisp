@@ -136,6 +136,7 @@ across workspaces, across cells, and after any amount of rearranging."
 
 (defcommand untag-window (name)
   "Take a tag off the focused window."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :tag)
   (let ((window (focused-window)))
     (when window
@@ -206,6 +207,7 @@ time and applied to each member, which is the difference between `float these
 three' and three separate questions whose answers you would have to give
 identically.  As with WITH-WINDOW, the windows are not *focused*: the subject is
 named and the keyboard does not move."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :tag :command)
   (let ((inner (find-command command))
         (windows (group-windows name)))
@@ -243,6 +245,7 @@ named and the keyboard does not move."
 
 `jump-to-tag' answers *a* window carrying the tag; this answers the one you
 mean, which for a project tag is the window you were last working in."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :tag)
   (let ((windows (group-windows name)))
     (cond
@@ -263,6 +266,7 @@ mean, which for a project tag is the window you were last working in."
 are anywhere at all, which are different questions: a group put away with
 minimize is still your group, and one command should bring it back rather than
 a picker per window."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :tag)
   (let* ((windows (group-windows name))
          (hidden (remove-if-not #'c:window-minimized-p windows)))
@@ -280,6 +284,7 @@ a picker per window."
 
 The `set up my project' verb: tag the four windows once, and afterwards one
 keystroke collects them wherever they have drifted to."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :tag)
   (let ((windows (windows-tagged name))
         (moved 0))
@@ -373,6 +378,7 @@ it away again."
 
 (defcommand scratchpad-show (name)
   "Summon the window on the scratchpad called NAME."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :scratchpad)
   (let ((windows (scratchpad-windows name)))
     (cond
@@ -533,6 +539,7 @@ The durable half of a scratchpad: the membership already survives a restart,
 but a scratchpad whose *window* did not come back needs a statement about the
 application rather than about a window.  Claim it once and its next window
 joins by itself -- put away, ready for the one key that summons it."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :name :app-id)
   (let ((canonical (claim-scratchpad name app-id)))
     (notify "~(~a~) will claim ~a" canonical app-id)
@@ -540,6 +547,7 @@ joins by itself -- put away, ready for the one key that summons it."
 
 (defcommand scratchpad-unclaim (name)
   "Stop claiming a window for the NAME scratchpad.  Its current members stay."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :scratchpad-with-claim)
   (unclaim-scratchpad name)
   (notify "~(~a~) claims nothing now" name)
@@ -547,6 +555,7 @@ joins by itself -- put away, ready for the one key that summons it."
 
 (defcommand list-scratchpad-claims ()
   "Show which application goes on which scratchpad."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (ensure-scratchpad-claims)
   (if (null *scratchpad-claims*)
       (notify "no scratchpad claims -- M-x scratchpad-claim")

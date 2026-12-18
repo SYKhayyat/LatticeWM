@@ -225,6 +225,7 @@ worse than one that says it did not carry it."
 
 (defcommand profiles ()
   "List the profiles in your configuration directory."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (let ((names (profile-names)))
     (notify "~d profile~:p~@[: ~{~a~^, ~}~]"
@@ -238,6 +239,7 @@ A profile is an ordinary configuration file in
 ~/.config/latticewm/profiles/.  Loading one applies it to the running session --
 options, key bindings, gestures, and anything else the file does -- so the
 difference between two profiles is one command rather than one restart."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :profile)
   (handler-case (load-profile name)
     (error (condition) (notify "~a" condition))))
@@ -249,6 +251,7 @@ What is written is what DIFFERS from the shipped configuration: options you
 changed, the gesture table, and your key bindings.  That is deliberate -- a
 profile that froze every value would pin you to the defaults of the release
 that wrote it -- and the file is an ordinary config file you can edit."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :profile-name)
   (handler-case
       (let ((path (write-profile name)))
@@ -258,6 +261,7 @@ that wrote it -- and the file is an ordinary config file you can edit."
 
 (defcommand profile-delete (name)
   "Delete a profile file.  The window manager does not ask twice."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :profile)
   (handler-case
       (if (delete-profile name)
@@ -267,6 +271,7 @@ that wrote it -- and the file is an ordinary config file you can edit."
 
 (defcommand profile-current ()
   "Say which profile was loaded most recently, if any."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (notify "~@[profile: ~a~]~:[~;no profile loaded~]"
           *current-profile* (null *current-profile*))

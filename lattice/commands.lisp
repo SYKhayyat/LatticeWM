@@ -59,20 +59,24 @@ Note what it costs, because it is not free and cannot be made free: there is
 no scaling primitive anywhere in the river protocol, so every zoom step gives
 every visible window new dimensions.  Terminals rewrap.  Browsers reflow.  This
 is why zoom is not animated — it would relayout every window every frame."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((focus (current-cell)))
       (set-zoom grid (+ (zoom-index (grid-viewport grid)) steps) :focus focus))))
 
 (r:defcommand zoom-in (&optional (steps 1))
   "Show less of the plane, down to a single cell filling the screen."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (zoom-out (- steps)))
 
 (r:defcommand zoom-reset ()
   "Back to one cell, filling the screen."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid) (set-zoom grid 0 :focus (current-cell))))
 
 (r:defcommand zoom-to (cols rows)
   "Show exactly COLS by ROWS cells, whether or not that is on the ladder."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((viewport (grid-viewport grid))
           (focus (current-cell)))
@@ -85,6 +89,7 @@ is why zoom is not animated — it would relayout every window every frame."
 
 (r:defcommand zoom-fit ()
   "Zoom out just far enough to show everything that has a window in it."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((cells (occupied-cells grid)))
       (when cells
@@ -110,6 +115,7 @@ amount stays visible; a different part of the plane is under it.
 
 Panning is cheap — it is set_position only, no resize — which is why panning
 could be animated later and zooming could not."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let* ((viewport (grid-viewport grid))
            (dx (if (c:direction-horizontal-p direction)
@@ -126,6 +132,7 @@ could be animated later and zooming could not."
 
 The escape hatch for having panned away and lost yourself, which is the
 failure mode a zooming interface has to have an answer for."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((focus (current-cell)))
       (when focus (ensure-visible grid focus)))))
@@ -159,6 +166,7 @@ DESIGN D1 layer 4.  Coordinates are displayed everywhere and typeable as a
 jump target, but they are the escape hatch rather than the interface —
 relative motion is the overwhelming majority of real navigation, and durable
 names are the layer humans actually remember."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (goto-cell (cell x y)))
 
 (r:defcommand name-cell (name)
@@ -167,6 +175,7 @@ names are the layer humans actually remember."
 DESIGN D1 layer 3.  `code', `mail', `scratch'.  Names, not numbers: numbers
 are for the machine and for the escape hatch, and a name is what you actually
 remember three days later."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((address (current-cell)))
       (when address
@@ -177,6 +186,7 @@ remember three days later."
 
 (r:defcommand goto-name (name)
   "Jump to the cell named NAME."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let* ((grid (current-grid))
          (address (and grid (gethash name (grid-names grid)))))
     (when address (goto-cell address))))
@@ -188,6 +198,7 @@ The spreadsheet Ctrl+Arrow idiom.  DESIGN D3 makes this the *modified* motion
 and plain single-cell motion the default, because zoom-out is the primary
 orientation tool and keeping default motion distance-predictable preserves
 muscle memory.  This is one modifier away for when you are crossing a gap."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let* ((from (current-cell))
            (dx (if (c:direction-horizontal-p direction)
@@ -195,13 +206,13 @@ muscle memory.  This is one modifier away for when you are crossing a gap."
            (dy (if (c:direction-vertical-p direction)
                    (- (c:direction-sign direction)) 0)))
       (when from
-        (loop with here = from
+        (loop with here = (cell (+ (cell-x from) dx) (+ (cell-y from) dy))
               repeat 1000
-              do (setf here (cell (+ (cell-x here) dx) (+ (cell-y here) dy)))
-                 (let ((node (c:child-at grid here)))
-                   (when (and node (not (c:node-empty-p node)))
-                     (goto-cell here)
-                     (return here))))))))
+              for node = (c:child-at grid here)
+              when (and node (not (c:node-empty-p node)))
+                do (goto-cell here :create nil)
+                   (return here)
+              do (setf here (cell (+ (cell-x here) dx) (+ (cell-y here) dy))))))))
 
 ;;; ==================================================================
 ;;; MOVING THINGS BETWEEN CELLS
@@ -213,6 +224,7 @@ muscle memory.  This is one modifier away for when you are crossing a gap."
 If that cell is empty the pane becomes its whole contents; if it is occupied
 the pane joins as a split, which is the shipped answer to move-onto-occupied
 and the only one that never destroys structure."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (move-path-to-cell (c:world-cursor r:*world*) x y :follow follow))
 
 (defun move-path-to-cell (from x y &key follow)
@@ -244,6 +256,7 @@ batch verb needs one destination, and 'the cell I am looking at' is the only
 one the person pressing the key can see.  Panes already in that cell are left
 alone rather than reported as failures — a selection is a broad gesture and
 half of it being where you are sending it is not an error."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (multiple-value-bind (grid ignored base) (cursor-plane r:*world*)
     (declare (ignore ignored))
     (let ((target (cell x y))
@@ -281,6 +294,7 @@ half of it being where you are sending it is not an error."
 
 (r:defcommand move-cell (direction &key (follow t))
   "Move the focused pane one cell DIRECTION."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((from (current-cell)))
     (when from
       (let ((dx (if (c:direction-horizontal-p direction)
@@ -313,6 +327,7 @@ above it, and the cursor moves into it so the next window you open lands
 there.  An existing *empty* neighbour is treated as the half already made —
 the cursor just steps into it — and an occupied one refuses, because there is
 nothing to subdivide and somebody is already standing there."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((here (current-cell)))
       (when here
@@ -338,6 +353,7 @@ neighbour: an empty neighbour simply goes away, and an occupied one joins as
 a split inside the current cell — the same ':join :split' answer MOVE-TO-CELL
 ships for moving onto an occupied cell, and the only one that never destroys
 structure.  Refuses when there is no neighbour cell at all."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((here (current-cell)))
       (when here
@@ -370,6 +386,7 @@ structure.  Refuses when there is no neighbour cell at all."
 The coordinate-space analogue of the pane SWAP: two subtrees trade places and
 nothing else moves.  The cursor follows the window.  Refuses when there is no
 neighbour cell to swap with."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((here (current-cell)))
       (when here
@@ -390,6 +407,7 @@ neighbour cell to swap with."
 
 The coordinate version of SWAP-CELL: SWAP-CELL works on the neighbour in a
 direction, this on a named coordinate.  Refuses when there is no cell at X, Y."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((here (current-cell))
           (other (cell x y)))
@@ -429,6 +447,7 @@ window beside the one you are reading.  This targets the *cell*: the next
 window joins the cell's own split rather than subdividing the pane you are
 standing in, and an empty cell simply receives it.  The difference only shows
 in a cell that holds more than one pane, which is exactly when it matters."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :number)
   (let ((address (current-cell)))
     (cond
@@ -521,6 +540,7 @@ FOLLOW takes you with it, selecting the workspace and landing on the pane,
 which is what makes this usable as 'go there and put this in it' from one key.
 Without it the cursor is repaired where the pane came from and the echo area
 says where the window went — the pair every send verb uses."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :number :cell)
   (let* ((stack (r:workspace-stack))
          (from (r:current-path))
@@ -599,6 +619,7 @@ itself moved.
 FOLLOW moves the cursor with the cell, which is the useful default and matches
 MOVE-TO-CELL.  The cursor lands on whatever leaf the move left it on, so moving
 a cell you are standing in does not move you somewhere else in it."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (multiple-value-bind (grid ignored base) (cursor-plane r:*world*)
     (declare (ignore ignored))
     (let ((here (and grid (current-cell)))
@@ -662,6 +683,7 @@ have on screen.
 Refuses when the destination holds anything.  Copying onto a live cell would
 either destroy its windows or silently mean 'move', and neither is what the
 verb says."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((here (current-cell))
           (target (cell x y)))
@@ -692,6 +714,7 @@ save and the :WINDOW-CLOSED hook fires for whatever was watching; the cell's
 subtree leaves the plane in the same step rather than being emptied window by
 window.  The cursor is repaired to a real cell, which is what TIDY does after
 the same kind of change."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((here (current-cell)))
       (when here
@@ -720,6 +743,7 @@ DESIGN D8: a width belongs to a *column* and spans every row, exactly like a
 spreadsheet.  That is what lets cells be non-uniform without the lattice going
 ragged — freely-sized independent cells would destroy the alignment that makes
 integer coordinates describe anything real."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((address (current-cell)))
       (when address
@@ -729,6 +753,7 @@ integer coordinates describe anything real."
 
 (r:defcommand resize-row (&optional (amount 1/10))
   "Make the current row taller by AMOUNT, across every column."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((address (current-cell)))
       (when address
@@ -744,6 +769,7 @@ height every column, but this cell may deviate from its own track box.  The box
 scales about its centre, so the cell still names the same place on the plane —
 only its size disagrees with the track grid.  That is the one layout the
 spreadsheet cannot express, a cell wider than its same-column neighbours."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((address (current-cell)))
       (when address
@@ -756,6 +782,7 @@ spreadsheet cannot express, a cell wider than its same-column neighbours."
 
 The inverse of RESIZE-CELL, for undoing one cell without running
 EQUALIZE-CELLS and flattening every column and row you had set."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((address (current-cell)))
       (when address
@@ -781,6 +808,7 @@ will resize the windows on screen.  If that turns out to be intolerable:~%~
 
 (r:defcommand equalize-cells ()
   "Give every column and row an equal share again, and every cell scale 1."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (clrhash (grid-col-widths grid))
     (clrhash (grid-row-heights grid))
@@ -795,6 +823,7 @@ will resize the windows on screen.  If that turns out to be intolerable:~%~
 
 Holes are legitimate and are never removed automatically (D13), but a hole you
 made by walking across it is litter rather than intent.  This is the broom."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let ((dropped (tidy-grid grid :keep (list (current-cell)))))
       (r:logmsg :info "dropped ~d empty cell~:p" dropped)
@@ -802,6 +831,7 @@ made by walking across it is litter rather than intent.  This is the broom."
 
 (r:defcommand lattice-status ()
   "Print where you are on the plane, and what is on it."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((grid (current-grid)))
     (if (null grid)
         (format t "~&not inside a lattice~%")
@@ -858,7 +888,11 @@ object rather than replacing it."
                     '#:lattice)
             :direct-superclasses (list (find-class 'lattice-mixin) base)))))
 
-(defun enable (&key (cols 1) (rows 1) (keys t))
+(defun enabled-p ()
+  "True while the lattice is composed over the current policy."
+  (typep (p:current-policy) 'lattice-mixin))
+
+(defun enable (&key ((:cols cols) nil cols-p) ((:rows rows) nil rows-p) (keys t))
   "Switch the running window manager over to the lattice.  Live.
 
     (load-extension \"lattice\")
@@ -922,7 +956,18 @@ reported an error under the very tool written to check configurations."
   ;; is born the same shape as the ones created here.  Without it, ENABLE's
   ;; COLS and ROWS described a moment rather than a session, and workspace 7
   ;; opened at a zoom nobody had asked for.
-  (setf *default-viewport* (cons (max 1 cols) (max 1 rows)))
+  ;; #157: COLS and ROWS are optional.  When given they apply to every plane
+  ;; in the world, including one that came back from a saved layout with an
+  ;; 8x6 viewport; the argument is the instruction the user just typed, and
+  ;; silently keeping a saved size over it is the bug the issue names.  When
+  ;; omitted they leave a restored plane's own viewport alone (a new plane
+  ;; still gets 1x1, or whatever an earlier explicit ENABLE recorded here),
+  ;; because REWRAP-AFTER-RESTORE calls ENABLE-IN with no arguments and must
+  ;; not flatten every saved viewport to 1x1.
+  (when cols-p (setf (car *default-viewport*) (max 1 (or cols 1))))
+  (when rows-p (setf (cdr *default-viewport*) (max 1 (or rows 1))))
+  (setf cols (and cols-p (max 1 (or cols 1)))
+        rows (and rows-p (max 1 (or rows 1))))
   (when keys (install-lattice-keys))
   ;; And again after a saved layout is restored, because that replaces the tree
   ;; wholesale — including the planes this call just made.  Enabling the
@@ -946,21 +991,37 @@ nothing at all."
     (when (and world (typep p:*policy* 'lattice-mixin))
       (enable-in world))))
 
-(defun enable-in (world &key (cols 1) (rows 1))
-  "Wrap every workspace of WORLD in a plane, and relayout."
-  (let ((root (c:world-root world)))
-    ;; Wrap each workspace that is not already a plane.
-    (if (typep root 'c:stack)
-        (loop for index from 0 below (c:container-count root)
-              for child = (c:child-at root index)
-              unless (typep child 'grid)
-                do (setf (c:child-at root index)
-                         (make-grid :cols cols :rows rows
-                                    :cells (list (cons (cell 0 0) child)))))
-        (unless (typep root 'grid)
-          (setf (c:world-root world)
-                (make-grid :cols cols :rows rows
-                           :cells (list (cons (cell 0 0) root))))))
+(defun enable-in (world &key cols rows)
+  "Wrap every workspace of WORLD in a plane, and relayout.
+
+COLS and ROWS, when non-NIL, are set on every plane already in WORLD as well
+as on any plane this call creates; NIL leaves an existing plane's viewport as
+it found it.  That is what lets a saved 8x6 plane be restored intact by the
+layout-restored hook (called with neither) while `(enable :cols 1 :rows 1)`
+still does what it says (#157).  A new plane gets 1x1 when its axis is NIL."
+  (let* ((root (c:world-root world))
+         (new-cols (or cols 1))
+         (new-rows (or rows 1)))
+    (flet ((apply-viewport (grid)
+             (let ((viewport (grid-viewport grid)))
+               (when viewport
+                 (when cols (setf (viewport-cols viewport) cols))
+                 (when rows (setf (viewport-rows viewport) rows))))))
+      ;; Wrap each workspace that is not already a plane, and apply an
+      ;; explicit viewport to the ones that already are.
+      (if (typep root 'c:stack)
+          (loop for index from 0 below (c:container-count root)
+                for child = (c:child-at root index)
+                do (if (typep child 'grid)
+                       (apply-viewport child)
+                       (setf (c:child-at root index)
+                             (make-grid :cols new-cols :rows new-rows
+                                        :cells (list (cons (cell 0 0) child))))))
+          (if (typep root 'grid)
+              (apply-viewport root)
+              (setf (c:world-root world)
+                    (make-grid :cols new-cols :rows new-rows
+                               :cells (list (cons (cell 0 0) root)))))))
     ;; Every path in the world just grew a cell on the front of it, so the
     ;; cursor moves even though nothing the user can see did.  Through
     ;; REPAIR-CURSOR rather than into the slot: it is REPAIR-PATH plus
@@ -968,7 +1029,8 @@ nothing at all."
     ;; shows the address needs to hear about this one most of all.
     (p:repair-cursor (p:current-policy) world)
     (r:relayout :force t)
-    (r:logmsg :info "lattice enabled: ~dx~d viewport" cols rows)
+    (r:logmsg :info "lattice enabled: ~dx~d viewport"
+              (or cols new-cols) (or rows new-rows))
     t))
 
 (defun install-lattice-keys (&optional (keymap r:*keymap*))
@@ -986,16 +1048,45 @@ panes, because motion never knew the difference."
       (r:define-key keymap (format nil "~aequal" shift) '("zoom-fit"))
       ;; Pan, and the cell-wise motions, on the same direction table the core
       ;; keymap uses — so nothing here has to know which keys mean which way.
+      ;; The #154 key layout, in one place:
+      ;;
+      ;;   Super+HJKL          focus within the cell, stopping at its edge
+      ;;                       (the core FOCUS binding stays; the lattice's
+      ;;                        STEP-ADDRESS answers NIL at the cell boundary)
+      ;;   Alt+Super+HJKL      next occupied cell, skipping empty ones
+      ;;   Ctrl+Super+HJKL     resize the pane (core binding restored)
+      ;;   Shift+Ctrl+Super+HJKL pan the plane
+      ;;   Alt+Shift+Super+HJKL swap panes within the cell (core binding)
+      ;;
+      ;; The displaced core commands get a key each (#153):
+      ;;   Ctrl+Alt+Super+HJKL send-to-output
+      ;;   Alt+Super+t         tidy (was Shift+Super+t, which is jump-to-tag)
+      ;;   Alt+Super+minus     scratchpad-toggle (Super+minus is zoom-out)
+      ;; And the remaining eighth direction combination carries the lattice's
+      ;; move-cell, so no lattice command loses its way out either.
       (loop for (direction . keys) in r::+direction-keys+
             do (dolist (key keys)
+                 (r:define-key keymap (format nil "~a~a" mod key)
+                   (list "focus" direction))
+                 (r:define-key keymap (format nil "~a~a" shift key)
+                   (list "move" direction))
                  (r:define-key keymap (format nil "~a~a" ctrl key)
-                   (list "pan" direction))
-                 (r:define-key keymap (format nil "~a~a" (mod+ :ctrl :shift) key)
+                   (list "resize" direction))
+                 (r:define-key keymap (format nil "~a~a" (mod+ :alt) key)
                    (list "goto-next-occupied" direction))
+                 (r:define-key keymap (format nil "~a~a" (mod+ :ctrl :shift) key)
+                   (list "pan" direction))
                  (r:define-key keymap (format nil "~a~a" (mod+ :alt :shift) key)
+                   (list "swap" direction))
+                 (r:define-key keymap (format nil "~a~a" (mod+ :ctrl :alt) key)
+                   (list "send-to-output" direction))
+                 (r:define-key keymap
+                   (format nil "~a~a" (mod+ :ctrl :alt :shift) key)
                    (list "move-cell" direction))))
       (r:define-key keymap (format nil "~ag" mod) '("pan-to-cursor"))
-      (r:define-key keymap (format nil "~at" shift) '("tidy"))
+      (r:define-key keymap (format nil "~at" (mod+ :alt)) '("tidy"))
+      (r:define-key keymap (format nil "~aminus" (mod+ :alt))
+        '("scratchpad-toggle"))
       ;; NOT Super+/.  That is HELP -- the one key that finds every other key,
       ;; the key the status-line hint points at, and the key a lost user is
       ;; told to press.  Taking it meant enabling the lattice silently removed

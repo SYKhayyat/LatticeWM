@@ -69,12 +69,14 @@ name, and it is THAT name which belongs in the macro.")
 
 Starting a new macro discards the previous un-saved one -- SAVE-MACRO is how
 a sequence says it means to be kept."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (cond
     (*recording-p* (r:notify "already recording") nil)
     (t (setf *macro* '() *recording-p* t) t)))
 
 (r:defcommand stop-macro ()
   "Stop recording.  The macro stays ready for PLAY-MACRO."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (cond
     ((not *recording-p*) (r:notify "not recording") nil)
     (t (setf *recording-p* nil)
@@ -87,6 +89,7 @@ a sequence says it means to be kept."
 Plays through RUN-COMMAND like everything else, so wrappers see it; a step
 that fails still counts as played, because a macro is what you did, not a
 promise."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((times (parse-integer (princ-to-string count) :junk-allowed t)))
     (cond
       ((null times) (r:notify "~s is not a count" count) nil)
@@ -122,6 +125,7 @@ and the directory are read together."
 
 (r:defcommand save-macro (name)
   "Save the last recorded macro as NAME."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :name)
   (cond
     ((null *macro*) (r:notify "no macro recorded") nil)
@@ -144,6 +148,7 @@ and the directory are read together."
 
 (r:defcommand delete-macro (name)
   "Forget the named macro, from memory and from disk."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :string)
   (setf *macros* (remove name *macros* :key #'car :test #'equal))
   (let ((dir (macros-directory)))

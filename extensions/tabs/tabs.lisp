@@ -128,6 +128,7 @@ standing.  Returns T if it was tiled."
 
 Its window becomes the group's first member.  A pane that already holds a
 group is confirmed, not duplicated."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((leaf (r:current-leaf)))
     (cond
       ((null leaf) (r:notify "no pane under the cursor") nil)
@@ -153,6 +154,7 @@ if there is none.  The pulled window becomes the visible one.
 The window is found by application id among everything the session manages;
 it leaves wherever it was -- another workspace, the scratchpad -- the way
 SEND-TO-WORKSPACE would have moved it, minus the workspace."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :live-app-id)
   (let ((leaf (r:current-leaf)))
     (cond
@@ -220,6 +222,7 @@ somewhere nobody asked for."
 The window you are looking at is the one that moves, and it stays visible:
 reordering tabs is arranging them, not choosing one, and a reorder that also
 switched what you were looking at would make the key unusable for its purpose."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :tab-direction)
   (let ((leaf (r:current-leaf)))
     (let ((group (a-group-with-order leaf)))
@@ -256,6 +259,7 @@ switched what you were looking at would make the key unusable for its purpose."
 No wrapping: a number out of range is a mistake, not a request to go round, and
 moving to position 40 in a group of three should say so rather than landing
 somewhere plausible."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :tab-position)
   (let ((leaf (r:current-leaf)))
     (let ((group (a-group-with-order leaf)))
@@ -285,6 +289,7 @@ describing: UNTAB and TAB-ADD move a window between panes, and a name that
 stayed behind would end up labelling whatever moved in instead.  It is the
 window's label -- the same prop a window rule's :LABEL sets -- so a rename is
 visible everywhere a label is, and a rule can name a window for you."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :tab-name)
   (let ((leaf (r:current-leaf)))
     (let ((visible (and leaf (visible-window leaf))))
@@ -311,6 +316,7 @@ actually say -- `this terminal belongs over in that group'.  The destination
 is named by a window rather than by coordinates so it does not depend on the
 layout, and the group being left dissolves if this was its last member: one
 window does not need tabs."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :live-app-id)
   (let* ((leaf (r:current-leaf))
          (group (and leaf (group-of leaf)))
@@ -397,6 +403,7 @@ go through here."
 
 (r:defcommand tab-prev ()
   "Show the previous window in the focused pane's tab group, wrapping."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((leaf (r:current-leaf)))
     (if (and leaf (group-of leaf))
         (progn (cycle-tab leaf -1) t)

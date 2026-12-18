@@ -3940,11 +3940,14 @@ integration suite reports it as a protocol desync in an untouched section."
 ;; breaks next.
 
 (defparameter *contract-expected*
-  '(("buffers" . 165) ("declared-sessions" . 165) ("grid" . 165)
-    ("kbd-overview" . 165) ("scrolling-columns" . 165) ("session-dump" . 165)
-    ("transient-rules" . 165)
-    ("launcher" . 170) ("lattice" . 170))
-  "System name -> the open issue that explains why it does not pass yet.")
+  '()
+  "System name -> the open issue that explains why it does not pass yet.
+
+EMPTY SINCE #165 AND #170.  Every extension and the lattice now exports
+ENABLE/DISABLE/ENABLED-P and restores its hooks, command wrappers and policy
+class on DISABLE.  The list stays so a future known failure has a shape to be
+written in -- and so an entry added here without being removed once fixed fails
+the gate, as it did the day the last nine were fixed.")
 
 (defun contract-snapshot ()
   (let ((hooks '()))
@@ -4036,6 +4039,77 @@ If #~d fixed it, take it out of *CONTRACT-EXPECTED*." name issue issue))
         (fail 25 "~a is listed in *CONTRACT-EXPECTED* (#~d) but no such system was checked"
               (car entry) (cdr entry))))
     (format t "  ~d of ~d systems meet the contract~%" passing (length results))))
+
+;;; ------------------------------------------------------- the command contract
+;;;
+;;; #168: the same shape as the extension contract above, extended to
+;;; COMMANDS.  Every command a session can run is either reachable from a
+;;; default keybinding or carries a deliberate (:NO-KEY "reason") clause on its
+;;; DEFCOMMAND.  And every command name has to survive the command log: the
+;;; log line `tools/replay.lisp` reads must round-trip the name back, because a
+;;; command that cannot be replayed from a log is a command a recorded session
+;;; silently drops.
+
+(defun command-logs-its-name-p (name)
+  "True when NAME round-trips through the command log as a readable plist."
+  (let ((stream (make-string-output-stream)))
+    (progv (list (sym "latticewm/policy:*log-level*")
+                 (sym "latticewm/policy:*log-stream*")
+                 (sym "latticewm/policy:*log-file*")
+                 (sym "latticewm/policy:*log-to-stderr*"))
+        (list :debug stream nil t)
+      (call "latticewm/policy::log-command" name '() nil nil))
+    (let* ((text (get-output-stream-string stream))
+           (at (search "command " text)))
+      (and at
+           (let ((plist (read-from-string text t nil :start (+ at 8))))
+             (and (consp plist)
+                  (equal name (getf plist :name))
+                  (equal '() (getf plist :args))))))))
+
+(let* ((keymap (call "latticewm/runtime:make-keymap" :name "gate25"))
+       (bound '()))
+  (call "latticewm/runtime:install-default-keymap" keymap)
+  (labels ((walk (map)
+             (maphash (lambda (key target)
+                        (declare (ignore key))
+                        (cond ((and (consp target) (stringp (car target)))
+                               (push (string-downcase (car target)) bound))
+                              ((typep target (sym "latticewm/runtime:keymap"))
+                               (walk target))))
+                      (call "latticewm/runtime:keymap-entries" map))
+             (let ((parent (call "latticewm/runtime:keymap-parent" map)))
+               (when parent (walk parent)))))
+    (walk keymap))
+  (setf bound (remove-duplicates bound :test #'string=))
+  (let ((unbound '()) (unlogged '()) (count 0))
+    (dolist (command (call "latticewm/runtime:all-commands"))
+      (incf count)
+      (let* ((name (string-downcase
+                    (call "latticewm/runtime:command-name" command)))
+             (reason (call "latticewm/runtime:command-no-key" command)))
+        (unless (or (member name bound :test #'string=)
+                    (and (stringp reason)
+                         (plusp (length (string-trim " " reason)))))
+          (push name unbound))
+        (unless (command-logs-its-name-p name)
+          (push name unlogged))))
+    (format t "  commands~46t~d~%" count)
+    (format t "  with a default key or a written :no-key~46t~d~%"
+            (- count (length unbound)))
+    (format t "  logged and replayable~46t~d~%" (- count (length unlogged)))
+    (when unbound
+      (fail 25 "~d command~:p have neither a default keybinding nor a ~
+                (:no-key \"reason\") clause:~{~%    ~a~}~%~
+                ~4tBind it in the shipped keymap, or say in the DEFCOMMAND why ~
+                it is reachable by name only.  An undocumented omission is what ~
+                #168 exists to stop."
+            (length unbound) (sort unbound #'string<)))
+    (when unlogged
+      (fail 25 "~d command~:p do not round-trip through the command log:~{~%    ~a~}~%~
+                ~4tEvery command a session runs must be replayable from the log ~
+                tools/replay.lisp reads."
+            (length unlogged) (sort unlogged #'string<)))))
 
 ;;; ---------------------------------------------------------------- verdict
 

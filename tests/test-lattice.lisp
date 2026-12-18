@@ -217,78 +217,101 @@
 ;;; PLAN.org Delta 1, tested.  None of this is implemented anywhere; it is what
 ;;; the container protocol produces when a grid answers STEP-ADDRESS.
 
-(test motion-runs-straight-through-the-cell-boundary
+(test plain-motion-stops-at-the-cell-boundary
+  ;; DESIGN D23 (#154).  Plain motion never leaves the cell: running out of
+  ;; panes inside a cell stops instead of walking into the next cell.
   (let* ((policy (pol))
          (grid (grid-of)))
     (setf (c:child-at grid (l:cell 0 0))
           (c:make-split :horizontal (list (leaf "a") (leaf "b")))
           (c:child-at grid (l:cell 1 0))
           (c:make-split :horizontal (list (leaf "c") (leaf "d"))))
-    (is (equal "b" (target policy grid (list (l:cell 0 0) 0) :right)))
-    (is (equal "c" (target policy grid (list (l:cell 0 0) 1) :right))
-        "running out of panes carries you into the next CELL, no mode, no
-second command")
-    (is (equal "d" (target policy grid (list (l:cell 1 0) 0) :right)))))
+    (is (equal "b" (target policy grid (list (l:cell 0 0) 0) :right))
+        "the first Right moves within the cell")
+    (is (null (target policy grid (list (l:cell 0 0) 1) :right))
+        "and at the cell's edge it stops, rather than entering the next cell")
+    (is (null (target policy grid (list (l:cell 1 0) 0) :left))
+        "leftwards from the next cell's leftmost pane stops too")
+    (is (equal "d" (target policy grid (list (l:cell 1 0) 0) :right))
+        "motion inside that cell is unaffected")))
 
-(test crossing-a-cell-boundary-enters-through-the-edge-you-crossed
-  ;; The property that makes it feel like one continuous space rather than two
-  ;; systems glued together.
+(test next-occupied-arrives-in-the-next-cells-leaf
   (let* ((policy (pol))
-         (grid (grid-of)))
+         (grid (grid-of))
+         (world (c:make-world :root grid)))
     (setf (c:child-at grid (l:cell 0 0))
           (c:make-split :horizontal (list (leaf "a") (leaf "b")))
           (c:child-at grid (l:cell 1 0))
-          (c:make-split :horizontal (list (leaf "c") (leaf "d"))))
-    (is (equal "c" (target policy grid (list (l:cell 1 0) 1) :left))
-        "within the cell first")
-    (is (equal "b" (target policy grid (list (l:cell 1 0) 0) :left))
-        "and only then leftwards out of it, landing on the RIGHTMOST pane of
-the cell to the left — the edge you crossed")))
+          (c:make-split :horizontal (list (leaf "c") (leaf "d")))
+          (c:world-cursor world) (list (l:cell 0 0) 1))
+    (let ((r:*world* world) (p:*policy* policy))
+      (l:goto-next-occupied :right)
+      (is (equal (list (l:cell 1 0) 0) (c:world-cursor world))
+          "the modified motion crosses cells and lands in the next one's leaf"))))
 
-(test cross-cell-motion-is-involutive
+(test next-occupied-motion-is-involutive-between-cells
   (let* ((policy (pol))
-         (grid (grid-of)))
+         (grid (grid-of))
+         (world (c:make-world :root grid)))
     (setf (c:child-at grid (l:cell 0 0))
           (c:make-split :horizontal (list (leaf "a") (leaf "b")))
           (c:child-at grid (l:cell 1 0))
-          (c:make-split :horizontal (list (leaf "c") (leaf "d"))))
-    (let* ((start (list (l:cell 0 0) 1))
-           (there (p:find-motion-target policy grid start :right))
-           (back (p:find-motion-target policy grid there :left)))
-      (is (equal start back)
-          "right then left across a cell boundary returns you exactly"))))
+          (c:make-split :horizontal (list (leaf "c") (leaf "d")))
+          (c:world-cursor world) (list (l:cell 0 0) 1))
+    (let ((r:*world* world) (p:*policy* policy))
+      (l:goto-next-occupied :right)
+      (is (= 1 (l:cell-x (l:current-cell))))
+      (l:goto-next-occupied :left)
+      (is (equal (l:cell 0 0) (l:current-cell))
+          "next-occupied right then left returns to the cell you left"))))
 
-(test vertical-motion-crosses-cells-with-plus-y-up
+(test next-occupied-motion-crosses-cells-with-plus-y-up
   (let* ((policy (pol))
-         (grid (grid-of)))
+         (grid (grid-of))
+         (world (c:make-world :root grid)))
     (setf (c:child-at grid (l:cell 0 0)) (leaf "bottom")
-          (c:child-at grid (l:cell 0 1)) (leaf "top"))
-    (is (equal "top" (target policy grid (list (l:cell 0 0)) :up))
-        "pressing Up goes to the cell with the HIGHER Y, because +Y is up")
-    (is (equal "bottom" (target policy grid (list (l:cell 0 1)) :down)))))
+          (c:child-at grid (l:cell 0 1)) (leaf "top")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world) (p:*policy* policy))
+      (l:goto-next-occupied :up)
+      (is (equal (l:cell 0 1) (l:current-cell))
+          "Up goes to the cell with the HIGHER Y, because +Y is up")
+      (l:goto-next-occupied :down)
+      (is (equal (l:cell 0 0) (l:current-cell))))))
 
-(test motion-into-empty-space-creates-the-cell
-  ;; D3 says plain motion moves exactly one cell whether or not it is
-  ;; occupied; D18 says focus is a place.  Together they require this.
+(test plain-motion-does-not-create-cells
+  ;; D23: arriving at empty space is a deliberate JUMP or the skipping
+  ;; command, not a side effect of plain motion.  At the cell edge nothing
+  ;; changes and no empty cell appears.
   (let* ((policy (pol))
          (grid (grid-of))
-         (l:*skip-empty-cells* nil))
-    (setf (c:child-at grid (l:cell 0 0)) (leaf "a"))
-    (let ((to (p:find-motion-target policy grid (list (l:cell 0 0)) :right)))
-      (is (equal (list (l:cell 1 0)) to))
-      (is-true (c:child-at grid (l:cell 1 0))
-               "the cell was brought into being by arriving at it")
-      (is-true (c:leaf-empty-p (c:child-at grid (l:cell 1 0)))
-               "and it is an empty pane, which is a first-class object"))))
-
-(test skip-motion-crosses-a-run-of-empty-cells
-  (let* ((policy (pol))
-         (grid (grid-of))
-         (l:*skip-empty-cells* t))
+         (world (c:make-world :root grid)))
     (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
-          (c:child-at grid (l:cell 4 0)) (leaf "b"))
-    (is (equal "b" (target policy grid (list (l:cell 0 0)) :right))
-        "the spreadsheet Ctrl+Arrow idiom: one press crosses the gap")))
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world) (p:*policy* policy))
+      (is (null (p:move-cursor policy world :right)))
+      (is (equal (list (l:cell 0 0)) (c:world-cursor world))
+          "an in-cell step at the edge changes nothing")
+      (is (null (c:child-at grid (l:cell 1 0)))
+          "and creates no empty cell to stand in")
+      ;; An explicit GOTO still brings a cell into being.
+      (l:goto 1 0)
+      (is (equal (list (l:cell 1 0)) (c:world-cursor world)))
+      (is-true (c:child-at grid (l:cell 1 0))))))
+
+(test next-occupied-motion-crosses-a-run-of-empty-cells
+  (let* ((policy (pol))
+         (grid (grid-of))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 4 0)) (leaf "b")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world) (p:*policy* policy))
+      (l:goto-next-occupied :right)
+      (is (equal (l:cell 4 0) (l:current-cell))
+          "one press crosses the gap and stops at the first occupied cell")
+      (is (null (c:child-at grid (l:cell 1 0)))
+          "and creates no cells on the way"))))
 
 (test motion-never-escapes-the-plane
   (let* ((policy (pol))
@@ -847,10 +870,9 @@ occupied cell, never into the plane behind")
     (is (equal "plane-b" (at root (c:first-leaf-path root)))
         "switching workspace switches plane")
     (setf (c:stack-selected root) 0)
-    (let ((there (p:find-motion-target policy root (list 0 (l:cell 0 0)) :right)))
-      (is (equal 0 (first there))
-          "motion right goes to the next CELL of the same plane, never to the
-plane behind it — a workspace boundary is a wall and a cell boundary is not"))))
+    (is (null (p:find-motion-target policy root (list 0 (l:cell 0 0)) :right))
+        "plain motion stops at the cell edge and never crosses into the
+workspace behind it")))
 
 ;;; ================================== the Z axis, once the world is running
 ;;;
@@ -1925,6 +1947,80 @@ worked example already names")
     (l:disable)
     (is (eq (find-class 'p:conventional-policy) (class-of p:*policy*))
         "and taking it off leaves exactly the class that was there")))
+
+(test every-core-bound-command-is-still-reachable-after-lattice-enable
+  "Issue #153: installing the lattice's keys must not take a core command
+away.  Collect every command the shipped keymap binds, install the lattice
+keys over a fresh copy of it, and require each one still to have a key."
+  (let ((keymap (r:make-keymap :name "reachability"))
+        (p::*warn-on-rebinding* nil))
+    (r:install-default-keymap keymap)
+    (flet ((commands (map)
+             (remove-duplicates
+              (loop for row in (r:all-bound-keys map)
+                    for target = (cdr row)
+                    when (and (consp target) (stringp (car target)))
+                      collect (car target))
+              :test #'string=)))
+      (let ((core-commands (commands keymap)))
+        (l:install-lattice-keys keymap)
+        (let ((after (commands keymap)))
+          (dolist (command core-commands)
+            (is (member command after :test #'string=)
+                "core command ~a is still bound to a key after lattice keys"
+                command)))
+        ;; The #154 layout itself.
+        (is (equal '("focus" :left)
+                   (r:lookup-key keymap (r:kbd "super+h")))
+            "Super+HJKL remains plain focus (within the cell)")
+        (is (equal '("goto-next-occupied" :left)
+                   (r:lookup-key keymap (r:kbd "super+alt+h")))
+            "Alt+Super+HJKL moves to the next occupied cell")
+        (is (equal '("resize" :left)
+                   (r:lookup-key keymap (r:kbd "super+ctrl+h")))
+            "Ctrl+Super+HJKL resizes, restored from the core keymap")
+        (is (equal '("pan" :left)
+                   (r:lookup-key keymap (r:kbd "super+shift+ctrl+h")))
+            "Shift+Ctrl+Super+HJKL pans")
+        (is (equal '("swap" :left)
+                   (r:lookup-key keymap (r:kbd "super+alt+shift+h")))
+            "Alt+Shift+Super+HJKL swaps panes within the cell")
+        (is (equal '("send-to-output" :left)
+                   (r:lookup-key keymap (r:kbd "super+alt+ctrl+h")))
+            "send-to-output is still reachable on its new key")
+        (is (equal '("scratchpad-toggle")
+                   (r:lookup-key keymap (r:kbd "super+alt+minus")))
+            "scratchpad-toggle is still reachable on its new key")
+        (is (equal '("jump-to-tag")
+                   (r:lookup-key keymap (r:kbd "super+shift+t")))
+            "jump-to-tag is back on Shift+Super+t, and tidy moved")))))
+
+(test explicit-cols-and-rows-win-over-a-restored-viewport
+  "An 8x6 plane restored from a saved layout must not silently ignore
+(lattice:enable :cols 1 :rows 1) -- the argument is the instruction the user
+just typed -- while an enable with neither argument leaves the restored plane
+exactly as the file had it (#157)."
+  (let ((p:*policy* (make-instance 'p:conventional-policy))
+        (l:*default-viewport* (cons 1 1)))
+    ;; Explicit arguments win, including against a saved 8x6 plane.
+    (let* ((grid (l:make-grid :cols 8 :rows 6
+                              :cells (list (cons (l:cell 0 0) (leaf "a")))))
+           (r:*world* (c:make-world :root grid)))
+      (l:enable :cols 1 :rows 1 :keys nil)
+      (let ((viewport (l:grid-viewport (c:world-root r:*world*))))
+        (is (= 1 (l:viewport-cols viewport)))
+        (is (= 1 (l:viewport-rows viewport))
+            "the arguments, not the restored file, decide the viewport")))
+    ;; With no arguments, REWRAP-AFTER-RESTORE's call keeps the saved viewport.
+    (let* ((grid (l:make-grid :cols 8 :rows 6
+                              :cells (list (cons (l:cell 0 0) (leaf "b")))))
+           (r:*world* (c:make-world :root grid))
+           (p:*policy* (make-instance 'p:conventional-policy)))
+      (l:enable :keys nil)
+      (let ((viewport (l:grid-viewport (c:world-root r:*world*))))
+        (is (= 8 (l:viewport-cols viewport)))
+        (is (= 6 (l:viewport-rows viewport))
+            "no argument means the restored plane keeps its saved shape")))))
 
 (test enabling-twice-composes-once
   (let ((p:*policy* (make-instance 'peer-policy))
@@ -3012,6 +3108,30 @@ to change in a drawing is what things look like."
     (is (not (null row)) "the option is registered")
     (is (eq 'l:*float-box-color* (second row))
         "and it names the lattice's own variable")))
+
+(defclass a-picture-policy (l:lattice-policy) ()
+  (:documentation "A lattice policy whose cells have a thumbnail, for #161."))
+
+(defmethod p:cell-picture ((policy a-picture-policy) node)
+  (declare (ignore policy))
+  (when (typep node 'c:leaf)
+    (list :width 2 :height 2 :data (make-array 16 :element-type '(unsigned-byte 8)
+                                               :initial-element 255))))
+
+(test the-map-draws-a-cells-thumbnail-when-the-policy-has-one
+  "Issue #161: a zoomed-out cell with an image editor in it must not show only
+the editor's name when the thumbnails module has a picture.  The map asks the
+same P:CELL-PICTURE the preview panel asks, and a policy that answers NIL --
+including no thumbnails module at all -- falls back to the name-only box."
+  (let ((policy (make-instance 'a-picture-policy))
+        (occupied (c:make-leaf (t*::win "gimp")))
+        (empty (c:make-leaf)))
+    (is-true (l::map-cell-picture policy occupied)
+             "an occupied cell gets the policy's picture")
+    (is (null (l::map-cell-picture policy empty))
+        "an empty cell asks for none even when the policy can draw one")
+    (is (null (l::map-cell-picture (make-instance 'l:lattice-policy) occupied))
+        "with no thumbnails module the generic's default answers NIL")))
 
 (test the-map-asks-the-same-question-the-deck-asks
   "The map's root is the plane, not a workspace stack, and the question is the

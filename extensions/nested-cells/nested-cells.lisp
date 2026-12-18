@@ -73,6 +73,7 @@ process, no orphans."
 
 The cell is named after the command's first word, which keeps one name per
 process without asking anybody to invent two strings for one thing."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :shell-command)
   (let ((argv (uiop:split-string (string-trim " " command-line))))
     (cond
@@ -93,6 +94,7 @@ the PROCESS object carries it; we keep only what supervision needs."
 
 (r:defcommand close-cell-command (name)
   "Stop the child behind cell NAME and forget the cell."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :string)
   (cond
     ((null (assoc name *cells* :test #'equal))

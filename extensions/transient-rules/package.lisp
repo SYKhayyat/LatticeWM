@@ -13,5 +13,6 @@
 
 Entries wait in QUEUE until a matching window appears; the entry is consumed
 on first match.  A match is an app-id string or a function of the window.")
-  (:export #:*queue* #:add-rule #:float-next
+  (:export #:enable #:disable #:enabled-p
+           #:*queue* #:add-rule #:float-next
            #:pending-rules #:clear-rules))

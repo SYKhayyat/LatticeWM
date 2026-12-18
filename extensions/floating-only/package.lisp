@@ -13,5 +13,5 @@
 Every window floats, drag-and-resize everywhere, nothing snaps.  Expressed
 as a policy -- one method answering \"does this float?\" with an
 unconditional yes -- rather than a pile of :float rules.")
-  (:export #:floating-only-policy
+  (:export #:floating-only-mixin #:floating-only-policy
            #:enable #:disable #:enabled-p))

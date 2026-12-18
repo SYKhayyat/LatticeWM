@@ -113,4 +113,5 @@ decision to stop caring, not an instruction to wake the screen."
 
 (r:defcommand lock-now ()
   "Lock the session right now, with *LOCK-COMMAND*."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (apply #'r:spawn *lock-command*))

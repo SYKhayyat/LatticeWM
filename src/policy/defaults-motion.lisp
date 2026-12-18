@@ -83,6 +83,32 @@ does not reveal a hidden tab."
   (declare (ignore direction reference rects))
   (stack-visible-address policy stack))
 
+(defmethod step-address ((policy motion-policy) (container c:container)
+                         address direction)
+  "A container kind this policy knows nothing about answers no direction.
+
+The shipped container kinds above have their own answers; this catches the
+rest, and it exists because of #169.  The lattice's plane stays in the tree
+after LATTICE:DISABLE -- its cells are what the user sees -- and the
+conventional policy underneath has no method for a plane.  Before this
+default, pressing a direction after disabling the lattice signalled
+NO-APPLICABLE-METHOD on STEP-ADDRESS, from a key press, with a backtrace.
+Focus is allowed to stop at the edge of a container; it is not allowed to
+break the keyboard."
+  (declare (ignore address direction))
+  nil)
+
+(defmethod entry-address ((policy motion-policy) (container c:container)
+                          direction reference rects)
+  "Entering a container kind this policy knows nothing about lands on its first
+place -- the structural default address, not a signal.
+
+Paired with the STEP-ADDRESS default above for the disabled-plane case:
+directional motion through a container the policy has no opinion about is
+possible and stops, rather than erroring."
+  (declare (ignore direction reference rects))
+  (c:default-address container))
+
 (defmethod motion-escapes-p ((policy motion-policy) container direction)
   (declare (ignore container direction))
   t)

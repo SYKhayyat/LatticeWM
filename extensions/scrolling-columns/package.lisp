@@ -15,5 +15,6 @@ unbounded instead of merely wide.
 
     (load-extension \"scrolling-columns\")
     (scrolling-columns:scrolling)")
-  (:export #:strip #:strip-offset #:strip-visible
+  (:export #:enable #:disable #:enabled-p
+           #:strip #:strip-offset #:strip-visible
            #:strip-width #:scrolling))

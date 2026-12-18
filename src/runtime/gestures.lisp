@@ -203,6 +203,7 @@ here.  A compositor without the protocol plans nothing and is told so once."
 
 (defcommand gestures ()
   "List the gesture table: what each gesture runs, and whether it can fire."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((plans (p:gesture-plans)))
     (when (null plans)
       (notify "no gestures configured"))
@@ -231,6 +232,7 @@ top of the screen.
 COMMAND is anything you can run: a workspace switch, a focus move, a command an
 extension adds.  The binding is added to the front of the table and takes effect
 at the next manage sequence, which is when the protocol allows it."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :gesture-spec :command)
   (p:gesture-add spec command)
   (setf (server-gestures-dirty *server*) t)
@@ -241,6 +243,7 @@ at the next manage sequence, which is when the protocol allows it."
 
 (defcommand forget-gesture (spec)
   "Unbind a touch gesture.  `M-x forget-gesture 3 left'."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :gesture-spec)
   (p:gesture-remove spec)
   (setf (server-gestures-dirty *server*) t)
@@ -254,6 +257,7 @@ at the next manage sequence, which is when the protocol allows it."
 The table is an option like any other, so a config file reload or a `setf' from
 the control socket changes it without telling anybody.  This is the one verb for
 `I changed my mind, apply it' -- the same shape as REBIND-KEYS."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (setf (server-gestures-dirty *server*) t)
   (request-manage)
   (notify "gestures: ~d configured" (length (p:gesture-plans))))

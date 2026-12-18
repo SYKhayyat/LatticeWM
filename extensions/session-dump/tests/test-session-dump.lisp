@@ -46,3 +46,18 @@ missing or renamed, every dumped core would boot into a bare REPL."
   (let ((command (p:find-command "dump-session")))
     (is-true command)
     (is-true (p:command-documentation command))))
+
+(test enable-disable-round-trip-and-double-enable
+  "Loading session-dump is invisible until ENABLE: DUMP-SESSION refuses while
+disabled without writing anything, and enabling twice is safe."
+  (let ((sd::*enabled* nil))
+    (is-false (sd:enabled-p))
+    (is-false (sd:dump-session) "disabled: refuses rather than dumping")
+    (sd:enable)
+    (sd:enable)
+    (is-true (sd:enabled-p))
+    (sd:disable)
+    (is-false (sd:enabled-p))
+    (sd:enable)
+    (is-true (sd:enabled-p) "enabling a second time after disable works")
+    (sd:disable)))

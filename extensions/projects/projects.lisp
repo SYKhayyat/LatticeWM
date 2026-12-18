@@ -141,6 +141,7 @@ so the first step of the cursor path names one."
 Switching projects switches everything at once: the windows come with the
 workspace they were already on, and everything spawned from here on starts
 in the project's directory."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :project)
   (cond
     ((null (project-directory name))

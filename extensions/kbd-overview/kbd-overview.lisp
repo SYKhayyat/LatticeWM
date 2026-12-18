@@ -2,6 +2,22 @@
 
 (in-package #:kbd-overview)
 
+;;; ============================================================ lifecycle
+
+(defvar *enabled* nil
+  "True while the keyboard overview is enabled.  Loading defines the functions
+and the command; TOGGLE-KBD-OVERVIEW refuses while disabled, so loading is
+invisible until ENABLE.")
+
+(defun enabled-p ()
+  "True while the keyboard overview is enabled."
+  *enabled*)
+
+(defun enable ()
+  "Turn the keyboard overview on.  Idempotent."
+  (setf *enabled* t)
+  t)
+
 ;;; ================================================================ state
 
 (defvar *active* nil "True while the overview is on screen.")
@@ -241,6 +257,10 @@ lifetime.  RET gathers, ESC cancels."
 
 (r:defcommand toggle-kbd-overview ()
   "Zoom out to the keyboard of windows, or back if already there."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (unless *enabled*
+    (r:notify "kbd-overview is not enabled")
+    (return-from toggle-kbd-overview nil))
   (cond
     (*active*
      (exit-overview)
@@ -288,3 +308,10 @@ changes shape is noise."
                       (r:canvas-text canvas (+ x 3) (+ y 2) letter
                                      (r:argb #xff 20 20 20)
                                      :scale 2))))))))))))
+
+(defun disable ()
+  "Turn the keyboard overview off, snapping back if it is on screen."
+  (when (and *enabled* *active*)
+    (exit-overview))
+  (setf *enabled* nil)
+  t)

@@ -24,6 +24,7 @@ A source is a function of no arguments returning records; a record is a
 plist (:title :subtitle :source :action).  Adding one does not require
 touching this file.")
   (:export
+   #:enable #:disable #:enabled-p
    ;; the two commands anyone actually needs
    #:launcher #:launch
    ;; the library

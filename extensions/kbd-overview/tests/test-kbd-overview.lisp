@@ -27,7 +27,8 @@
                            :identifier (symbol-name (gensym))))
 
 (defmacro with-overview (&body body)
-  `(let ((ko::*active* nil)
+  `(let ((ko::*enabled* t)
+         (ko::*active* nil)
          (ko::*letter-layout* "asdfghjklqwertyuiopzxcvbnm")
          (ko::*windows-function* nil)
          (ko::*marked* '())
@@ -220,3 +221,23 @@ is the same perfect no-op it always is."
                       (c:child-at (c:world-workspaces r:*world*) 1))))
       (is-false (member w2 (c:node-windows
                             (c:child-at (c:world-workspaces r:*world*) 1)))))))
+
+(test enable-disable-round-trip-and-double-enable
+  "Loading kbd-overview is invisible until ENABLE: the toggle refuses while
+disabled, DISABLE snaps back if active, and enabling twice is safe."
+  (let ((ko::*enabled* nil)
+        (ko::*active* nil)
+        (ko::*saved-workspaces* '())
+        (p:*pending-keymap* nil)
+        (r:*world* (c:make-world))
+        (p:*policy* (make-instance 'p:conventional-policy)))
+    (is-false (ko:enabled-p))
+    (is-false (ko:toggle-kbd-overview) "disabled: the toggle refuses")
+    (ko:enable)
+    (ko:enable)
+    (is-true (ko:enabled-p))
+    (ko:disable)
+    (is-false (ko:enabled-p))
+    (ko:enable)
+    (is-true (ko:enabled-p) "enabling a second time after disable works")
+    (ko:disable)))

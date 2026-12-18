@@ -50,7 +50,9 @@
          (p:*hooks* (make-hash-table :test #'eq))
          (r:*world* (c:make-world))
          (p:*policy* (make-instance 'p:conventional-policy)))
-     ,@body))
+     (ds:enable)
+     (unwind-protect (progn ,@body)
+       (ds:disable))))
 
 ;;; ---------------------------------------------------------------- tests
 
@@ -243,3 +245,29 @@ already carries them."
     (is (equal "notes"
                (c:node-label (c:child-at (c:world-workspaces r:*world*) 0)))
         "the label came back")))
+
+(test enable-disable-round-trip-and-double-enable
+  "Loading declared-sessions is invisible until ENABLE: LOAD-SESSION refuses
+until enabled, DISABLE removes the hooks again, and enabling twice is safe."
+  (let ((ds::*enabled* nil)
+        (ds::*pending-arrivals* '((leftover . (0))))
+        (ds::*sessions-directories* (fresh-sessions-directory))
+        (p:*hooks* (make-hash-table :test #'eq)))
+    (is-false (ds:enabled-p))
+    (is-false (ds:load-session "anything")
+              "disabled: LOAD-SESSION refuses")
+    (ds:enable)
+    (ds:enable)
+    (is-true (ds:enabled-p))
+    (is-true (gethash :window-rule p:*hooks*) "enable installs the rule hook")
+    (ds:disable)
+    (is-false (ds:enabled-p))
+    (is-false (gethash :window-rule p:*hooks*)
+              "disable removes the rule hook")
+    (is-false (gethash :window-opened p:*hooks*)
+              "disable removes the opened hook")
+    (is (= 0 (length ds::*pending-arrivals*))
+        "and forgets pending arrivals")
+    (ds:enable)
+    (is-true (ds:enabled-p) "enabling a second time after disable works")
+    (ds:disable)))

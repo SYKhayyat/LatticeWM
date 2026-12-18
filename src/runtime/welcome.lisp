@@ -41,6 +41,7 @@ Deleting it makes the overlay appear once more."
 This is what appears by itself the first time LatticeWM runs.  Super+/ is the
 complete keymap; this is the short version, and it ends with how to quit
 because a window manager you cannot leave is a frightening thing to try."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (show-help-page "Welcome to LatticeWM" (p:welcome-rows (p:current-policy))))
 
 (defun maybe-show-welcome ()

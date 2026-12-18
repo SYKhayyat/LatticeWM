@@ -258,6 +258,7 @@ layout -- the same words the interactive command reports."
 How strictly depends on *MODE*.  Best effort places everything it can;
 exact refuses whole rather than half-honour.  Either way, a window that was
 here and is not part of the arrangement comes back as an extra pane."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :layout-name)
   (ecase (restore-layout name)
     (:restored (r:mark-dirty) name)
@@ -310,6 +311,7 @@ what made this answer :SPLIT, which is not a number of panes."
 
 A layout you cannot see is a layout you cannot trust, rename, or delete --
 and the names were only ever visible at a completion prompt."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (let ((names (all-layout-names)))
     (if (null names)
@@ -320,6 +322,7 @@ and the names were only ever visible at a completion prompt."
 
 (r:defcommand forget-layout (name)
   "Throw away the saved layout NAME.  The windows it described stay open."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :layout-name)
   (if (delete-layout name)
       (progn (r:notify "forgot layout ~a" name) name)
@@ -327,6 +330,7 @@ and the names were only ever visible at a completion prompt."
 
 (r:defcommand rename-layout (name new-name)
   "Rename the saved layout NAME to NEW-NAME, keeping what it describes."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :layout-name :name)
   (let ((old (layout-file name))
         (new (layout-file new-name)))
@@ -386,6 +390,7 @@ else -- a layout that could not launch one program is still a layout."
 
 (r:defcommand (layout-to-new-workspace "use-layout") (name)
   "Open the saved layout NAME in a new workspace, leaving this one as it is."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :layout-name)
   (let ((index (layout-into-new-workspace name)))
     (when index
@@ -397,6 +402,7 @@ else -- a layout that could not launch one program is still a layout."
 
 The proudest half of a saved arrangement: it names the applications that
 belong in it, so opening it is also a request to have them."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :layout-name)
   (let ((index (layout-into-new-workspace name :spawn t)))
     (when index
@@ -406,6 +412,7 @@ belong in it, so opening it is also a request to have them."
 
 (r:defcommand (save-named-layout "save-layout") (name)
   "Save the workspace under the cursor as the layout NAME."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :name)
   (cond
     ((save-layout name) name)

@@ -119,18 +119,6 @@ is for — see *LATTICE-BORDER-PARITY* — and a colour costs no screen.
 Set it to 4 or 8 if you want the airy look.  It is not free: on a 2x2 view an
 eight-pixel gap costs eight pixels of every window, four times over.")
 
-(p:define-option *skip-empty-cells* nil
-  "Whether plain directional motion crosses empty cells in one step.
-
-NIL is DESIGN D3's ruling: plain motion moves exactly one cell whether or not
-that cell is occupied, and the modified motion skips.  Raw step is the default
-because zoom-out is the primary orientation tool, so motion does not need to
-defend against getting lost in empty space — and keeping the default motion
-distance-predictable preserves muscle memory.
-
-Turning this on gives the window model's entire *feel* without unwinding
-anything, which is DESIGN D18's stated escape hatch.")
-
 (p:define-option *tidy-on-leave* t
   "Drop a cell you leave behind when nothing was ever put in it.
 
@@ -506,33 +494,17 @@ going there."
 ;;; ==================================================================
 
 (defmethod p:step-address ((policy lattice-mixin) (grid grid) address direction)
-  "Move one cell, creating it if it does not exist yet.
+  "Plain motion stops at the cell's edge.  +Y is up.  See DESIGN D23.
 
-The plane is infinite, so 'the cell to the left' always exists in principle;
-arriving is what brings it into being.  DESIGN D3 rules that plain motion
-moves exactly one cell whether or not it is occupied, and D18 rules that focus
-is a place — together those *require* that moving into empty space works, or
-both rulings have no referent.
-
-With *SKIP-EMPTY-CELLS*, motion crosses a run of empty cells in one press
-instead: the spreadsheet Ctrl+Arrow idiom, and DESIGN D3's modified motion."
-  (let* ((dx (if (c:direction-horizontal-p direction)
-                 (c:direction-sign direction) 0))
-         ;; +Y is up, so :UP increases Y.  DIRECTION-SIGN says :UP is -1
-         ;; because it decreases the *screen* coordinate, so it inverts here.
-         (dy (if (c:direction-vertical-p direction)
-                 (- (c:direction-sign direction)) 0))
-         (next (cell (+ (cell-x address) dx) (+ (cell-y address) dy))))
-    (when *skip-empty-cells*
-      (loop repeat 1000
-            while (let ((node (c:child-at grid next)))
-                    (or (null node) (c:node-empty-p node)))
-            do (setf next (cell (+ (cell-x next) dx) (+ (cell-y next) dy)))
-            finally (unless (c:child-at grid next)
-                      (return-from p:step-address address))))
-    (ensure-cell grid next)
-    (ensure-visible grid next)
-    next))
+Focus moves *within* the cell; crossing to another cell is
+  the separate ALT+Super modified motion (GOTO-NEXT-OCCUPIED), which skips
+  empty cells.  So this answers NIL, and MOTION-ESCAPES-P below traps that
+  at the plane: a Super+HJKL press at the edge of a split inside a cell
+  changes nothing, and the cursor never wanders into an empty cell by
+  accident.  The plane is still infinite, but arriving at an empty cell is a
+  deliberate jump (`goto`) or the cell-skipping motion, not a side effect."
+  (declare (ignore address direction))
+  nil)
 
 (defmethod p:entry-address ((policy lattice-mixin) (grid grid)
                             direction reference rects)

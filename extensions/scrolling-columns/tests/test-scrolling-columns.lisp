@@ -38,9 +38,13 @@
   "A fresh world whose workspace has been turned into a strip."
   `(let ((r:*world* (c:make-world))
          (p:*policy* (make-instance 'p:conventional-policy)))
-     (open-windows ,windows)
-     (sc:scrolling ,visible)
-     ,@body))
+     (sc:enable)
+     (unwind-protect
+          (progn
+            (open-windows ,windows)
+            (sc:scrolling ,visible)
+            ,@body)
+       (sc:disable))))
 
 (defun leaf-rects (&optional (world r:*world*))
   "Visible leaf placements, as (PATH RECT VISIBLE-P) triples' rects."
@@ -138,3 +142,17 @@ file, the result is a valid strip -- at least one column."
       (sc:strip-width 0)
       (is (= 1 (sc:strip-visible strip))
           "and a strip showing nothing is clamped to one"))))
+
+(test enable-disable-registers-and-removes-the-kind
+  "Loading scrolling-columns is invisible until ENABLE: the :STRIP kind is
+registered by ENABLE and removed by DISABLE, and enabling twice is safe."
+  (let ((sc::*enabled* nil))
+    (is-false (sc:enabled-p))
+    (is-false (r:container-kind-registered-p :strip))
+    (sc:enable)
+    (sc:enable)
+    (is-true (sc:enabled-p))
+    (is-true (r:container-kind-registered-p :strip))
+    (sc:disable)
+    (is-false (sc:enabled-p))
+    (is-false (r:container-kind-registered-p :strip))))

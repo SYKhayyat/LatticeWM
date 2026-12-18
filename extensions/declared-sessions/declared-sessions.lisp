@@ -2,17 +2,47 @@
 
 (in-package #:declared-sessions)
 
-;;; ================================================================ state
-
-(defvar *sessions-directories* nil
-  "Where session manifests live, or NIL for <data directory>/sessions/.
-Bound by tests; the default is computed from the data directories.")
-
 (defvar *pending-arrivals* '()
   "Windows this module is waiting for, as (APP-ID . PATH) pairs, most
 recently declared first.  Each answers placement through :WINDOW-RULE with
 a :PATH override -- the pane was built before the window existed, and this
 is how the window finds it.")
+
+;;; ============================================================ lifecycle
+
+(defvar *enabled* nil
+  "True while the declared-sessions module is enabled.
+
+Loading only defines functions and commands; the :WINDOW-RULE and :WINDOW-OPENED
+hooks are installed by ENABLE and removed by DISABLE, and LOAD-SESSION refuses
+while the module is off, so loading is invisible until enabled.")
+
+(defun enabled-p ()
+  "True while the declared-sessions module is enabled."
+  *enabled*)
+
+(defun enable ()
+  "Turn declared sessions on: install the two hooks arrivals need.  Idempotent."
+  (unless *enabled*
+    (setf *enabled* t)
+    (p:add-hook :window-rule 'rule-hook-bridge)
+    (p:add-hook :window-opened 'fill-arrived-window))
+  t)
+
+(defun disable ()
+  "Turn declared sessions off: remove both hooks and forget pending arrivals."
+  (when *enabled*
+    (setf *enabled* nil
+          *pending-arrivals* '())
+    (p:remove-hook :window-rule 'rule-hook-bridge)
+    (p:remove-hook :window-opened 'fill-arrived-window))
+  t)
+
+;;; ================================================================ state
+
+(defvar *sessions-directories* nil
+  "Where session manifests live, or NIL for <data directory>/sessions/.
+Bound by tests; the default is computed from the data directories.")
 
 (defun pending-arrivals ()
   "What the module is still waiting for."
@@ -260,6 +290,9 @@ applications are spawned; windows that arrive are placed by their pending
 declaration describes what SHOULD be open, not permission to drop what IS.
 Returns the session name, or NIL if there is no such file or it cannot be
 read."
+  (unless *enabled*
+    (r:notify "declared-sessions is not enabled")
+    (return-from load-session nil))
   (let ((file (session-file name)))
     (cond
       ((null file) nil)
@@ -283,10 +316,8 @@ read."
          (unless valid
            (r:notify "~a is not readable as a session" name)
            (return-from load-session nil))
-         ;; Both hooks stay installed: arrivals may appear seconds from
-         ;; now, and each hook is a no-op while nothing is pending.
-         (p:add-hook :window-rule 'rule-hook-bridge)
-         (p:add-hook :window-opened 'fill-arrived-window)
+         ;; Hooks were installed by ENABLE; each is a no-op while nothing is
+         ;; pending, and arrivals may appear seconds from now.
          (dolist (form forms)
            (interpret-workspace-form form name))
          (r:mark-dirty)
@@ -298,5 +329,6 @@ read."
 
 (r:defcommand load-session-command (name)
   "Build the arrangement declared in session NAME."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :session-name)
   (load-session name))

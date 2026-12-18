@@ -23,6 +23,42 @@
 
 (in-package #:buffers)
 
+;;; ------------------------------------------------------------- lifecycle
+
+(defvar *enabled* nil
+  "True while the buffers module is enabled.
+
+Loading the module only defines functions and the commands; enabled-p is false
+until ENABLE, and the :WINDOW-CLOSED hook is installed only then.  That keeps
+loading an optional extension invisible until someone turns it on.")
+
+(defun enabled-p ()
+  "True while the buffers module is enabled."
+  *enabled*)
+
+(defun enable ()
+  "Turn the buffers module on: install the close hook that keeps the registry
+honest.  Idempotent; enabling twice is a no-op."
+  (unless *enabled*
+    (setf *enabled* t)
+    (r:add-hook :window-closed 'note-window-closed))
+  t)
+
+(defun disable ()
+  "Turn the buffers module off, removing its hook.  Names already recorded on
+windows stay where they are so enabling again picks them up."
+  (when *enabled*
+    (setf *enabled* nil)
+    (r:remove-hook :window-closed 'note-window-closed))
+  t)
+
+(defun require-enabled (what)
+  "Say so and answer NIL when the module is off."
+  (cond ((not *enabled*)
+         (r:notify "~a is not enabled" what)
+         nil)
+        (t t)))
+
 ;;; ------------------------------------------------------------- the options
 
 (p:define-option *focus-follows-recall* t
@@ -87,10 +123,6 @@ hand it."
   "Drop WINDOW's registry entry.  On :WINDOW-CLOSED."
   (forget-window window))
 
-;;; Registered once at load; ADD-HOOK replaces rather than accumulates, so a
-;;; configuration file loading the module twice leaves one entry.
-(r:add-hook :window-closed 'note-window-closed)
-
 ;;; ------------------------------------------------------- reachability
 
 (r:install-vocabulary '#:buffers)
@@ -111,10 +143,11 @@ hand it."
   "Name the focused window so any pane can show it by name.
 
 With no NAME supplied, one is derived from the app-id and made unique."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :buffer-name)
   ;; The command macro wraps the body, so RETURN-FROM cannot reach this
   ;; function's block; a COND says the same thing and stays inside it.
-  (let ((win (r:current-window)))
+  (let ((win (and (require-enabled "buffers") (r:current-window))))
     (cond
       ((null win) (r:notify "nothing under the cursor to name"))
       (t (let ((final (name-window win name)))
@@ -123,9 +156,11 @@ With no NAME supplied, one is derived from the app-id and made unique."
 
 (r:defcommand buffers ()
   "Echo every named buffer, sorted."
-  (if (buffer-names)
-      (r:notify "~{~a~^  ~}" (buffer-names))
-      (r:notify "no buffers named yet")))
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (when (require-enabled "buffers")
+    (if (buffer-names)
+        (r:notify "~{~a~^  ~}" (buffer-names))
+        (r:notify "no buffers named yet"))))
 
 ;;; The prompt completes over the live registry: :CANDIDATES is re-evaluated
 ;;; each time the prompt comes up, so names added since load are offered too.
@@ -149,8 +184,9 @@ Already on screen: jump to the pane showing it -- one window, one rectangle,
 so showing it twice is not representable.  Put away: recalled here, and the
 window that was here goes to the scratchpad with its home set to this pane, so
 restoring IT later brings it back HERE."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :buffer)
-  (let ((win (window-named name)))
+  (let ((win (and (require-enabled "buffers") (window-named name))))
     (cond
       ((null win)
        (r:notify "no buffer named ~a" name))

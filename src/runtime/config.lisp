@@ -224,6 +224,7 @@ Prefer this to a bare (asdf:load-system ...) in a configuration file: it knows
 where an *installed* LatticeWM keeps its systems, it does nothing when the
 system is already in the image, and it reports a failure as a message rather
 than as an error that stops the rest of your configuration from loading."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :string)
   (cond
     ((extension-loaded-p name)

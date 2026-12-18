@@ -21,5 +21,6 @@ It is a container and not a policy because an arrangement belongs to ONE
 workspace: two workspaces may want different ones, and a user should not have to
 choose between them at startup.  That is the same argument that made
 scrolling-columns a container rather than a layout-children override.")
-  (:export #:grid-container #:grid-p #:grid-column-count #:grid #:grid-columns
+  (:export #:enable #:disable #:enabled-p
+           #:grid-container #:grid-p #:grid-column-count #:grid #:grid-columns
            #:grid-default-columns #:*grid-columns*))

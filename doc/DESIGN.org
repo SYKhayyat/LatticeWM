@@ -90,7 +90,7 @@ edited.
 |---+---+---|
 | [[#d1][D1]] | Four-layered addressing | *Shipped.* =lattice/grid.lisp=; ~goto~ takes the coordinates. |
 | [[#d2][D2]] | Origin ~(0,0)~, +Y is up | *Shipped*, and the "one sign inversion at the boundary" held literally: it is ~lattice/policy.lisp:148~ and nowhere else. |
-| [[#d3][D3]] | Two motion speeds, raw step the default | *Shipped* as the ~step-address~ / ~motion-escapes-p~ pair, which is also how a policy replaces it. |
+| [[#d3][D3]] | Two motion speeds, raw step the default | *Overturned by [[#d23][D23]] (#154)*: plain focus stays inside the cell, modified motion skips to the next occupied cell. |
 | [[#d4][D4]] | Direct coordinate jump | *Shipped* as ~goto~. |
 | [[#d5][D5]] | Coordinate overlay | *Shipped*, =lattice/overlay.lisp=. Named in [[file:PLAN.org::#cuts][PLAN §cuts]] as the one anti-get-lost mitigation that must not be cut, and it was not. |
 | [[#d6][D6]] | The lattice is genuinely infinite | *Shipped*, and it is load-bearing downstream: it is the reason ~compact~ was never needed. |
@@ -1834,6 +1834,38 @@ Consequences, all of which reverse D11:
   /given the visible range and the viewport size, what pixel width does each column
   get?/ Tier 1, one generic, two methods. If pan-resize proves intolerable in use, it
   flips without touching anything else.
+
+*** D23 — Focus is scoped: within a cell, and between occupied cells (overturns D3)
+:PROPERTIES:
+:CUSTOM_ID: d23
+:END:
+
+/Lattice layer — ruled by #154, recorded here because it reverses D3's "raw
+step across cells"./
+
+Focus and cell navigation are two questions, and giving each its own modifier
+pair means neither walks into empty space by accident:
+
+| Chord | Verb |
+|-------+------|
+| ~Super+HJKL~ / arrows | focus *within the cell*, stopping at its edge (nothing changes at the edge) |
+| ~Alt+Super+HJKL~ / arrows | jump to the *next occupied cell* in that direction, skipping empty ones |
+| ~Ctrl+Super+HJKL~ / arrows | resize the pane inside the cell (core RESIZE) |
+| ~Shift+Ctrl+Super+HJKL~ / arrows | pan the plane |
+| ~Alt+Shift+Super+HJKL~ / arrows | swap panes inside the cell (core SWAP) |
+
+The lattice's own ~step-address~ on the plane answers NIL: a plain direction at
+a cell boundary changes nothing.  Crossing by cell is the modified command
+~GOTO-NEXT-OCCUPIED~, which stops at the first cell holding a non-empty node and
+creates no cells on the way.  Arriving in empty space is still possible, but
+only by an explicit ~GOTO~ (which does create the cell), so the plane stays
+infinite without plain motion drifting through it.
+
+*Displaced core keys* (#153) are restored rather than dropped: ~send-to-output~
+moves to ~Ctrl+Alt+Super+HJKL~, ~jump-to-tag~ keeps ~Shift+Super+t~ (TIDY moves
+to ~Alt+Super+t~), and ~scratchpad-toggle~ moves to ~Alt+Super+minus~ (~Super+minus~
+stays the lattice's zoom-out).  The test suite checks that every command the
+shipped keymap bound is still reachable after ~lattice:enable~.
 
 ** Questions still to settle before coding
 :PROPERTIES:

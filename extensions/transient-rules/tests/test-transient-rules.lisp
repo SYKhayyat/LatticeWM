@@ -24,6 +24,7 @@
 
 (defmacro with-queue (&body body)
   `(let ((tr::*queue* '())
+         (tr::*enabled* t)
          (r:*world* (c:make-world))
          (p:*policy* (make-instance 'p:conventional-policy)))
      ,@body))
@@ -116,3 +117,32 @@ names are reachable from the user package without a prefix."
   (is (null (find-symbol "INSTALL-VOCABULARY" '#:transient-rules)))
   (is (eq 'tr:float-next
           (find-symbol "FLOAT-NEXT" (find-package '#:latticewm/user)))))
+
+(test enable-disable-round-trip-and-double-enable
+  "Loading transient-rules is invisible until ENABLE: an armed rule does not
+fire while disabled, DISABLE clears what was waiting, and enabling twice is
+safe."
+  (let ((tr::*queue* '())
+        (tr::*enabled* nil)
+        (r:*world* (c:make-world))
+        (p:*policy* (make-instance 'p:conventional-policy)))
+    (is-false (tr:enabled-p))
+    (tr:add-rule "installer" :float t)
+    (let ((win (make-instance 'c:window :app-id "installer")))
+      (is-false (p:window-rule-for p:*policy* win)
+                "disabled: the rule does not fire")
+      (is (= 1 (length tr::*queue*)) "and stays armed")
+      (tr:enable)
+      (tr:enable)
+      (is-true (tr:enabled-p))
+      (is (equal '(:float t) (p:window-rule-for p:*policy* win))
+          "enabled: the rule fires once")
+      (is (= 0 (length tr::*queue*)) "and is consumed"))
+    (tr:disable)
+    (is-false (tr:enabled-p))
+    (tr:add-rule "x" :float t)
+    (tr:disable)
+    (is (= 0 (length tr::*queue*)) "disable disarms waiting rules")
+    (tr:enable)
+    (is-true (tr:enabled-p) "enabling a second time after disable works")
+    (tr:disable)))

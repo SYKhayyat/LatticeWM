@@ -146,6 +146,19 @@ so the visible window leads and the count behind it still follows."
           ((null (rest names)) (first names))
           (t (format nil "~a +~d" (first names) (1- (length names)))))))
 
+(defun map-cell-picture (policy node)
+  "The thumbnail for NODE when the thumbnails module answers one, or NIL.
+
+One question, asked through the same policy generic the preview panel asks
+(P:CELL-PICTURE), so the map and the deck cannot disagree about whether a cell
+has a picture or which policy supplies it.  A session with no thumbnails module
+loaded -- or one whose captures are off -- answers NIL here and the map draws
+the same name-and-coordinate boxes it always did; the lattice takes no
+dependency on the module, because the module already answers a policy generic
+(#161)."
+  (and node (not (c:node-empty-p node))
+       (p:cell-picture policy node)))
+
 (defun draw-map ()
   "Draw the plane on every output whose cells are too small to render.
 
@@ -206,11 +219,14 @@ should."
                   for box = (c:make-rect (- (c:rect-x rect) origin-x)
                                          (- (c:rect-y rect) origin-y)
                                          (c:rect-w rect) (c:rect-h rect))
+                  for picture = (map-cell-picture policy node)
                   do (r:canvas-fill canvas
                                     (apply #'r:argb (if occupied
                                                         *map-cell-color*
                                                         *map-empty-color*))
                                     box)
+                     (when picture
+                       (r:canvas-blit canvas picture box))
                      ;; The border is the cell's own coordinate colour, so the
                      ;; map and the live view agree about which cell is which.
                      (multiple-value-bind (r g b a)
@@ -220,20 +236,36 @@ should."
                                       :width (if (and current
                                                       (cell-equal address current))
                                                  3 1)))
+                     (when (and picture (> (c:rect-h box) 30))
+                       ;; A thumbnail is arbitrary pixels, so the coordinate
+                       ;; and the summary sit on bands of the cell colour
+                       ;; rather than directly on whatever the capture showed.
+                       (r:canvas-fill canvas (apply #'r:argb *map-cell-color*)
+                                      (c:make-rect (c:rect-x box) (c:rect-y box)
+                                                   (c:rect-w box)
+                                                   (+ (r:text-height :scale 1) 8))))
                      (when (> (c:rect-h box) 30)
                        (let ((label (cell-label grid address)))
                          (r:canvas-text canvas (+ (c:rect-x box) 6)
                                         (+ (c:rect-y box) 5) label text-color)))
                      (when (and occupied (> (c:rect-h box) 52)
                                 (> (c:rect-w box) 80))
-                       (r:canvas-text canvas (+ (c:rect-x box) 6)
-                                      (+ (c:rect-y box) 5
-                                         (r:text-height :scale 1) 4)
-                                      (r:truncate-text
-                                       (window-summary node)
-                                       (max 0 (floor (- (c:rect-w box) 12)
-                                                     (r:text-width "m"))))
-                                      (apply #'r:argb *map-detail-color*)))
+                       (let ((summary-y (+ (c:rect-y box) 5
+                                           (r:text-height :scale 1) 4)))
+                         (when picture
+                           (r:canvas-fill canvas
+                                          (apply #'r:argb *map-cell-color*)
+                                          (c:make-rect
+                                           (c:rect-x box) (- summary-y 1)
+                                           (c:rect-w box)
+                                           (+ (r:text-height :scale 1) 3))))
+                         (r:canvas-text canvas (+ (c:rect-x box) 6)
+                                        summary-y
+                                        (r:truncate-text
+                                         (window-summary node)
+                                         (max 0 (floor (- (c:rect-w box) 12)
+                                                       (r:text-width "m"))))
+                                        (apply #'r:argb *map-detail-color*))))
                      ;; A FLOAT IS NOT IN THE TREE, so a map drawn from the
                      ;; tree left it out and under-reported what is on the
                      ;; plane (#139).  The same helper the deck calls, so the

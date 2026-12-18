@@ -164,10 +164,14 @@ sequences: toolchain
 	  $(RUN) --load tools/sequences.lisp
 
 # Replays the command lines of a log written at :debug (#160).
+# EXPECT=snapshot compares the end state with a replay snapshot (#172); the
+# default snapshot path is LOG.state.lisp, written beside a logged session at
+# shutdown.  Pass EXPECT=1 to ask for that default path explicitly.
 LOG ?=
+EXPECT ?=
 
 replay: toolchain
-	@LOG="$(LOG)" $(RUN) --load tools/replay.lisp
+	@LOG="$(LOG)" EXPECT="$(EXPECT)" $(RUN) --load tools/replay.lisp
 
 # What CI runs, and what to run before pushing.  It said "should run" from the
 # day the workflow landed until the day the workflow first passed, which is a

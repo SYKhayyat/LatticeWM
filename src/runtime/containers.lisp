@@ -50,6 +50,16 @@ constructor is a value."
           (cons constructor (or description "")))
     key))
 
+(defun remove-container-kind (name)
+  "Forget the restylable kind NAME.  Returns T when there was one.
+
+The other half of DEFINE-CONTAINER-KIND, so an extension that can be disabled
+can make loading it invisible again: its kind stops being offered by RESTYLE
+and by M-x container-kinds while the expansion is off, and comes back on the
+next ENABLE."
+  (not (null (remhash (intern (string-upcase (string name)) :keyword)
+                      *container-kinds*))))
+
 (defun container-kind-names ()
   "Every restylable kind, as keywords, sorted."
   (sort (loop for key being the hash-keys of *container-kinds* collect key)
@@ -203,6 +213,7 @@ order and your place among them are the same afterwards.
 The kinds are whatever is registered: the core ships SPLIT, STACK and TABS, and
 a module that defines a container kind registers its own.  M-x container-kinds
 prints the list."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :string)
   (let* ((text kind)
          (kind (kind-name text))
@@ -227,6 +238,7 @@ prints the list."
 
 (defcommand container-kinds ()
   "List the container kinds M-x restyle can make."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (show-help-page
    (format nil "container kinds -- ~d" (length (container-kind-names)))
@@ -248,6 +260,7 @@ reading ~(~a~) is not misled the way a guessed short name would mislead them."
 Named MY-CONTAINER and not CONTAINER because the model already exports
 CONTAINER, and a command and a model type may not share a name -- the build
 refuses the export, which is the good version of that failure."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (let ((container (cursor-container (current-path))))
     (cond

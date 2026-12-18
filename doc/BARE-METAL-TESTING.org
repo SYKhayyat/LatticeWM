@@ -83,6 +83,44 @@ Recovery forms Claude can run over the socket:
 - No screenshots unless the person offers one.  Asking is faster and does not
   intrude.
 
+** Replaying a recorded session and checking where it ended (#172)
+
+A session run with =--log-level debug --log-file PATH= records commands, and at
+a clean shutdown =save-replay-snapshot= writes =PATH.state.lisp= beside the log:
+a version-1 plist of the policy class name, the cursor path, and every managed
+window's app-id, title, rectangle and disposition.  Replay it against a fresh
+headless river and compare:
+
+#+begin_example
+nix-shell --run 'make replay LOG=~/latticewm-logs/wm-example.log EXPECT=1'
+#+end_example
+
+=EXPECT=1= asks for the snapshot beside the log; =EXPECT=path= names one
+explicitly (or pass =--expect [SNAPSHOT]= to tools/replay.lisp directly).  The
+comparison reports missing or unexpected windows, per-window rectangle or
+disposition changes and cursor-path changes; a snapshot naming a policy class
+this image does not have is reported as a note and only that comparison is
+skipped, while two present but different policy classes are a failure.  A
+missing or unreadable snapshot fails the replay rather than passing quietly.
+
+** Touch gestures on river >= 0.5.0 (#177)
+
+=river_touch_gestures_v1= first appeared in river 0.5.0, after the 0.4.6 the
+flake pins, so the ordinary integration run configures the gesture table and
+drives the runtime's fired/stream seam but cannot ask the compositor for a live
+gesture object.  Use the documented shell to run the same suite against a
+newer compositor:
+
+#+begin_example
+nix-shell -I nixpkgs=channel:nixpkgs-unstable shell-river-newer.nix \
+  --run 'make build integration REQUIRE_INTEGRATION=1'
+#+end_example
+
+That shell refuses to start when the ambient nixpkgs still has a river below
+0.5.0; the CI =newer-river= job runs the same command when the unstable channel
+carries one.  On such a river the integration gesture section additionally
+asserts that a live =river_touch_gesture_v1= object was configured for the plan.
+
 * Sessions
 
 Each session is about an hour.  Do them in order: a later session is only

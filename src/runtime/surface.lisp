@@ -723,11 +723,24 @@ there is more than one."
         (scale (overlay-scale overlay)))
     (unless (and compositor shm manager) (return-from ensure-overlay nil))
     (unless (overlay-surface overlay)
-      (setf (overlay-surface overlay) (wl:wl-compositor.create-surface compositor)
-            (overlay-shell overlay) (w:wm-get-shell-surface
-                                     manager (overlay-surface overlay))
-            (overlay-node overlay) (w:shell-surface-get-node
-                                    (overlay-shell overlay))))
+      (let ((surface (wl:wl-compositor.create-surface compositor)))
+        (setf (overlay-surface overlay) surface
+              (overlay-shell overlay) (w:wm-get-shell-surface
+                                       manager surface)
+              (overlay-node overlay) (w:shell-surface-get-node
+                                      (overlay-shell overlay)))
+        ;; An overlay is decoration, never a click target.  Wayland's default
+        ;; input region is the whole surface, so the full-output canvases this
+        ;; program draws (coordinates, empty-pane outlines, echo, help, map,
+        ;; preview) swallowed pointer enter/click events over whatever window
+        ;; happened to be underneath -- and whether an overlay was up at that
+        ;; moment is exactly the "click-to-focus is intermittent" symptom
+        ;; (#158).  Pointer bindings (Super+click on the map or preview) are
+        ;; delivered by river's binding interface rather than surface focus,
+        ;; so they still reach the policy with the region empty.
+        (let ((region (wl:wl-compositor.create-region compositor)))
+          (wl:wl-surface.set-input-region surface region)
+          (wl:wl-region.destroy region))))
     ;; A resize retires the whole pool rather than one buffer of it: buffers of
     ;; two different sizes on one surface is a class of bug worth not having.
     (let ((pool (overlay-canvases overlay)))

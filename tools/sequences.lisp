@@ -343,36 +343,14 @@ chunk size each time nothing goes, until single steps do not go either."
                     "sh" "-c" "exec sleep 3600")))
 
 (defparameter *expected*
-  `(;; Dragging a tiled window to another cell leaves it in its old leaf too:
-    ;; the drag floats it without taking it out of the tree, and docking it
-    ;; makes a second leaf.
-    (163 :one-leaf
-     ((:step t :name "lattice-on" :args ())
-      ,(spawned 1)
-      (:step t :name "drag-to-cell" :args (0 1))))
-    ;; Panning the plane leaves a fullscreen window over the new view.
-    (162 :fullscreen-through-zoom
-     (,(spawned 1)
-      (:name "toggle-fullscreen" :args ())
-      (:step t :name "lattice-on" :args ())
-      (:name "pan" :args (:down))))
-    ;; Master-stack lays out every split it meets, not only the top one: the
-    ;; third window splits the second's leaf, and that split becomes a column.
-    (164 :master-stack-shape
-     ((:step t :name "master-stack-on" :args ())
-      ,(spawned 1)
-      ,(spawned 2)
-      ,(spawned 3)))
-    ;; Disabling the lattice leaves the plane in the tree, and the policy
-    ;; underneath has no STEP-ADDRESS for it, so directional focus signals.
-    (169 :command-error
-     ((:step t :name "lattice-on" :args ())
-      (:step t :name "lattice-off" :args ())
-      (:name "focus" :args (:right)))
-     "the step ended error: command focus"))
+  '()
   "(ISSUE RULE ENTRIES [MATCH]) for every known bug: the rule it breaks, the
 shortest sequence this tool found for it, which every run replays, and for a
-rule several bugs can break, the WHAT-MATCH that names this one.")
+rule several bugs can break, the WHAT-MATCH that names this one.
+
+Empty since #164 (nested splits are flattened by master-stack) and #169 (an
+unknown container kind is inert for motion) were fixed.  The table stays so a
+regression found by a future seed has a place to wait with its issue number.")
 
 (defun expected-issue (rule what)
   "The issue a breakage of RULE saying WHAT is already filed as, or NIL."

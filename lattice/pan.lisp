@@ -215,6 +215,7 @@ The difference from ZOOM-IN and ZOOM-OUT is only where the camera lands, and it
 is the difference a map makes: the thing you are pointing at stays where it is
 instead of the thing you are standing in.  With no pointer over a cell it falls
 back to the cursor, which is what those two commands already do."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let* ((policy (p:current-policy))
          (seat (and r:*server* (r:primary-seat)))
          (x (and seat (r:seat-pointer-x seat)))

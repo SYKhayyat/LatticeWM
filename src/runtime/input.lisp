@@ -943,6 +943,7 @@ The answer to `what is my touchpad called', which is the first question
 Everything printed here is settable; the value shown is what the *device* says
 is in force, not what the configuration asked for, so the two disagreeing is
 visible rather than mysterious."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :string)
   (let ((devices (input-devices name)))
     (if (null devices)
@@ -962,6 +963,7 @@ visible rather than mysterious."
 What to run after changing an option at a REPL.  Nothing else needs it: a
 device that arrives later is configured when it arrives, and the settings are
 diffed, so running this when nothing has changed sends nothing."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((changed (apply-input-configuration)))
     (notify "input: ~d setting~:p applied" (or changed 0))
     changed))
@@ -976,6 +978,7 @@ For finding out what you want before writing it down:
 It is deliberately *not* persistent — it adds no rule and survives no restart —
 because a setting you cannot find again is worse than one you have to type
 twice.  Put the answer in *INPUT-RULES* once you like it."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :string :name :sexp)
   (let ((devices (input-devices name))
         (property (if (keywordp property)
@@ -997,6 +1000,7 @@ map so that this window manager's own prompt agrees with the keyboard.
 
 Persistent for the session but not across one: put it in *XKB-LAYOUT* to keep
 it."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :string)
   (setf p:*xkb-layout* (and (plusp (length (string name))) (string name)))
   (let ((changed (loop for device in (input-devices :keyboard)
@@ -1010,6 +1014,7 @@ it."
 For a keymap compiled from \"us,de\": this is the other half of what
 `grp:alt_shift_toggle' does, available as a command so it can be on any key you
 like rather than only on the chord xkb reserves."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((changed 0))
     (dolist (device (input-devices :keyboard) changed)
       (let ((keyboard (c:input-device-keyboard device))

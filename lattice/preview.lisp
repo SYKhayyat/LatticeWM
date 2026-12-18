@@ -389,8 +389,10 @@ One panel per workspace, its plane drawn small, the one you are on outlined;
 click a panel to go there, or press anything and carry on.  Nothing is resized
 and no window moves: this is the model drawn, which is why it costs nothing and
 why it can show workspaces that are not on any screen."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (if (preview-active-p) (preview-end) (preview-begin)))
 
 (r:defcommand preview-off ()
   "Take the preview down, if it is up."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (preview-end))

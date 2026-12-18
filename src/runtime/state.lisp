@@ -530,6 +530,209 @@ write now costs the change it was carrying, not the layout that was on screen."
     (logmsg :debug "saved layout to ~a" path)
     path))
 
+;;; ------------------------------------------------- replay expectation (#172)
+;;;
+;;; A replay log records the commands; it does not, on its own, say what the
+;;; session looked like when the commands finished.  This is the snapshot
+;;; written beside a recorded log at shutdown (and readable by replay's
+;;; --expect mode): a small plist of the policy class name, the cursor path,
+;;; and every managed window's app-id, title, rectangle and disposition.
+;;;
+;;; WHY NOT SAVE-STATE'S FILE.  That file is keyed on river window identifiers,
+;;; which are unique per session and therefore useless when a replay opens new
+;;; clients in a new session; it also stores the tree rather than the laid-out
+;;; rectangles.  The expectation describes what the screen ENDED IN, in terms
+;;; that a fresh replay can compare: names and pixels.  The saved layout still
+;;; answers the separate question `what tree was saved'.
+
+(defun replay-snapshot-file (&optional log)
+  "The state snapshot that belongs beside LOG, or NIL when there is no log."
+  (let ((log (or log (p:resolved-log-file))))
+    (when log
+      (pathname (concatenate 'string (namestring (pathname log))
+                             ".state.lisp")))))
+
+(defun replay-window-row (window)
+  "WINDOW as one comparable row of the replay expectation."
+  (let ((rect (c:window-rect window)))
+    (list :app-id (or (c:window-app-id window) "")
+          :title (or (c:window-title window) "")
+          :rect (and rect (serialize-rect rect))
+          :floating (and (c:window-floating-p window) t)
+          :fullscreen (and (c:window-fullscreen-p window) t)
+          :minimized (and (c:window-minimized-p window) t))))
+
+(defun replay-row-key (row)
+  "Sort key for ROW: names first, then geometry and disposition."
+  (let ((rect (getf row :rect)))
+    (list (getf row :app-id) (getf row :title)
+          (or (getf rect :x) -1) (or (getf rect :y) -1)
+          (or (getf rect :w) -1) (or (getf rect :h) -1)
+          (if (getf row :floating) 1 0)
+          (if (getf row :fullscreen) 1 0)
+          (if (getf row :minimized) 1 0))))
+
+(defun replay-row-less-p (a b)
+  "Total order over replay rows, so two snapshots compare independently of
+hash iteration order."
+  (labels ((compare (x y)
+             (cond ((and (stringp x) (stringp y))
+                    (cond ((string< x y) -1)
+                          ((string> x y) 1)
+                          (t 0)))
+                   ((equal x y) 0)
+                   ((null x) -1)
+                   ((null y) 1)
+                   ((< x y) -1)
+                   (t 1))))
+    (loop for x in (replay-row-key a)
+          for y in (replay-row-key b)
+          for order = (compare x y)
+          when (plusp order) return nil
+          when (minusp order) return t
+          finally (return nil))))
+
+(defun replay-policy-name ()
+  "The current policy's class name as a readable string."
+  (let ((name (class-name (class-of (p:current-policy)))))
+    (if (symbol-package name)
+        (format nil "~a:~a" (package-name (symbol-package name))
+                (symbol-name name))
+        (symbol-name name))))
+
+(defun replay-snapshot-form (&optional (windows (all-windows)))
+  "The current session's replay expectation, as a readable plist."
+  (list :version 1
+        :policy (replay-policy-name)
+        :cursor (copy-list (c:world-cursor *world*))
+        :windows (sort (mapcar #'replay-window-row windows)
+                       #'replay-row-less-p)))
+
+(defun read-replay-snapshot (path)
+  "The snapshot in PATH, or :UNREADABLE if it cannot be read."
+  (handler-case
+      (with-open-file (in path :direction :input :external-format :utf-8)
+        (let ((*package* (find-package :cl-user))
+              (*read-eval* nil))
+          (let ((form (read in nil nil)))
+            (if (and (consp form) (eql 1 (getf form :version)))
+                form
+                :unreadable))))
+    (error () :unreadable)))
+
+(defun write-replay-snapshot (path &optional (windows (all-windows)))
+  "Write the current session's expectation to PATH, replacing it atomically."
+  (ensure-directories-exist path)
+  (call-with-replacement-file
+   path
+   (lambda (out)
+     (let ((*print-readably* nil) (*print-pretty* t)
+           (*package* (find-package :cl-user)))
+       (write (replay-snapshot-form windows) :stream out)
+       (terpri out))))
+  (logmsg :debug "saved replay snapshot to ~a" path)
+  path)
+
+(defun save-replay-snapshot (&optional (path (replay-snapshot-file)))
+  "Write the replay snapshot beside the session log, when there is one.
+
+Never signals, for the same reason SAVE-STATE never does: shutdown is the
+worst moment to lose a session over an unwritable diagnostics file."
+  (when path
+    (guarded "save-replay-snapshot" (write-replay-snapshot path)))
+  path)
+
+(defun snapshot-policy-symbol (name)
+  "Resolve NAME, as REPLAY-POLICY-NAME writes it, or NIL when this image lacks it."
+  (when (stringp name)
+    (let* ((double (search "::" name))
+           (single (and (not double) (position #\: name :from-end t)))
+           (split (or double single)))
+      (if split
+          (let* ((package (find-package (subseq name 0 split)))
+                 (symbol-name (subseq name (+ split (if double 2 1)))))
+            (and package (find-symbol symbol-name package)))
+          (find-symbol name :latticewm/runtime)))))
+
+(defun replay-window-key (row)
+  "The identity two sessions can compare: app-id and title."
+  (list (getf row :app-id) (getf row :title)))
+
+(defun replay-row-state (row)
+  "The part of a row compared once its identity is matched."
+  (list (getf row :rect) (getf row :floating)
+        (getf row :fullscreen) (getf row :minimized)))
+
+(defun replay-snapshot-differences (expected actual)
+  "Compare two replay snapshots; answer (values DIFFERENCES NOTES).
+
+Each difference is a sentence naming what did not match: the policy class, the
+cursor path, a missing or unexpected window, or a window's rectangle or
+disposition.  A policy class this image does not have is a NOTE rather than a
+difference: a replay can be run without the extension that supplied a policy,
+and the snapshot still says everything else about the session."
+  (let ((differences '()) (notes '())
+        (expected-policy (getf expected :policy))
+        (actual-policy (getf actual :policy)))
+    (flet ((differ (control &rest arguments)
+             (push (apply #'format nil control arguments) differences)))
+      (cond
+        ((not (stringp expected-policy))
+         (differ "the snapshot does not name a policy class"))
+        ((string= expected-policy actual-policy))
+        ((null (snapshot-policy-symbol expected-policy))
+         (push (format nil "policy class ~a is not present in this image; ~
+                            policy comparison skipped"
+                       expected-policy)
+               notes))
+        (t (differ "policy: expected ~a, got ~a" expected-policy actual-policy)))
+      (unless (equal (getf expected :cursor) (getf actual :cursor))
+        (differ "cursor: expected ~s, got ~s"
+                (getf expected :cursor) (getf actual :cursor)))
+      (flet ((group (rows)
+               (let ((table (make-hash-table :test #'equal))
+                     (keys '()))
+                 (dolist (row rows)
+                   (let ((key (replay-window-key row)))
+                     (unless (nth-value 1 (gethash key table))
+                       (push key keys))
+                     (push row (gethash key table))))
+                 (values table (sort keys (lambda (a b)
+                                            (replay-row-less-p
+                                             (list :app-id (first a) :title (second a))
+                                             (list :app-id (first b) :title (second b)))))))))
+        (multiple-value-bind (expected-table expected-keys)
+            (group (getf expected :windows))
+          (multiple-value-bind (actual-table actual-keys)
+              (group (getf actual :windows))
+            (flet ((rows (table key)
+                     (sort (copy-list (gethash key table)) #'replay-row-less-p))
+                   (label (key)
+                     (format nil "~a ~s" (first key) (second key))))
+              (dolist (key expected-keys)
+                (let ((wanted (rows expected-table key))
+                      (found (rows actual-table key)))
+                  (cond
+                    ((> (length wanted) (length found))
+                     (differ "missing window: ~a (expected ~d, got ~d)"
+                             (label key) (length wanted) (length found)))
+                    ((< (length wanted) (length found))
+                     (differ "unexpected window: ~a (expected ~d, got ~d)"
+                             (label key) (length wanted) (length found))))
+                  (loop for want in wanted
+                        for got in found
+                        when (not (equal (replay-row-state want)
+                                         (replay-row-state got)))
+                          do (differ "window ~a: expected ~s, got ~s"
+                                     (label key)
+                                     (replay-row-state want)
+                                     (replay-row-state got)))))
+              (dolist (key actual-keys)
+                (unless (gethash key expected-table)
+                  (differ "unexpected window: ~a (not in the snapshot)"
+                          (label key)))))))))
+    (values (nreverse differences) (nreverse notes))))
+
 (defun keep-unreadable-state (path version)
   "Rename PATH out of the way before the running program overwrites it.
 Returns where it went, or NIL if it could not be moved.

@@ -192,3 +192,78 @@ therefore neither checked nor dropped -- the sequences tool owns it."
                             more" (file-namestring log) name)))))
         (is (plusp checked) "read ~d command line~p across ~d log~p"
             checked (length logs))))))
+
+;;; ------------------------------------------------ the replay expectation (#172)
+
+(test a-replay-snapshot-records-windows-cursor-and-policy
+  "The snapshot written beside a log is the program's own description of the
+ending state: policy class, cursor path, and every window's rectangle and
+disposition.  A comparison must notice each of those changing."
+  (let* ((world (a-replay-world "one" "two"))
+         (policy (p:current-policy)))
+    (with-a-driveable-world (policy world)
+      (let* ((windows (c:node-windows (c:world-root world)))
+             (snapshot (r::replay-snapshot-form windows)))
+        (is (eql 1 (getf snapshot :version)))
+        (is (stringp (getf snapshot :policy))
+            "the policy class is named as a readable string")
+        (is (equal (c:world-cursor world) (getf snapshot :cursor)))
+        (is (= (length windows) (length (getf snapshot :windows)))
+            "every window has a row")
+        (multiple-value-bind (differences notes)
+            (r::replay-snapshot-differences snapshot snapshot)
+          (is (null differences) "a snapshot agrees with itself: ~s" differences)
+          (is (null notes)))
+        ;; Rectangles are part of what is compared, not just the window set.
+        (let ((moved (copy-tree snapshot)))
+          (setf (getf (first (getf moved :windows)) :rect)
+                (list :x 12345 :y 0 :w 10 :h 10))
+          (multiple-value-bind (differences notes)
+              (r::replay-snapshot-differences snapshot moved)
+            (declare (ignore notes))
+            (is (plusp (length differences))
+                "a moved window is a difference: ~s" differences)))
+        ;; The cursor path is part of it too.
+        (let ((cursor-moved (copy-tree snapshot)))
+          (setf (getf cursor-moved :cursor) '(:elsewhere))
+          (multiple-value-bind (differences notes)
+              (r::replay-snapshot-differences snapshot cursor-moved)
+            (declare (ignore notes))
+            (is (plusp (length differences))
+                "a different cursor is a difference: ~s" differences)))
+        ;; A policy class absent from this image is a note, not a false fail.
+        (let ((absent (copy-tree snapshot)))
+          (setf (getf absent :policy) "NO-SUCH-PACKAGE:POLICY")
+          (multiple-value-bind (differences notes)
+              (r::replay-snapshot-differences absent snapshot)
+            (is (null differences))
+            (is (some (lambda (note) (search "not present" note)) notes)
+                "the missing policy class is explained: ~s" notes)))
+        ;; A policy class that is present but different is a difference.
+        (let ((other-policy (copy-tree snapshot)))
+          (setf (getf other-policy :policy) "COMMON-LISP:STANDARD-OBJECT")
+          (multiple-value-bind (differences notes)
+              (r::replay-snapshot-differences other-policy snapshot)
+            (declare (ignore notes))
+            (is (plusp (length differences))
+                "two present policy names that differ are a difference: ~s"
+                differences)))))))
+
+(test a-replay-snapshot-round-trips-through-a-file
+  "Writing and reading the snapshot beside a log keeps the exact form, and a
+file that is missing or not a version-1 plist is unreadable rather than guessed."
+  (let* ((world (a-replay-world "one" "two"))
+         (policy (p:current-policy)))
+    (with-a-driveable-world (policy world)
+      (let* ((windows (c:node-windows (c:world-root world)))
+             (snapshot (r::replay-snapshot-form windows))
+             (directory (fresh-temporary-directory))
+             (path (merge-pathnames "wm-test.log.state.lisp" directory)))
+        (r::write-replay-snapshot path windows)
+        (is (equal snapshot (r::read-replay-snapshot path)))
+        (let ((bad (merge-pathnames "bad.state.lisp" directory)))
+          (with-open-file (out bad :direction :output :if-exists :supersede)
+            (write-string "(:version 99)" out))
+          (is (eq :unreadable (r::read-replay-snapshot bad)))
+          (is (eq :unreadable (r::read-replay-snapshot
+                               (merge-pathnames "missing.state.lisp" directory)))))))))

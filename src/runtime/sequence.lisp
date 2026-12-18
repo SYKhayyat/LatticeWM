@@ -288,7 +288,8 @@ Found by a session recorder writing its ending block twice."
   (unless *shutdown-run*
     (setf *shutdown-run* t)
     (run-hooks :shutdown)
-    (save-state)))
+    (save-state)
+    (save-replay-snapshot)))
 
 (defun run-manage-sequence ()
   "Everything that is only legal in a manage sequence.

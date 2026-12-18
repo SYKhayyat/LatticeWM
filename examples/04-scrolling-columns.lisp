@@ -26,6 +26,7 @@
 (in-package #:latticewm/user)
 
 (load-extension "scrolling-columns")
+(scrolling-columns:enable)
 
 ;;; Then, live or at startup, turn a workspace into a strip.  NOT HERE, in the
 ;;; body of this file: loading an example must be safe with no window manager

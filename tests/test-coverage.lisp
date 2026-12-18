@@ -400,39 +400,27 @@ hands back a children list that leaves it out."
 ;;; reports on its own guesses.
 
 (defparameter *motion-deferred-kinds*
-  '((:grid
-     . "FILED #169.  STEP-ADDRESS has methods on SPLIT and STACK
-(src/policy/defaults-motion.lisp:19 and :33) and the lattice adds one for its own
-GRID -- but only to a policy that is a LATTICE-MIXIN.  Under any other policy a
-grid left in the tree has no answer: LATTICE:DISABLE puts the policy back and
-leaves the plane where it is, which its own docstring calls deliberate, and that
-promise is kept by LAYOUT-CHILDREN -- which has a C:CONTAINER fallback,
-src/policy/layout.lisp:148 -- and broken by STEP-ADDRESS, which has none.  So a
-directional key signals one step after somebody switches the lattice off.
-
-The decision this defers is whether an unknown container is inert for motion as
-it is for layout, or should step as one pane.  That decision belongs to #169 and
-not to a test commit."))
+  '()
   "Container kinds whose directional keys signal under some shipped policy.
 
-A KIND rather than a (class . kind) pair, because the hole is not per class: it
-is every policy that is not a lattice one, and enumerating those by name would
-make every new policy class a new line here -- the list would grow with the
-program instead of shrinking with the work.
-
-Three checks around it: a direction that signals for a kind with no entry fails;
-a signal where the policy in force IS a lattice one fails, because the reason
-written here would then be wrong about it; and an entry for a kind that no longer
-signals under any shipped class fails, so the list only shrinks when #169 is
-decided.")
-
+EMPTY SINCE #169.  STEP-ADDRESS has a default on C:CONTAINER that answers NIL
+and ENTRY-ADDRESS answers the default address, so an unknown container -- the
+lattice's plane after LATTICE:DISABLE, or any other kind left in the tree -- is
+inert for motion as it is for layout instead of signalling NO-APPLICABLE-METHOD.
+The table stays so the fence keeps its shape: any kind that signals again needs
+an entry with a written reason.")
 (defparameter *motion-non-tiling*
   '(("FLOATING-ONLY-POLICY"
      . "FLOATS everything by design: opening a window makes a float, not a leaf
 in a split, so there is no tiling tree for :SPLIT or :STACK to be built in.  The
 kind is missing because this policy does not have kinds, not because a verb
 failed -- so what is asserted instead is the promise this class does make, that
-it asks for a float."))
+it asks for a float.")
+    ("FLOATING-ONLY-MIXIN"
+     . "The mixin half of FLOATING-ONLY-POLICY, with the same answer: every
+window floats, so :SPLIT and :STACK have no tiling tree to be built in.  It is
+listed separately because it is itself instantiable and the discovery walk finds
+it as a policy class; the float promise is asserted for it too."))
   "Shipped policy classes that build no tiling tree, with the reason.
 
 Asked before the kinds, because a fence that demanded a split from a policy whose

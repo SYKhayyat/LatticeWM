@@ -2952,6 +2952,129 @@ a cell of ~d window~:p"
                          before (funcall signature))))))))
 
        ;; ------------------------------------------------------------------
+       ;; REPLAY EXPECTATION (#172).  A logged session writes its ending
+       ;; snapshot beside the log, and `replay --expect' compares a replay's
+       ;; ending state with it: policy class, cursor path, window set and
+       ;; per-window rectangles.  This section exercises the same reader,
+       ;; writer and comparator the tool uses, with real river windows.
+       (section "a replay snapshot records the ending state beside a log"
+         (unless (plusp (length (wm #'all-windows)))
+           (open-window "latticewm-snapshot")
+           (settle))
+         (let* ((before (wm #'r::replay-snapshot-form))
+                (path (merge-pathnames "replay-expectation.state.lisp"
+                                       (uiop:ensure-directory-pathname *scratch*))))
+           (check (plusp (length (getf before :windows)))
+                  "the live session has windows to record in its snapshot")
+           (check (wm (lambda () (r::save-replay-snapshot path)))
+                  "the snapshot writes beside the log path")
+           (let ((recorded (r::read-replay-snapshot path)))
+             (check (not (eq recorded :unreadable))
+                    "and reads back as a snapshot")
+             (check (equal before recorded)
+                    "the written snapshot is what the session was: ~s vs ~s"
+                    before recorded)
+             (multiple-value-bind (differences notes)
+                 (r::replay-snapshot-differences recorded before)
+               (check (null differences)
+                      "comparing a session with its own snapshot reports no ~
+                       difference: ~s" differences)
+               (check (null notes) "and no notes: ~s" notes))
+             ;; A moved window's rectangle must be a difference, not ignored.
+             (let ((moved (copy-tree recorded)))
+               (setf (getf (first (getf moved :windows)) :rect)
+                     (list :x 999999 :y 0 :w 1 :h 1))
+               (multiple-value-bind (differences notes)
+                   (r::replay-snapshot-differences recorded moved)
+                 (declare (ignore notes))
+                 (check (plusp (length differences))
+                        "a changed per-window rectangle is reported: ~s"
+                        differences)))
+             ;; A changed cursor is a difference.
+             (let ((cursor-moved (copy-tree recorded)))
+               (setf (getf cursor-moved :cursor) '(:nowhere))
+               (multiple-value-bind (differences notes)
+                   (r::replay-snapshot-differences recorded cursor-moved)
+                 (declare (ignore notes))
+                 (check (plusp (length differences))
+                        "a changed cursor path is reported: ~s" differences)))
+             ;; A snapshot from a policy class this image lacks skips only
+             ;; the policy comparison and says so.
+             (let ((absent (copy-tree recorded)))
+               (setf (getf absent :policy) "NO-SUCH-PACKAGE:POLICY")
+               (multiple-value-bind (differences notes)
+                   (r::replay-snapshot-differences absent before)
+                 (check (null differences)
+                        "an absent policy class is not a window/cursor difference: ~s"
+                        differences)
+                 (check (some (lambda (note) (search "not present" note)) notes)
+                        "and it is noted as skipped: ~s" notes))))))
+
+       ;; ------------------------------------------------------------------
+       ;; GESTURES (#177).  A compositor below 0.5.0 has no
+       ;; river_touch_gestures_v1, so the hook ledger below used to skip the
+       ;; five gesture hooks on every ordinary run.  Configure a gesture through
+       ;; the real command path, drive the runtime's fired/stream seam, and
+       ;; assert the configured command actually changed the session.  On a
+       ;; river >= 0.5.0 also assert the compositor made a live gesture object.
+       (section "a configured gesture runs its command and fires its hooks"
+         (let* ((spec '(:fingers 4 :direction :right))
+                (workspaces (lambda ()
+                              (wm (lambda ()
+                                    (let ((root (c:world-root *world*)))
+                                      (if (typep root 'c:stack)
+                                          (c:container-count root)
+                                          1))))))
+                (before (funcall workspaces)))
+           (wm (lambda () (run-command "gesture" spec "new-workspace")))
+           (settle)
+           (let ((plan (wm (lambda ()
+                             (find-if (lambda (p)
+                                        (equal spec (list :fingers (getf p :fingers)
+                                                          :direction (getf p :direction))))
+                                      (p:gesture-plans))))))
+             (check plan "the gesture is in the plan table after configuring it")
+             (when plan
+               (check (equal "new-workspace" (getf plan :command))
+                      "with the command that was configured: ~s" (getf plan :command))
+               (wm (lambda () (r::gesture-fired plan)))
+               (settle)
+               (check (= (1+ before) (funcall workspaces))
+                      "firing the gesture ran its configured command (workspaces ~d -> ~d)"
+                      before (funcall workspaces))
+               (wm (lambda ()
+                     (r::gesture-moved 12 -7)
+                     (r::gesture-scaled 3/4)
+                     (r::gesture-fingers-changed 4)
+                     (r::gesture-finished plan)))
+               (settle)
+               (check (fired :gesture-start)
+                      ":gesture-start was announced before the command")
+               (check (fired :gesture-motion)
+                      ":gesture-motion carried the stream's dx/dy")
+               (check (fired :gesture-scale)
+                      ":gesture-scale carried the pinch ratio")
+               (check (fired :gesture-fingers)
+                      ":gesture-fingers carried the touch count")
+               (check (fired :gesture-end)
+                      ":gesture-end carried the plan")
+               (let ((protocol (wm (lambda ()
+                                     (and r:*server*
+                                          (r:server-touch-gestures r:*server*))))))
+                 (cond
+                   (protocol
+                    (check (wm (lambda ()
+                                 (some (lambda (seat)
+                                         (not (null (c:prop seat :gestures))))
+                                       (r:server-seats r:*server*))))
+                           "river >= 0.5.0 holds a live river_touch_gesture_v1 ~
+                            object for the configured plan"))
+                   (t
+                    (format t "  note  this river has no river_touch_gestures_v1; ~
+                               the table and command path ran, but no gesture ~
+                               object could be configured on the wire~%"))))))))
+
+       ;; ------------------------------------------------------------------
        ;; NO REQUEST WAS REFUSED FOR ITS SEQUENCE (#155).  Every refusal logs
        ;; at :WARN and is dropped, so this is the only place the whole run says
        ;; whether anything asked the wire at the wrong moment.

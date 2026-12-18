@@ -90,6 +90,7 @@ There is no taskbar here, so a window you put away is in no list until you ask
 for one.  This is the list: the windows, the program each belongs to, and the
 place RESTORE will put it -- `back where it was' when the slot survived, `into
 the pane you are in' when it did not."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (let ((windows (hidden-windows)))
     (cond
@@ -118,6 +119,7 @@ The picker offers the hidden set and nothing else, which is the whole point:
 three you cannot see through forty you can is the difficulty this command
 removes.  Choosing one restores it to the place it left and puts the cursor
 there."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :hidden)
   (cond
     ((null window) (notify "no hidden window matches") nil)
@@ -145,6 +147,7 @@ THE REASON THIS IS A COMMAND AND NOT A LOOP THE USER WRITES: hidden windows
 are hidden as *windows*, but they are put away as *work* -- a browser with
 three windows is one thing you stopped doing.  All of them come back, in the
 order they were hidden, each to its own remembered place."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :hidden-app)
   (let* ((matches (remove-if-not (lambda (window)
                                    (and (c:window-app-id window)
@@ -167,6 +170,7 @@ order they were hidden, each to its own remembered place."
 The complement of `minimize', and the reason it exists: a hidden set with no
 way to empty it is a set that grows and is never audited.  Each window goes
 back to its own remembered place, oldest first."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (let ((windows (reverse (hidden-windows))))
     (cond

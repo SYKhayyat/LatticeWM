@@ -2,6 +2,27 @@
 
 (in-package #:session-dump)
 
+;;; ============================================================ lifecycle
+
+(defvar *enabled* nil
+  "True while the session-dump module is enabled.  Loading only defines the
+entry points; DUMP-SESSION refuses while disabled, so loading is invisible
+until ENABLE.")
+
+(defun enabled-p ()
+  "True while the session-dump module is enabled."
+  *enabled*)
+
+(defun enable ()
+  "Turn session dumping on.  Idempotent."
+  (setf *enabled* t)
+  t)
+
+(defun disable ()
+  "Turn session dumping off."
+  (setf *enabled* nil)
+  t)
+
 ;;; ================================================================ state
 
 (defun session-core-file ()
@@ -39,9 +60,13 @@ it instead of the stock image re-reading init.lisp:
 The layout is also written out first, so the resumed session reconnects AND
 restores what was on screen.  This command ends the current session; it is
 quitting, with the whole image as luggage."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ;; The layout save is not optional: the resume path relies on it, and the
   ;; emergency thunk registered at startup would only fire if something went
   ;; WRONG.  Here nothing has gone wrong; we are simply leaving.
+  (unless *enabled*
+    (r:notify "session-dump is not enabled")
+    (return-from dump-session nil))
   (r:save-state)
   #+sbcl
   (sb-ext:save-lisp-and-die (namestring (session-core-file))

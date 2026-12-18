@@ -36,6 +36,11 @@ lets the error say what to type instead.")
                 :documentation
                 "One argument-type keyword per parameter, or NIL to let the
 naming convention decide.  See COMMAND-ARGUMENTS.")
+   (no-key :initarg :no-key :initform nil :reader command-no-key
+           :documentation
+           "Why COMMAND has no default keybinding, or NIL when it has one.
+Written as (:NO-KEY \"...\") in the DEFCOMMAND body and checked by gate 25,
+so a command with no key is a decision with a reason rather than an omission.")
    (props :initform '() :accessor c:props))
   (:documentation "A named operation, invocable by key or by name."))
 
@@ -80,16 +85,25 @@ value each parameter holds, for the benefit of M-x:
 
 It is needed only where the parameter's *name* does not already say — see
 ARGUMENT-TYPE-FOR, which gets it right for almost everything without being
-told."
+told.
+
+An optional (:NO-KEY \"reason\") clause declares that the command is
+deliberately unbound by default; gate 25 requires every command to be either
+reachable from a key or to carry this written reason."
   (let* ((symbol (if (consp name) (first name) name))
          (string (string-downcase (if (consp name) (second name) (string symbol))))
          (documentation (when (and (stringp (first body)) (rest body))
                           (first body)))
          (body (if documentation (rest body) body))
-         (interactive (when (and (consp (first body))
-                                 (eq :interactive (first (first body))))
-                        (rest (first body))))
-         (forms (if interactive (rest body) body)))
+         (interactive nil)
+         (no-key nil))
+    (loop while (and (consp (first body))
+                     (member (first (first body)) '(:interactive :no-key)))
+          do (let ((clause (pop body)))
+               (ecase (first clause)
+                 (:interactive (setf interactive (rest clause)))
+                 (:no-key (setf no-key (second clause))))))
+    (let ((forms body))
     `(progn
        (defun ,symbol ,lambda-list
          ,@(when documentation (list documentation))
@@ -113,8 +127,9 @@ told."
                             :function #',symbol
                             :lambda-list ',lambda-list
                             :interactive ',interactive
-                            :documentation ,documentation))
-       ',symbol)))
+                            :documentation ,documentation
+                            :no-key ,no-key))
+       ',symbol))))
 
 (defun find-command (name)
   "The command called NAME, or NIL.  NAME may be a string or a symbol."

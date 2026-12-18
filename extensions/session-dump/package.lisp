@@ -13,6 +13,7 @@
 writes the running image and exits; resuming that core re-runs START, which
 reconnects to the fresh river.  Code, options and extension state persist;
 Wayland connections cannot.")
-  (:export #:session-core-file
+  (:export #:enable #:disable #:enabled-p
+           #:session-core-file
            #:resume-toplevel
            #:dump-session-command))

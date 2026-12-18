@@ -19,6 +19,7 @@ Two options govern the edges: *FOCUS-FOLLOWS-RECALL* (default T) says whether
 the cursor follows a window recalled into the current pane, and
 *UNDO-INCLUDES-SWAPS* (default NIL) says whether a buffer switch is an undo
 step or a change of view the undo machinery does not record.")
-  (:export #:*focus-follows-recall* #:*undo-includes-swaps*
+  (:export #:enable #:disable #:enabled-p
+           #:*focus-follows-recall* #:*undo-includes-swaps*
            #:registry #:buffer-name #:buffer-names #:window-named
            #:name-window #:name-buffer #:switch-to-buffer #:buffers))

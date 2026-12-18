@@ -473,16 +473,17 @@ is what you want if you use floating as a way of *moving* windows around.")
               (setf (c:world-root *world*)
                     (c:tree-replace-at root home leaf))
               home)
-             ;; A SPARSE CONTAINER FORGOT THE ADDRESS (#163).  The lattice's
-             ;; plane removes a cell with its leaf, so floating a window out of
-             ;; a cell deleted the place it came from and there was nothing for
+             ;; THE CONTAINER FORGOT THE ADDRESS (#163).  The lattice's plane
+             ;; removes a cell with its leaf, so floating a window out of a
+             ;; cell deleted the place it came from and there was nothing for
              ;; the branch above to find.  The address is vacant but its
              ;; container is still there: recreate the cell as an empty pane
-             ;; and land the window in it.  Dense containers (splits, stacks)
-             ;; shift their addresses on removal, so this does not apply to
-             ;; them.
+             ;; and land the window in it.  Asked of the container protocol --
+             ;; CHILD-AT answers NIL for a vacant address of any kind -- not
+             ;; of a class: a sequential container whose last child was
+             ;; removed also has a vacant address there, and appending restores
+             ;; it just as well.
              ((and parent (c:container-p parent)
-                   (not (typep parent 'c:sequential-container))
                    (null (c:child-at parent (car (last home)))))
               (c:insert-child parent (car (last home)) leaf)
               home)

@@ -57,6 +57,7 @@ the world does nothing, and that is not an error."
 
 (defcommand focus-path (path)
   "Move the cursor to PATH, a list of addresses from the root."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-relayout (p:jump-cursor (policy) *world* path)))
 
 ;;; --------------------------------------------------- by name
@@ -232,6 +233,7 @@ A window that was put away is restored first.  A window on the scratchpad is
 on no screen, so `focus it where it is' would otherwise be a command that
 looks like it did nothing; RESTORE puts it back in the slot it left, and the
 cursor follows it there."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :window)
   (cond
     ((null window) (notify "no window matches") nil)
@@ -281,6 +283,7 @@ ignores the layout.  This fills the space a window is allowed to occupy.
 
 Snapping is deterministic, so it is also the declarative half's target: a window
 rule with :SNAP opens there, on the same rectangle, with no command run."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :snap-place)
   (let* ((window (focused-window))
          (output (or output (current-output))))
@@ -340,6 +343,7 @@ FOLLOWS moves the cursor to whatever pane the pointer is over.  CLICK leaves it
 where it is until you click.  NONE takes both away, which is the keyboard-only
 mode a session with a mouse it does not trust wants.  This is the deterministic
 half of the pair below: a config file or a profile can set it."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :focus-behaviour)
   (setf (focus-behaviour) behaviour)
   (say-focus-behaviour))
@@ -357,6 +361,7 @@ is for the person who moves their own cursor.
 
 Per-application exceptions are ordinary window rules, a list of app id and
 options -- `(((:app-id \"slack\") :focus nil))' -- and they win over all three."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :focus-steal-policy)
   (setf p:*focus-steal-policy* policy)
   (notify "focus stealing: ~(~a~)" policy)
@@ -369,6 +374,7 @@ Live, with no restart and no config file: the two modes are what most people
 mean by `focus behaviour', and this is the one key for it.  Both options are
 consulted where they are used, so the extensions that refine them
 (focus-follows-mouse) follow this switch immediately."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (setf (focus-behaviour) (if (eq (focus-behaviour) :follows) :click :follows))
   (say-focus-behaviour))
 
@@ -393,6 +399,7 @@ the command runs the keyboard is wherever it was.  That distinction matters for
 anything that reads the world rather than FOCUSED-WINDOW -- the echo area, the
 pointer, the compositor -- and it is why the override is a dynamic binding
 rather than a change to the focus model."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :window :command)
   (let ((inner (find-command command)))
     (cond
@@ -438,15 +445,18 @@ further; each one is a window you have actually been in, most recent first.
 Windows that have closed or been put away since are stepped over, so this does
 not land on nothing, and walking back does not reset the walk -- only an
 unexpected focus change does.  FLIP: FOCUS-FORWARD comes back the way you went."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (focus-history-jump (p:focus-history-step *world* step)))
 
 (defcommand focus-forward (&optional (step 1))
   "Focus the window you walked back away from.  The other half of FOCUS-BACK."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (focus-history-jump (p:focus-history-step *world* (- step))))
 
 (defcommand focus-history ()
   "List every window focus has been through, most recent first, marking where
 the walk stands and which entries are no longer on a screen."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((rows (loop for (window . reachable) in (p:focus-history-entries *world*)
                     for index from 0
                     collect (cons (if (= index (p:focus-history-cursor *world*))
@@ -462,6 +472,7 @@ the walk stands and which entries are no longer on a screen."
 
 (defcommand clear-focus-history ()
   "Forget every window but the one you are in now."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((left (p:forget-focus-history *world*)))
     (notify "focus history cleared~@[ (~d left)~]" (and left (length left)))))
 
@@ -518,6 +529,7 @@ The window itself is closed; what survives is the place."
 
 (defcommand remove-pane ()
   "Remove the focused pane entirely, whether or not it holds anything."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-relayout
     (let ((path (current-path)))
       (when path
@@ -576,6 +588,7 @@ you exactly where you were."
 The inverse of MOVE, and the reason it exists separately: pulling does not
 require navigating to the thing first.  You stay where you are and the window
 comes to you."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-relayout
     (let* ((here (current-path))
            (there (p:find-motion-target (policy) (c:world-root *world*)
@@ -903,6 +916,7 @@ You will not often need this, and that is deliberate: plain motion crosses the
 screen boundary on its own when you walk off the edge — see
 *MOTION-CROSSES-OUTPUTS*.  This is the version for when you are in the middle
 of a screen and do not want to walk."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :direction)
   (with-relayout
     (let* ((output (resolve-output which))
@@ -964,6 +978,7 @@ The relative half of SEND-TO-WORKSPACE, and the reason #1 asked for it: a
 use once.  What happens at the far end is *WORKSPACE-NAV*'s decision, the same
 one the switching verb reads, so `next' and `send next' cannot disagree about
 where the next workspace is."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-relayout
     (let ((stack (workspace-stack)))
       (when stack
@@ -973,6 +988,7 @@ where the next workspace is."
 
 (defcommand send-previous-workspace (&key (step 1) (follow nil))
   "Send the focused pane to the previous workspace, wrapping at the first."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (send-next-workspace :step (- step) :follow follow))
 
 (defun send-path-to-workspace (from number &key follow)
@@ -1055,6 +1071,7 @@ Selection is deliberately container-agnostic: a window marked on one
 workspace, in a lattice cell, or in another output's tree is still marked,
 and the batch verbs act on it wherever it is.  Nothing about the selection is
 visible on screen yet; LIST-SELECTED is how you ask."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((window (focused-window)))
     (when window
       (let ((selected (mark-selected window)))
@@ -1066,6 +1083,7 @@ visible on screen yet; LIST-SELECTED is how you ask."
 
 (defcommand clear-selection ()
   "Unmark every window."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((count (length (selected-windows))))
     (clear-selected)
     (notify "cleared ~d selected window~:p" count)
@@ -1073,6 +1091,7 @@ visible on screen yet; LIST-SELECTED is how you ask."
 
 (defcommand list-selected ()
   "Show the marked windows, in the order they were marked."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((windows (selected-windows)))
     (notify "~d selected: ~{~a~^, ~}" (length windows)
             (mapcar (lambda (window)
@@ -1082,6 +1101,7 @@ visible on screen yet; LIST-SELECTED is how you ask."
 
 (defcommand batch-close ()
   "Ask every selected window to close, then forget the selection."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((closed (act-on-windows (selected-windows) #'close-window-later)))
     (clear-selected)
     (notify "closing ~d selected window~:p" (length closed))
@@ -1092,6 +1112,7 @@ visible on screen yet; LIST-SELECTED is how you ask."
 
 Each one lands on the scratchpad exactly as MINIMIZE would have put it there,
 so RESTORE and RESTORE-LAST bring them back."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((went (act-on-windows (selected-windows) #'minimize-window)))
     (clear-selected)
     (notify "minimized ~d selected window~:p" (length went))
@@ -1107,6 +1128,7 @@ single-window verb leaves the cursor at the repaired source, which for a batch
 would walk you through every pane it moved.  If the pane you were standing in
 was itself marked, the cursor follows it — you sent the place you were in, and
 standing anywhere else would be a lie."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((windows (selected-windows))
         ;; THE WINDOW, NOT THE LEAF.  Tree surgery rebuilds the nodes it walks,
         ;; so a leaf object captured before a move is no longer in the tree and
@@ -1216,6 +1238,7 @@ caller now does not have to know about."
 its place in the tree — and every other window on this workspace is asked to
 close through the ordinary path, so the applications get to save and the
 :WINDOW-CLOSED hook fires.  Returns how many went."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((closed (act-on-current-workspace #'close-window-later
                                           :except (focused-window))))
     (notify "closing ~d other window~:p" (length closed))
@@ -1228,6 +1251,7 @@ A workspace you are done with, in one key.  Closing every pane leaves the
 workspace a single empty pane — DESIGN D17/D19's shape, so that typing there
 still spawns something — and the applications are asked to close through the
 ordinary path rather than being torn down.  Returns how many went."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((closed (act-on-current-workspace #'close-window-later)))
     (notify "closing ~d window~:p on this workspace" (length closed))
     (length closed)))
@@ -1238,6 +1262,7 @@ ordinary path rather than being torn down.  Returns how many went."
 The model, not the wire: each one is taken out of the tree onto the
 scratchpad by MINIMIZE-WINDOW immediately, so the rest of the workspace
 retiles now and RESTORE-LAST brings each back.  Returns how many went."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((went (act-on-current-workspace #'minimize-window
                                         :except (focused-window))))
     (notify "minimized ~d other window~:p" (length went))
@@ -1248,6 +1273,7 @@ retiles now and RESTORE-LAST brings each back.  Returns how many went."
 
 The whole workspace to the scratchpad at once — 'put this session down'.
 Returns how many went."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((went (act-on-current-workspace #'minimize-window)))
     (notify "minimized ~d window~:p" (length went))
     (length went)))
@@ -1282,6 +1308,7 @@ changed and put back around RUN-PROGRAM because neither it nor anything under
 it takes a working directory; the window manager is single-threaded where
 commands run, so the window in which another thread could observe the moved
 directory does not exist."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :shell-command)
   (best-effort "spawn"
     (if *spawn-directory*
@@ -1312,6 +1339,7 @@ directory does not exist."
 
 (defcommand files ()
   "Open a file manager.  Bound to `f' in an empty pane by default."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (spawn *file-manager*))
 
 ;;; ------------------------------------------------------- targeted spawn
@@ -1327,6 +1355,7 @@ mode people actually want is the cursor.
 
 A pane that holds a window is split to receive the next one, and an empty pane
 is filled — the same rules an ordinary spawn follows at the cursor."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :number)
   (let ((path (current-path)))
     (cond
@@ -1338,6 +1367,7 @@ is filled — the same rules an ordinary spawn follows at the cursor."
 
 (defcommand clear-target ()
   "Drop a TARGET-HERE latch.  New windows go where placement says again."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (p:clear-spawn-target)
   (notify "no targeted spawn")
   nil)
@@ -1397,6 +1427,7 @@ and it is worth a command of its own because the answer includes windows you
 cannot see: a minimized window, or one four cells away, goes on being recorded
 exactly as it was, which is the whole reason river reports the count per window
 as well as per screen."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((captures (c:world-captures *world*)))
     (notify "~:[nothing is being recorded~;recording: ~:*~{~a~^, ~}~]"
             (mapcar (lambda (subject)
@@ -1435,6 +1466,7 @@ a preview, a terminal that follows its editor across the plane.
 Costs one slot on the float.  The alternative — floats pinned to the output —
 is still the default, because most floats are dialogs and a dialog belongs to
 the screen rather than to a pane."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-relayout
     (let* ((window (focused-window))
            (float (c:float-of-window *world* window)))
@@ -1459,6 +1491,7 @@ the screen rather than to a pane."
 
 (defcommand unanchor-float ()
   "Pin the focused floating window to the output instead of to a pane."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-relayout
     (let* ((window (focused-window))
            (float (c:float-of-window *world* window)))
@@ -1478,6 +1511,7 @@ the screen rather than to a pane."
 
 Floats are positioned by hand, which is the point of floating them; this is
 the keyboard half of that."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-relayout
     (let* ((window (focused-window))
            (float (c:float-of-window *world* window)))
@@ -1496,6 +1530,7 @@ the keyboard half of that."
 
 Shrinking stops at *FLOAT-MINIMUM-SIZE*, because a float smaller than that is
 still focused and still framed and cannot be seen or grabbed back."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-relayout
     (let* ((window (focused-window))
            (float (c:float-of-window *world* window)))
@@ -1538,6 +1573,7 @@ that fixes it, and this is the verb that sets it."
 
 (defcommand focus-tiled ()
   "Take keyboard focus off any floating window and give it back to the cursor."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-relayout
     (setf (c:world-focused-float *world* p:*seat*) nil)
     (request-manage)))
@@ -1566,6 +1602,7 @@ that fixes it, and this is the verb that sets it."
 
 (defcommand raise-float ()
   "Put the focused floating window on top of the other floats."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (raise-window))
 
 (defun lower-window ()
@@ -1581,6 +1618,7 @@ that fixes it, and this is the verb that sets it."
 
 (defcommand lower-float ()
   "Put the focused floating window under the other floats."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (lower-window))
 
 (defcommand pin-window ()
@@ -1591,6 +1629,7 @@ float appears, PIN keeps it there -- the reference you are working against
 stays put while you go and work.  A tiled window cannot pin (tiles do not
 overlap), so pinning one floats it, and that is the same promise the window
 rule's :PIN makes for windows that open pinned."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((window (focused-window)))
     (cond
       ((null window) (notify "no window to pin"))
@@ -1602,6 +1641,7 @@ rule's :PIN makes for windows that open pinned."
 
 (defcommand unpin-window ()
   "Let the focused window stack like the other floats again."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((window (focused-window)))
     (cond
       ((null window) (notify "no window to unpin"))
@@ -1611,6 +1651,7 @@ rule's :PIN makes for windows that open pinned."
 
 (defcommand toggle-pin ()
   "Pin the focused window, or unpin it if it already is."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((window (focused-window)))
     (if (and window (c:window-pinned-p window))
         (unpin-window)
@@ -1618,6 +1659,7 @@ rule's :PIN makes for windows that open pinned."
 
 (defcommand close-float ()
   "Close the focused floating window."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((float (c:world-focused-float *world* p:*seat*)))
     (when float
       (let ((window (c:float-window float)))

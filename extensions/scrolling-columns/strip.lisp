@@ -11,6 +11,48 @@
 
 (in-package #:scrolling-columns)
 
+;;; ------------------------------------------------------------- lifecycle
+
+(defvar *enabled* nil
+  "True while the scrolling-columns module is enabled.
+
+Loading defines the strip class, methods and commands; ENABLE registers the
+:STRIP container kind with RESTYLE and DISABLE removes it, so loading is
+invisible until enabled.")
+
+(defun enabled-p ()
+  "True while the scrolling-columns module is enabled."
+  *enabled*)
+
+(defun register-kind ()
+  (r:define-container-kind
+   :strip
+   (lambda (children &key argument)
+     (make-instance 'strip
+                    :visible (max 1 (or (and (integerp argument) argument) 2))
+                    :children (copy-list children)))
+   :description "columns on a scrollable strip"))
+
+(defun enable ()
+  "Turn scrolling columns on: register :STRIP for RESTYLE.  Idempotent."
+  (unless *enabled*
+    (setf *enabled* t)
+    (register-kind))
+  t)
+
+(defun disable ()
+  "Turn scrolling columns off: unregister :STRIP from RESTYLE."
+  (when *enabled*
+    (setf *enabled* nil)
+    (r:remove-container-kind :strip))
+  t)
+
+(defun require-enabled ()
+  "True when enabled, otherwise say so in the echo area and answer NIL."
+  (if *enabled*
+      t
+      (progn (r:notify "scrolling-columns is not enabled") nil)))
+
 ;;; ------------------------------------------------- the container
 
 (defclass strip (c:sequential-container)
@@ -131,24 +173,18 @@ error, and SIMPLIFY-NODE guarantees validity at the end."
 ;;; Registered so M-x restyle strip works on any container, not only on a
 ;;; workspace: a strip inside one half of a split is the same node as a strip
 ;;; that fills the screen.
-(r:define-container-kind
- :strip
- (lambda (children &key argument)
-   (make-instance 'strip
-                  :visible (max 1 (or (and (integerp argument) argument) 2))
-                  :children (copy-list children)))
- :description "columns on a scrollable strip")
-
 ;;; ------------------------------------------------------------- verbs
 
 (r:defcommand strip-width (columns)
   "Show COLUMNS columns at a time.  This is the strip's version of zoom."
-  (let ((strip (find-if (lambda (node) (typep node 'strip))
-                        (c:resolve-chain (c:world-root r:*world*)
-                                         (r:current-path)))))
-    (when strip
-      (setf (strip-visible strip) (max 1 columns))
-      (r:relayout))))
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (when (require-enabled)
+    (let ((strip (find-if (lambda (node) (typep node 'strip))
+                          (c:resolve-chain (c:world-root r:*world*)
+                                           (r:current-path)))))
+      (when strip
+        (setf (strip-visible strip) (max 1 columns))
+        (r:relayout)))))
 
 (r:defcommand scrolling (&optional (visible 2))
   "Turn the container the cursor is in into a scrolling strip of columns.
@@ -160,6 +196,9 @@ THE CONTAINER THE CURSOR IS IN, through the same RESTYLE seam every other
 paradigm uses (#134): the workspace when the cursor is in the workspace, and one
 half of a split when that is where you are, so a strip and a grid can sit beside
 each other in one workspace."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (unless (require-enabled)
+    (return-from scrolling nil))
   (let* ((world r:*world*)
          (container (and world (r:cursor-container (r:current-path)))))
     (cond

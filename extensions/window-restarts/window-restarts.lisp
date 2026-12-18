@@ -95,6 +95,7 @@ identity and by name respectively."
 The same program name again: an installer crashed mid-run wants rerunning,
 and a terminal that died wants reopening.  What was on screen is gone --
 windows are not processes -- so this is a respawn, not a resurrection."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((app-id (last-broken-app-id)))
     (cond
       ((null app-id) (r:notify "nothing to retry") nil)
@@ -109,10 +110,12 @@ A crash takes a pane with it and the tree retiles around the hole; if the
 retile itself is what looks wrong, this walks it back.  The undo ring is the
 core's own -- this command exists so the menu can reach it under the same
 key as the other two answers."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (r:undo))
 
 (r:defcommand dismiss-broken-window ()
   "Carry on.  Forgets the crash; nothing else changes."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (setf *last-broken* nil)
   nil)
 

@@ -6,6 +6,7 @@
                     (#:p #:latticewm/policy)
                     (#:r #:latticewm/runtime)
                     (#:t* #:latticewm/tests)
+                    (#:ms #:master-stack)
                     (#:fo #:floating-only))
   (:export #:run-all))
 
@@ -23,9 +24,7 @@
     (values (results-status results) (length results))))
 
 (defmacro with-policy (&body body)
-  `(let ((fo::*enabled* nil)
-         (fo::*previous-class* nil)
-         (r:*world* (c:make-world))
+  `(let ((r:*world* (c:make-world))
          (p:*policy* (make-instance 'p:conventional-policy)))
      ,@body))
 
@@ -54,25 +53,27 @@ the tree never grows -- no panes, no splits, nothing tiled."
     (is (= 1 (c:container-count (c:world-workspaces r:*world*))))))
 
 (test enable-and-disable-roundtrip-the-class
-  "ENABLE changes the installed policy's class and remembers what it was;
-DISABLE puts back exactly that class, not merely a conventional policy."
+  "ENABLE composes the mixin over the installed policy; DISABLE removes only
+that mixin and puts back exactly the class that was there."
   (with-policy
     (let ((original (class-of p:*policy*)))
       (fo:enable)
-      (is-true (typep p:*policy* 'fo:floating-only-policy))
+      (is-true (typep p:*policy* 'fo:floating-only-mixin))
+      (is-true (typep p:*policy* 'fo:floating-only-policy)
+               "over conventional it is the shipped composed class")
       (is (fo:enabled-p))
       (fo:disable)
       (is (eq original (class-of p:*policy*))
           "the original class came back")
       (is-false (fo:enabled-p)))))
 
-(test enable-is-idempotent-and-does-not-clobber-the-memory
-  "Enabling twice must not overwrite *PREVIOUS-CLASS* with the
-floating-only class itself -- or DISABLE would restore a floating policy."
+(test enable-is-idempotent-and-double-enable-does-not-nest
+  "Enabling twice adds one mixin, not two, and one DISABLE still takes it off."
   (with-policy
     (let ((original (class-of p:*policy*)))
       (fo:enable)
       (fo:enable)
+      (is (fo:enabled-p))
       (fo:disable)
       (is (eq original (class-of p:*policy*))
           "double-enable still restores the truth"))))
@@ -83,3 +84,34 @@ floating-only class itself -- or DISABLE would restore a floating policy."
     (let ((before (class-of p:*policy*)))
       (fo:disable)
       (is (eq before (class-of p:*policy*))))))
+
+(test disabling-floating-only-in-either-order-keeps-master-stack
+  "Issue #156: floating-only used to replace the policy class outright, so
+disabling it after master-stack brought master-stack back -- or lost it.  As a
+mixin, DISABLE removes only floating-only whatever the order."
+  ;; Floating-only installed, then master-stack on top; disable floating-only
+  ;; first.
+  (with-policy
+    (fo:enable)
+    (ms:enable)
+    (is (fo:enabled-p))
+    (is (typep p:*policy* 'ms:master-stack-mixin))
+    (fo:disable)
+    (is-false (fo:enabled-p))
+    (is (typep p:*policy* 'ms:master-stack-mixin)
+        "master-stack survives disabling the mixin it was composed over")
+    (ms:disable)
+    (is (eq (find-class 'p:conventional-policy) (class-of p:*policy*))))
+  ;; Master-stack installed, then floating-only on top; disable floating-only
+  ;; first.
+  (with-policy
+    (ms:enable)
+    (fo:enable)
+    (is (fo:enabled-p))
+    (is (typep p:*policy* 'ms:master-stack-mixin))
+    (fo:disable)
+    (is-false (fo:enabled-p))
+    (is (typep p:*policy* 'ms:master-stack-mixin)
+        "master-stack is still there under the removed mixin")
+    (ms:disable)
+    (is (eq (find-class 'p:conventional-policy) (class-of p:*policy*)))))

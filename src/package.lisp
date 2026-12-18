@@ -344,6 +344,7 @@ You never edit this package.")
    #:defcommand #:command #:find-command #:all-commands #:run-command
    #:command-name #:command-symbol #:command-documentation #:command-function
    #:command-lambda-list #:command-interactive #:command-interactive-p
+   #:command-no-key
    #:command-arguments #:*commands* #:undocumented-commands
    #:*last-command* #:*not-repeatable*
    #:*command-wrappers* #:add-command-wrapper #:remove-command-wrapper
@@ -529,6 +530,7 @@ You never edit this package.")
    #:command-lambda-list
    #:command-interactive
    #:command-interactive-p
+   #:command-no-key
    #:command-arguments
    #:command-repeatable-p
    #:*command-wrappers*
@@ -678,7 +680,8 @@ keybindings, the command registry, and the session loop.")
    ;; #132: the pin table, exported because an init.lisp writes it directly.
    #:*workspace-pins* #:pinned-output-for #:pinned-output-name
    ;; #134: any container can change kind, keeping its children.
-   #:define-container-kind #:container-kind-names #:container-kind-registered-p
+   #:define-container-kind #:remove-container-kind #:container-kind-names
+   #:container-kind-registered-p
    #:container-kind-description #:restyle-container #:cursor-container
    #:kind-name #:kind-argument
    ;; Window pixels (#135).
@@ -721,7 +724,8 @@ keybindings, the command registry, and the session loop.")
    ;; commands
    #:defcommand #:command #:find-command #:all-commands #:run-command
    #:command-name #:command-symbol #:command-documentation #:command-function
-   #:command-lambda-list #:command-interactive #:*last-command* #:*not-repeatable*
+   #:command-lambda-list #:command-interactive #:command-no-key
+   #:*last-command* #:*not-repeatable*
    ;; interactive arguments
    #:define-argument-type #:argument-type #:argument-type-name
    #:argument-type-prompt #:argument-type-candidates #:argument-type-parser

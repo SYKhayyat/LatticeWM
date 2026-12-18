@@ -16,6 +16,17 @@
 
 (in-package #:launcher)
 
+;;; ============================================================ lifecycle
+
+(defvar *enabled* nil
+  "True while the launcher module is enabled.  Loading defines the functions
+and the command; ENABLE turns the prompt on and DISABLE turns it off, keeping
+the user's own *EXTRA-SOURCES* intact across both directions.")
+
+(defun enabled-p ()
+  "True while the launcher module is enabled."
+  *enabled*)
+
 ;;; ============================================================== the state
 
 (defvar *actions* '()
@@ -673,7 +684,11 @@ Nothing is spawned by a shell and nothing is read as Lisp: an entry that
 names a program gets an argv list, and a calculation is parsed as arithmetic.
 Both of those are about the same thing -- this prompt accepts anything a
 person can type, so nothing it accepts may be executed as code."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
+  (unless *enabled*
+    (r:notify "launcher is not enabled")
+    (return-from launcher nil))
   (r:read-string
    "run: "
    (lambda (title)
@@ -695,7 +710,11 @@ person can type, so nothing it accepts may be executed as code."
 The command form of the prompt, for a key that opens one thing, a project
 that starts what it needs, or a configuration file that says what your
 morning is."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :launcher-entry)
+  (unless *enabled*
+    (r:notify "launcher is not enabled")
+    (return-from launch nil))
   (let ((record (entry-by-title entry)))
     (cond
       (record (run-entry record))
@@ -704,17 +723,18 @@ morning is."
 ;;; ============================================================== the switch
 
 (defun enable ()
-  "Turn the launcher on.  Idempotent; there is nothing to install, because the
-sources are read when you open the prompt rather than cached."
+  "Turn the launcher on.  Idempotent; the sources are read when you open the
+prompt rather than cached, so enabling restores whatever was defined before."
+  (setf *enabled* t)
   t)
 
 (defun disable ()
-  "Turn the launcher off by emptying its sources.  The actions are kept.
+  "Turn the launcher off.  The actions and the user's extra sources are kept.
 
 Kept, because they were defined by you rather than by the module, and losing
-a registry of your own commands because you turned off one prompt would be
-the kind of thing that makes people stop turning things off."
-  (setf *extra-sources* '())
+a registry of your own sources because you turned off one prompt would be the
+kind of thing that makes people stop turning things off (#170)."
+  (setf *enabled* nil)
   t)
 
 ;; The names, in the package a configuration file is read in.  An option a

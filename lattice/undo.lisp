@@ -135,6 +135,7 @@ walks the tree ring, and this walks the plane's own ring — because a tree
 snapshot used to carry the camera with it, undo after a move silently reverted
 the zoom that preceded it, and the zoom could not be undone on its own.  Two
 rings, and undoing one never drags the other along."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((ring (plane-ring)))
     (cond
       ((null ring) (r:notify "nothing to undo on the plane"))
@@ -153,6 +154,7 @@ rings, and undoing one never drags the other along."
 
 (r:defcommand redo-plane ()
   "Undo an undo-plane."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((ring (plane-redo-ring)))
     (cond
       ((null ring) (r:notify "nothing to redo on the plane"))
@@ -171,6 +173,7 @@ rings, and undoing one never drags the other along."
 
 (r:defcommand plane-undo-history ()
   "Show what UNDO-PLANE would walk back through."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((ring (plane-ring)))
     (if (null ring)
         (r:notify "nothing to undo on the plane")

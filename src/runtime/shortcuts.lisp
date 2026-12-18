@@ -51,6 +51,7 @@ These are global in the sense #11 asks about: river delivers a registered key to
 the window manager and not to the focused window, so a bound key does not reach
 the application even when the application has the keyboard.  What is *not* here
 is the app's own shortcuts, which the application handles itself."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (let ((suspended (p:keys-suspended-p)))
     (show-help-page
      (if suspended "global shortcuts (suspended)" "global shortcuts")
@@ -68,6 +69,7 @@ For a game that wants Super, a multiplexer whose prefix is a chord, a remote
 desktop session.  Every binding is disabled at the compositor -- not merely
 ignored, because a registered key never reaches the application at all -- except
 the way back, which is named in the message."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (if (p:keys-suspended-p)
       (notify "the keys are already suspended; ~a resumes them"
               (p:key-to-string (p:way-back-key)))
@@ -79,12 +81,14 @@ the way back, which is named in the message."
 
 (defcommand resume-keys ()
   "Take the keyboard back."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (p:take-keys-back)
   (rebind-keys)
   (notify "keys back to the window manager"))
 
 (defcommand keys-suspended ()
   "Say whether the window manager is taking keys, and how to change that."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   (if (p:keys-suspended-p)
       (notify "suspended; ~a resumes them"
               (p:key-to-string (p:way-back-key)))

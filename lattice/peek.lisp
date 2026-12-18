@@ -97,16 +97,19 @@ at."
 The next key you press takes it down and then does its own job, so this is a
 glance rather than a mode: bind it to a comfortable key and use it the way you
 would look out of a window."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (peek-begin))
 
 (r:defcommand peek-off ()
   "Take the plane back down."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (peek-end))
 
 (r:defcommand peek-toggle ()
   "Show the plane, or take it down -- for a key that has only one chord."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (if (peek-active-p) (peek-end) (peek-begin)))
 

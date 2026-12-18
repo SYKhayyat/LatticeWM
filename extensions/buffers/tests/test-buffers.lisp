@@ -28,7 +28,9 @@
   `(let ((r:*world* (c:make-world))
          (p:*policy* (make-instance 'p:conventional-policy))
          (r:*undo-coalesce-seconds* nil))
-     ,@body))
+     (bf:enable)
+     (unwind-protect (progn ,@body)
+       (bf:disable))))
 
 (defun open-windows (n &optional (world r:*world*))
   (dotimes (i n)
@@ -214,3 +216,29 @@ what 'copied three times' looks like from inside the copy."
   (is (eq 'bf:window-named
           (find-symbol "WINDOW-NAMED" (find-package '#:latticewm/user)))
       "and its names are typable from init.lisp, which is all the pattern is for"))
+
+(test enable-disable-round-trip-and-double-enable
+  "Loading buffers is invisible until ENABLE: the close hook that keeps the
+registry honest is installed by ENABLE and removed by DISABLE, and enabling
+twice is a no-op."
+  (let ((r:*world* (c:make-world))
+        (bf::*enabled* nil))
+    (is-false (bf:enabled-p))
+    (let ((win (make-instance 'c:window :app-id "foot")))
+      (bf:name-window win "one")
+      (r:run-hooks :window-closed win)
+      (is-true (bf:window-named "one")
+               "disabled: closing a window leaves the registry alone"))
+    (bf:enable)
+    (bf:enable)
+    (is-true (bf:enabled-p))
+    (let ((win (make-instance 'c:window :app-id "foot")))
+      (bf:name-window win "two")
+      (r:run-hooks :window-closed win)
+      (is-false (bf:window-named "two")
+                "enabled: the close hook forgets it"))
+    (bf:disable)
+    (is-false (bf:enabled-p))
+    (bf:enable)
+    (is-true (bf:enabled-p)
+             "enabling a second time after disable works")))

@@ -30,7 +30,13 @@
 ;;;; thunk is only run inside a manage sequence.  With *SERVER* NIL -- which is
 ;;;; what every test here runs with -- DEFER-TO-MANAGE records and drops, which
 ;;;; is exactly the seam this file sits on: the bookkeeping is fenced, the
-;;;; request is fenced by tools/integration.lisp.
+;;;; request is fenced by tools/integration.lisp.  The pointer-glue section of
+;;;; tools/integration.lisp (around the pointer-binding press/release checks) is
+;;;; the half that drives river's real pointer_binding events -- Super+drag on a
+;;;; tiled pane and a float, resize edges, and pointer-focus from a seat
+;;;; (#176).  The touch-gesture arrival half is not covered here or there on a
+;;;; river below 0.5.0; see #177 and doc/TROUBLESHOOTING.org's river version
+;;;; notes for the compositor that speaks river_touch_gestures_v1.
 
 (in-package #:latticewm/tests)
 (in-suite pointer)

@@ -183,10 +183,14 @@ Returns STATUS: :OK, :ERROR, :TIMEOUT, :ABANDONED or :DEAD."
 
 (defun drag-float ()
   "What pressing the move chord on a tiled window does (R::START-POINTER-OP):
-float it where it stands, so the pointer has a rectangle to move."
+float it where it stands, so the pointer has a rectangle to move.
+
+FLOAT-AWAY-FROM-TREE, because taking a tiled window out of the tree is what a
+drag does -- the leaf must not stay behind while the window is also a float
+(#163)."
   (let ((window (step-window)))
     (when window
-      (r::float-window-now (p:current-policy) window)
+      (r::float-away-from-tree (p:current-policy) window)
       t)))
 
 (defun drag-to-cell (x y)
@@ -197,7 +201,7 @@ hook docks it there through LATTICE::DOCK-WINDOW-AT)."
          (grid (late-call "lattice:current-grid")))
     (when (and window grid)
       (late-call "lattice:record-drag-dock" grid window 0 0)
-      (r::float-window-now (p:current-policy) window)
+      (r::float-away-from-tree (p:current-policy) window)
       (late-call "lattice::dock-window-at" (late-call "lattice:cell" x y))
       (setf (late-value "lattice:*drag-dock*") nil)
       t)))

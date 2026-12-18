@@ -44,6 +44,7 @@ rather than a second calculation that happens to agree."
 
 The keyboard spelling of clicking on the map, for the days the pointer is
 somewhere else."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
   ()
   (let* ((policy (p:current-policy))
          (seat (and r:*server* (r:primary-seat)))
