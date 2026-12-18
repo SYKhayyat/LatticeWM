@@ -23,7 +23,7 @@ Order: the red `main` first; then the gate that fails only on a cold cache; then
 suite writing to the developer's real state and the intermittently red integration check.
 
 ### Build and gates
-- [ ] #166 `main` is red: `doc/BARE-METAL-TESTING.org` is in no gate 12 document list, and every CI job dies at that gate.  The fix is `ebaeddf` on `fences/computed-populations`; finish by merging that branch (or cherry-picking the classification and its triage rows) so gate 12 passes on `main`.
+- [x] #166 `main` is red: `doc/BARE-METAL-TESTING.org` is in no gate 12 document list, and every CI job dies at that gate.  The fix is `ebaeddf` on `fences/computed-populations`; finish by merging that branch (or cherry-picking the classification and its triage rows) so gate 12 passes on `main`.
 - [ ] #173 gate 1 is red on a cold FASL cache and green on the next run: six `ON-PACKAGE-VARIANCE` warnings from compile-then-load are treated as fatal only when the cache is cold.  Decide between extending gate 1's benign set with a written reason and loading each package once per image; resolving test is a unit check over gate 1's classifier (variance message benign, genuine undefined reference fatal) or a cache-cold build target.
 
 ### Suite hygiene
