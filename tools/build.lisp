@@ -16,6 +16,13 @@
 (require :asdf)
 (require :sb-introspect)
 
+;; Gate 1's classifier lives in its own file so a unit test can ask it what it
+;; thinks of a variance warning and of a real one (#173).
+(load (merge-pathnames "tools/warnings.lisp"
+                       (uiop:ensure-directory-pathname
+                        (or (uiop:getenv "LATTICEWM_ROOT")
+                            *default-pathname-defaults*))))
+
 (defun extension-systems ()
   "Every extension under extensions/, as (NAME DIRECTORY) pairs.
 
@@ -61,7 +68,8 @@ The extensions under extensions/ are appended by EXTENSION-SYSTEMS above, for
 the same reason: promotion to a module that gate 3 holds to the boundary rules
 is not worth anything if the boundary check is the only check it gets.")
 (defparameter *loose-files*
-  '("tools/hardware-check.lisp" "tools/bench.lisp" "tools/stamp.lisp")
+  '("tools/hardware-check.lisp" "tools/bench.lisp" "tools/stamp.lisp"
+    "tools/warnings.lisp")
   "Files a *user* or a *make target* loads, which belong to no system.
 
 TOOLS/BENCH.LISP WAS THE THIRD INSTANCE OF THIS BUG AND IT WAS FOUND WHILE THE
@@ -95,6 +103,7 @@ THE WORKED EXAMPLES ARE THE SAME CASE AND ARE ADDED BY EXAMPLE-FILES BELOW.")
 
 (defparameter *real* '())
 (defparameter *redefinitions* 0)
+(defparameter *variances* 0)
 
 (defparameter *root*
   (truename (or (uiop:getenv "LATTICEWM_ROOT") *default-pathname-defaults*))
@@ -179,10 +188,12 @@ nowhere else."
   (forget-first-party-fasls *root*))
 
 (defun record (condition)
-  (cond
-    ((typep condition 'sb-kernel:redefinition-warning) (incf *redefinitions*))
-    ((not (ours-p)) nil)
-    (t (pushnew (princ-to-string condition) *real* :test #'string=))))
+  (case (latticewm-tools/warnings:warning-kind condition)
+    (:redefinition (incf *redefinitions*))
+    (:variance (incf *variances*))
+    (:real
+     (when (ours-p)
+       (pushnew (princ-to-string condition) *real* :test #'string=)))))
 
 ;;; UNDEFINED FUNCTIONS ARE NOT SIGNALLED, THEY ARE PRINTED.
 ;;;
@@ -241,6 +252,6 @@ nowhere else."
    (format t "~%FAIL~%")
    (sb-ext:quit :unix-status 1))
   (t
-   (format t "clean (~d benign redefinition~:p from compile-then-load, ~
-              no undefined references)~%PASS~%"
-           *redefinitions*)))
+   (format t "clean (~d benign redefinition~:p and ~d package-variance~:p ~
+              from compile-then-load, no undefined references)~%PASS~%"
+           *redefinitions* *variances*)))

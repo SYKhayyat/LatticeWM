@@ -32,7 +32,7 @@
            #:pointer
            #:shares
            #:states
-           #:boundaries #:pixels #:versions #:wait-until
+           #:boundaries #:pixels #:versions #:harness #:wait-until
            #:*extension-suites* #:register-extension-suite
            ;; shared fixtures for extension suites (#120)
            #:fresh-temporary-directory #:block-the-replacement
@@ -118,6 +118,12 @@ what it never sends.  The other direction of gate 8: that gate asks whether ever
 EVENT river can send is answered or ignored with a reason; this asks the same of
 REQUESTS, over the interface vocabulary the wrapper table defines.  Thirteen
 unsent requests with their reasons, and the three checks around the list.")
+
+(def-suite harness :in model
+  :description "The build harness's own rulings, asked as functions.  Gate 1's
+warning classifier is the first: a package-variance warning from compile-then-
+load is benign and a genuine warning is fatal (#173), whether or not the fasl
+cache happened to be cold when the build ran.")
 
 (def-suite shares :in model
   :description "One workspace across several monitors (#96), which is the one
