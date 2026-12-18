@@ -69,11 +69,20 @@ sequence it is in."
         (:fullscreen-requested (request-fullscreen window t))
         (:exit-fullscreen-requested (request-fullscreen window nil))
         (:minimize-requested (minimize-window window))
-        (:maximize-requested (best-effort "inform_maximized"
-                               (w:window-inform-maximized (c:window-proxy window))))
+        ;; BOTH ARE MANAGE-SEQUENCE-ONLY AND THIS IS AN EVENT HANDLER (#155).
+        ;; Sent here they were refused and dropped with a warning in the log.
+        (:maximize-requested
+         (defer-to-manage
+           (lambda ()
+             (when (and (c:window-live-p window) (c:window-proxy window))
+               (best-effort "inform_maximized"
+                 (w:window-inform-maximized (c:window-proxy window)))))))
         (:unmaximize-requested
-         (best-effort "inform_unmaximized"
-           (w:window-inform-unmaximized (c:window-proxy window))))
+         (defer-to-manage
+           (lambda ()
+             (when (and (c:window-live-p window) (c:window-proxy window))
+               (best-effort "inform_unmaximized"
+                 (w:window-inform-unmaximized (c:window-proxy window)))))))
         ;; Somebody grabbed the window's own titlebar or corner.  Clients that
         ;; draw their own decorations ask for this through xdg-shell and river
         ;; forwards it; ignoring it makes a GTK titlebar inert, which reads as
@@ -407,14 +416,26 @@ another's memory."
   (let* ((root (c:world-root *world*))
          (leaf (c:leaf-holding root window))
          (path (and leaf (c:node-path-to root leaf))))
-    (when path
-      (setf (c:prop window :float-home-path) path)
-      (multiple-value-bind (removed new-root landed)
-          (c:tree-remove-at root path :focus-path (current-path))
-        (declare (ignore removed))
-        (setf (c:world-root *world*) new-root
-              (c:world-cursor *world*) (c:repair-path new-root landed)))
-      (float-window-now policy window))))
+    (cond
+      ((null leaf) nil)
+      ;; The leaf *is* the root: a world with no container around it, which a
+      ;; fixture builds and no ordinary session does.  NODE-PATH-TO answers NIL
+      ;; for the root, the same as for absent, so the branch below would skip
+      ;; the whole operation.  Replace it with an empty leaf so the window is
+      ;; not both a float and in the tree.
+      ((null path)
+       (setf (c:prop window :float-home-path) nil
+             (c:world-root *world*) (c:make-leaf)
+             (c:world-cursor *world*) nil)
+       (float-window-now policy window))
+      (t
+       (setf (c:prop window :float-home-path) path)
+       (multiple-value-bind (removed new-root landed)
+           (c:tree-remove-at root path :focus-path (current-path))
+         (declare (ignore removed))
+         (setf (c:world-root *world*) new-root
+               (c:world-cursor *world*) (c:repair-path new-root landed)))
+       (float-window-now policy window)))))
 
 (p:define-option *unfloat-returns-home* t
   "Put an unfloated window back where it was floated from, if that place survives.
@@ -440,14 +461,30 @@ is what you want if you use floating as a way of *moving* windows around.")
   (let* ((policy (p:current-policy))
          (leaf (c:make-leaf window))
          (home (and *unfloat-returns-home* (c:prop window :float-home-path)))
-         (target (and home (c:resolve-path (c:world-root *world*) home)))
+         (root (c:world-root *world*))
+         (target (and home (c:resolve-path root home)))
+         (parent (and home (not target)
+                      (c:resolve-path root (butlast home))))
          (landed
            (cond
              ;; The pane it was floated out of is still there and still empty:
              ;; it is still yours.
              ((c:empty-pane-p target)
               (setf (c:world-root *world*)
-                    (c:tree-replace-at (c:world-root *world*) home leaf))
+                    (c:tree-replace-at root home leaf))
+              home)
+             ;; A SPARSE CONTAINER FORGOT THE ADDRESS (#163).  The lattice's
+             ;; plane removes a cell with its leaf, so floating a window out of
+             ;; a cell deleted the place it came from and there was nothing for
+             ;; the branch above to find.  The address is vacant but its
+             ;; container is still there: recreate the cell as an empty pane
+             ;; and land the window in it.  Dense containers (splits, stacks)
+             ;; shift their addresses on removal, so this does not apply to
+             ;; them.
+             ((and parent (c:container-p parent)
+                   (not (typep parent 'c:sequential-container))
+                   (null (c:child-at parent (car (last home)))))
+              (c:insert-child parent (car (last home)) leaf)
               home)
              (t
               (let ((here (current-leaf)))

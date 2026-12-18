@@ -443,16 +443,49 @@ monitor being plugged in *is* — goes through exactly the same code."
       (logmsg :info "bound river_window_manager_v1 v~d" (server-version server))
       server)))
 
+(defun handle-manager-event (server event &rest arguments)
+  "One river_window_manager_v1 EVENT for SERVER.
+
+Factored out of ATTACH-MANAGER-HOOKS rather than written inside the
+ON-EVENTS lambda so that :UNAVAILABLE can be driven by a unit test with no
+compositor proxy: the state it changes -- *SESSION-END*, SERVER-RUNNING -- is
+the whole observable answer (#171)."
+  (with-abandon
+    (case event
+      (:window (attach-window (first arguments)))
+      (:output (attach-output (first arguments)))
+      (:seat (attach-seat (first arguments)))
+      (:manage-start (run-manage-sequence))
+      (:render-start (run-render-sequence))
+      (:session-locked (setf (c:prop *world* :locked) t))
+      (:session-unlocked (setf (c:prop *world* :locked) nil))
+      (:finished (setf (server-running server) nil))
+      ;; A REFUSED SESSION, AND IT USED TO RUN ON SILENTLY (#171).  The protocol
+      ;; says this is the first and only event sent when window management is
+      ;; not available -- another window manager already holds the display --
+      ;; and a client that never handles it waits for WINDOW and MANAGE-START
+      ;; forever, managing nothing with nothing said to anybody.
+      (:unavailable
+       (logmsg :warn "river_window_manager_v1.unavailable: window management ~
+                      is not available on this display (another window manager ~
+                      already holds it); ending the session")
+       (setf *session-end* :unavailable
+             (server-running server) nil))
+      (t (logmsg :debug "manager event ~s ~s" event arguments)))))
+
 (defun attach-manager-hooks (server)
   "Listen to the window manager global: the whole protocol arrives here."
-  (on-events ((server-manager server) "river_window_manager_v1")
-         (:window (attach-window (first arguments)))
-         (:output (attach-output (first arguments)))
-         (:seat (attach-seat (first arguments)))
-         (:manage-start (run-manage-sequence))
-         (:render-start (run-render-sequence))
-         (:session-locked (setf (c:prop *world* :locked) t))
-         (:session-unlocked (setf (c:prop *world* :locked) nil))
-         (:finished (setf (server-running server) nil))
-         (t (logmsg :debug "manager event ~s ~s" event arguments)))
+  ;; The declaration mirrors the CASE in HANDLE-MANAGER-EVENT by hand, as
+  ;; windows.lisp's EVLAMBDA-FOR-WINDOW does and for the same reason -- gate 8
+  ;; reads the declaration, and keeping it beside the CASE is the closest the
+  ;; macro-free shape can get to deriving it.
+  (load-time-value
+   (declare-handled-events "river_window_manager_v1"
+                           '(:window :output :seat :manage-start :render-start
+                             :session-locked :session-unlocked :finished
+                             :unavailable))
+   t)
+  (push (lambda (event &rest arguments)
+          (apply #'handle-manager-event server event arguments))
+        (wl:wl-proxy-hooks (server-manager server)))
   server)

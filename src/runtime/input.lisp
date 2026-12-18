@@ -646,13 +646,26 @@ of bug that only appears on the machine somebody docks twice a day."
     (logmsg :info "input device removed: ~s" device))
   nil)
 
-(defun attach-input-device (proxy)
-  "Register a device river has announced, and follow what it says about itself."
-  (let ((device (make-instance 'c:input-device :proxy proxy)))
-    (setf (gethash proxy (server-device-index *server*)) device
-          (c:world-inputs *world*)
-          (append (c:world-inputs *world*) (list device)))
-    (on-events (proxy "river_input_device_v1")
+(defun announce-input-device (device)
+  "Tell the rest about DEVICE, once the burst of events about it has arrived.
+
+THE NAME AND THE KIND ARE EVENTS OF THE DEVICE'S OWN, and they arrive after the
+device object does (#159).  Announcing at attach time handed every listener a
+nameless, typeless device -- the bare-metal log announced every keyboard and
+touchpad as an empty name -- so announcing waits for river's :DONE, which the
+protocol sends after all the information about a device has been sent.  Fires
+once; a second :DONE (a property change) does not announce again."
+  (unless (c:prop device :announced)
+    (setf (c:prop device :announced) t)
+    (run-hooks :input-added device)))
+
+(defun handle-input-device-event (device event &rest arguments)
+  "One river_input_device_v1 EVENT for DEVICE.
+
+Factored out of ATTACH-INPUT-DEVICE so a unit test can drive :NAME, :TYPE and
+:DONE without a compositor proxy (#159)."
+  (with-abandon
+    (case event
       (:name (setf (c:input-device-name device) (first arguments))
              (mark-inputs-dirty))
       (:type (setf (c:input-device-kind device)
@@ -661,11 +674,33 @@ of bug that only appears on the machine somebody docks twice a day."
                          (nth value c:+input-device-types+)
                          value)))
              (mark-inputs-dirty))
+      ;; The end of the burst: now the device knows what it is, so this is
+      ;; where it is announced (:INPUT-ADDED) and configured.
+      (:done (announce-input-device device)
+             (mark-inputs-dirty))
       (:removed
        (forget-input-device device)
-       (best-effort "input device destroy" (w:input-destroy proxy)))
-      (t nil))
-    (run-hooks :input-added device)
+       (best-effort "input device destroy" (c:input-device-proxy device)))
+      (t nil))))
+
+(defun attach-input-device (proxy)
+  "Register a device river has announced, and follow what it says about itself."
+  (load-time-value
+   (declare-handled-events "river_input_device_v1"
+                           '(:name :type :done :removed))
+   t)
+  (let ((device (make-instance 'c:input-device :proxy proxy)))
+    (setf (gethash proxy (server-device-index *server*)) device
+          (c:world-inputs *world*)
+          (append (c:world-inputs *world*) (list device)))
+    (push (lambda (event &rest arguments)
+            (apply #'handle-input-device-event device event arguments))
+          (wl:wl-proxy-hooks proxy))
+    ;; A river_input_manager_v1 older than version 2 sends no :DONE, so announce
+    ;; at once rather than never.  Everything this build binds is version 2, so
+    ;; this is a floor guard and not the normal path.
+    (unless (>= (wl:wl-proxy-version proxy) 2)
+      (announce-input-device device))
     (mark-inputs-dirty)
     device))
 

@@ -191,7 +191,7 @@ deliberately decomposed so that policy can redirect it.")
    #:container-addresses #:child-at #:remove-child #:insert-child
    #:address-equal #:container-count
    #:map-nodes #:find-node-if #:node-leaves #:node-windows #:node-window-count
-   #:leaf-holding
+   #:leaf-holding #:duplicate-windows
    #:copy-node #:copy-node-slots #:node-signature #:node-empty-p #:simplify-node
    #:default-address #:empty-pane-p
    #:container-alternatives-p #:container-selection #:container-splits-along-p

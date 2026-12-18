@@ -783,9 +783,6 @@ nothing.  Together they say breadth *and* depth.")
     ("river_xkb_bindings_seat_v1"
      (:modifiers-update . "Needs a modifiers_watch request that nothing sends, and nothing reads the answer: src/runtime/seats.lisp's own comment records that a (:MODIFIERS ...) clause here could never fire, and it was removed rather than invented into a feature nobody asked for."))
 
-    ("river_input_device_v1"
-     (:done . "End of the initial burst of events about one device."))
-
     ("river_xkb_keyboard_v1"
      (:done . "End of the initial burst, as above."))
 
@@ -794,9 +791,6 @@ nothing.  Together they say breadth *and* depth.")
      (:mode . "As above: river_output_v1's dimensions are what a layout divides.  The mode list is a property of the panel rather than of the desktop.")
      (:done . "An ordering marker for the three events above, none of which is used.")
      (:description . "A human-readable model name, printed by nothing: the status line and --list-outputs name an output by its river name."))
-
-    ("river_window_manager_v1"
-     (:unavailable . "FILED #171 -- needs verification against a compositor that sends it.  The pinned XML says the server sends this INSTEAD of every other event, as the first and only event, when window management is not available (another window manager already running).  This program binds the global and waits for WINDOW and MANAGE-START, so when the event is sent it hears nothing, ever: a window manager that is running and managing nothing, with nothing said to anybody.  The reproduction is two clients on one display -- start LatticeWM, then start a second river_window_manager_v1 client -- and read what this one logs.  No unit test can reach it; it is an event from the compositor."))
 
     ("ext_image_copy_capture_session_v1"
      (:shm-format . "One shm format is asked for and the frame reports the size it arrived at; a second supported format is the compositor's menu, not news.")

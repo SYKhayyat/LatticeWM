@@ -623,6 +623,27 @@ supply the navigability a bound would have provided."
 ;;;   Resize  "how much room does this thing get?"     Changes the layout.
 ;;;   Pan     "where am I standing?"                   Pure view control.
 
+(defun all-windows-in-world ()
+  "Every window the session holds, in the tree, the floats and the scratchpad."
+  (let* ((world r:*world*)
+         (windows (append (and world (c:node-windows (c:world-root world)))
+                          (mapcar #'c:float-window (and world (c:world-floats world)))
+                          (and world (c:world-scratchpad world)))))
+    (remove-duplicates (remove nil windows))))
+
+(defun leave-fullscreen-for-viewport-change ()
+  "Exit fullscreen on every window, because the viewport is about to change.
+
+Zoom, pan and fullscreen have no defined interaction in the protocol, and this
+is the ruling: a viewport change exits fullscreen first (#162).  Fullscreen is
+`look at only this'; zoom is `how much am I looking at', and the wider statement
+wins.  Without it, zooming out while a window was fullscreen left the window
+drawn over the whole output, underneath the zoomed-out plane and its labels, and
+no key or click could reach it."
+  (dolist (window (all-windows-in-world))
+    (when (c:window-fullscreen-p window)
+      (r:request-fullscreen window nil))))
+
 (defun ensure-visible (grid address)
   "Pan the viewport, minimally, so that ADDRESS is on screen.
 
@@ -642,7 +663,9 @@ by exactly one column."
                       ((> y (+ oy (viewport-rows viewport) -1))
                        (- y (viewport-rows viewport) -1))
                       (t oy))))
-    (setf (viewport-origin viewport) (cell new-x new-y))))
+    (unless (and (= new-x ox) (= new-y oy))
+      (leave-fullscreen-for-viewport-change)
+      (setf (viewport-origin viewport) (cell new-x new-y)))))
 
 (defun zoom-index (viewport)
   "Where the viewport currently sits on the ladder, or the nearest rung."
@@ -916,6 +939,7 @@ predict is a zoom you stop using."
          (cols (car step))
          (rows (cdr step))
          (anchor (or focus (viewport-origin viewport))))
+    (leave-fullscreen-for-viewport-change)
     (setf (viewport-cols viewport) cols
           (viewport-rows viewport) rows
           (viewport-origin viewport) (zoom-origin anchor cols rows))

@@ -179,6 +179,19 @@ positioned by a river node, so it is rendering state like any other."
         (declare (ignore path visible))
         (setf (gethash node table) rect)))))
 
+(defun check-window-uniqueness (&optional (world *world*))
+  "Every window that appears in more than one leaf of WORLD's tree, as a list.
+
+The tree invariant #163: a window lives in exactly one place.  Logs an :error
+naming the windows when there are any, and answers the list either way so a
+test can assert it is empty.  Run at :debug before every relayout -- after the
+mutations that made the tree -- and called directly by the tests."
+  (let ((dupes (and world (c:duplicate-windows (c:world-root world)))))
+    (when dupes
+      (logmsg :error "tree invariant: ~d window~:p in more than one leaf: ~{~s~^ ~}"
+              (length dupes) dupes))
+    dupes))
+
 (defun relayout (&key (force nil))
   "Recompute the layout and emit everything that changed.
 
@@ -196,6 +209,11 @@ should err towards calling it rather than reasoning about whether they must."
   ;; This is what makes (setf *gaps* 8) (relayout) work from a REPL, which is
   ;; the whole live-development story and would otherwise have been a trap with
   ;; a good error message in it.
+  ;; THE TREE INVARIANT, AT :DEBUG (#163).  Checked before the layout is
+  ;; computed so a window in two leaves is named in the log rather than only
+  ;; showing up as a wrong screen.
+  (when (eq *log-level* :debug)
+    (check-window-uniqueness *world*))
   (when (null w:*sequence*)
     (when force (clrhash (server-emitted *server*)))
     (mark-dirty)

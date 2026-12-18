@@ -116,12 +116,18 @@ WHY THIS IS A VARIABLE AND NOT A SLOT.  The answer outlives the thing it is
 about: START's unwind-protect sets *SERVER* to NIL on the way out, so anything
 stored on the server is gone by the time there is a question to ask, and the
 question is always asked afterwards -- by a test harness, a caller of START, or
-a person reading the log.  Three answers, and they are three different things:
+a person reading the log.  Four answers, and they are four different things:
 
   :QUIT         somebody asked the session to end (the QUIT command).
   :DISCONNECTED the compositor closed the connection.  Either it went away, or
                 it decided we had done something it could not accept -- which
                 from inside the client is the same event and the same end.
+  :UNAVAILABLE  the compositor refused window management outright: another
+                window manager already holds this display, announced by
+                river_window_manager_v1.unavailable as the first and only
+                event.  A cause of its own, because \"you have two running\" is a
+                different thing to tell a person than \"the compositor went
+                away\" (#171).
   :STOPPED      the loop's running flag went false and nothing claimed credit
                 for it, which is a third cause and would otherwise be reported
                 as one of the other two.
@@ -214,6 +220,11 @@ says about itself -- app-id and title.")
                         :documentation
                         "Thunks waiting for a manage sequence, newest first.
 See DEFER-TO-MANAGE, which is the general case of the pile above it.")
+   (pending-render-work :initform '() :accessor server-pending-render-work
+                        :documentation
+                        "Thunks waiting for a sequence that may carry rendering
+state (a render sequence, or a manage sequence while
+*RENDER-LEGAL-IN-MANAGE* is true).  See DEFER-TO-RENDER.")
    (seats :initform '() :accessor server-seats
           :documentation "List of SEAT.")
    (windows :initform (make-hash-table :test #'eq) :accessor server-windows
@@ -352,10 +363,17 @@ and leaves this one alone.
 
 Falls back to the first seat when the recorded one has gone away, which is what
 makes a session survive a seat that is removed."
-  (let ((recorded (and *server* (server-default-seat *server*))))
-    (if (member recorded (server-seats *server*))
-        recorded
-        (first (server-seats *server*)))))
+  ;; NIL WHEN THERE IS NO SERVER (#178).  The guard above protects the slot
+  ;; read and leaves the seat list read unguarded, so a world with no
+  ;; compositor -- the state a headless test fixture naturally builds --
+  ;; signalled NO-APPLICABLE-METHOD from SERVER-SEATS instead of answering NIL
+  ;; the way the recorded seat's absence does.  Same answer for both absences:
+  ;; no server means no seats means no default seat.
+  (when *server*
+    (let ((recorded (server-default-seat *server*)))
+      (if (member recorded (server-seats *server*))
+          recorded
+          (first (server-seats *server*))))))
 
 (defun primary-seat ()
   "DEFAULT-SEAT under its old name, kept because extensions and tests say it."

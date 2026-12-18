@@ -836,6 +836,21 @@ status line asks for that integer on every draw.  This walks and counts."
                root)
     count))
 
+(defun duplicate-windows (root)
+  "Every window that appears in more than one leaf under ROOT, as a list.
+
+THE TREE INVARIANT #163 IS ABOUT: a window is a place, and a place is one
+leaf.  A window in two leaves breaks everything downstream -- focus, close,
+layout and the saved layout all disagree about which leaf is the real one --
+and nothing in the tree surgery notices it.
+"
+  (let ((seen (make-hash-table :test #'eq))
+        (dupes '()))
+    (dolist (window (node-windows root) (nreverse dupes))
+      (if (gethash window seen)
+          (pushnew window dupes :test #'eq)
+          (setf (gethash window seen) t)))))
+
 (defun leaf-holding (root window)
   "The leaf under ROOT whose window is WINDOW, or NIL."
   (find-node-if (lambda (n) (and (typep n 'leaf) (eq (leaf-window n) window)))

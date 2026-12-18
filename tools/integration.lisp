@@ -103,6 +103,30 @@ the three that a person can fix by upgrading, so it says so separately.")
 (defvar *sections* '() "(TITLE . CHECK-COUNT), newest first.")
 (defvar *section* "start-up" "The section a check belongs to.")
 
+(defvar *logged-warnings* '()
+  "Every :WARN or :ERROR line the session logged, newest first.
+
+Captured by encapsulating LOGMSG rather than by reading a log file, because the
+harness runs with *LOG-FILE* NIL.  A request refused by the sequence discipline
+is logged at :WARN and dropped, which is the only trace it leaves (#155).")
+
+(defvar *logged-warnings-lock* (sb-thread:make-mutex :name "logged-warnings"))
+
+(defun note-integration-warning (logmsg level format &rest arguments)
+  (when (member level '(:warn :error))
+    (sb-thread:with-mutex (*logged-warnings-lock*)
+      (push (apply #'format nil format arguments) *logged-warnings*)))
+  (apply logmsg level format arguments))
+
+(unless (sb-int:encapsulated-p 'p:logmsg 'integration-warnings)
+  (sb-int:encapsulate 'p:logmsg 'integration-warnings
+                      #'note-integration-warning))
+
+(defun logged-warnings ()
+  "Every warning the session logged, oldest first."
+  (sb-thread:with-mutex (*logged-warnings-lock*)
+    (reverse *logged-warnings*)))
+
 (defvar *wm-under-test* nil
   "The thread START is running on.")
 
@@ -2173,6 +2197,18 @@ a cell of ~d window~:p"
                        (check (= (c:rect-x now) (c:rect-x was))
                               "without moving the edge that was not dragged")))
                    (settle))))
+              ;; MAXIMIZE AND UNMAXIMIZE ARE EVENTS FROM RIVER whose answers are
+              ;; manage-sequence-only requests (#155).  Calling the window's
+              ;; event handler from this thread, outside any sequence, is the
+              ;; same path river's dispatch takes.
+              (wm (lambda ()
+                    (let ((handler (r::evlambda-for-window a)))
+                      (funcall handler :maximize-requested)
+                      (funcall handler :unmaximize-requested))))
+              (settle)
+              (check (null (remove-if-not (lambda (line) (search "inform_" line))
+                                          (logged-warnings)))
+                     "maximize and unmaximize wait for a manage sequence")
               (verb "toggle-float")
               (check (not (c:window-floating-p a)) "toggle-float puts it back in the tree")
               (check (= 2 (on-screen-count)) "and the layout holds both again")
@@ -2623,6 +2659,93 @@ a cell of ~d window~:p"
                               (check (server-running *server*)
                                      "with the connection still up, so the box ~
                                       was in range")))))
+                       ;; DRAGGING A TILED WINDOW ONTO ANOTHER CELL KEEPS IT
+                       ;; IN ONE LEAF (#163).  The real drag floats the window
+                       ;; (START-POINTER-OP), moves the pointer over the other
+                       ;; cell, and the release hook docks it.  Left unfixed,
+                       ;; the float left the old leaf in the tree and the dock
+                       ;; added a second one, so the same river window was in
+                       ;; two cells at once.
+                       (let ((seat (primary-seat))
+                             (policy (current-policy))
+                             (grid (late-call "lattice:current-grid"))
+                             (out (current-output))
+                             (area (outer-rect (current-policy) (current-output))))
+                         (cond
+                           ((or (null seat) (null grid) (null out))
+                            (skip "no seat or no plane, so no drag to a cell"))
+                           (t
+                            (let ((rects (late-call "lattice:cell-rects"
+                                                    policy grid area)))
+                              (wm (lambda ()
+                                    (let* ((from (c:window-rect a))
+                                           ;; THE WINDOW OVERHANGS THE OUTPUT in
+                                           ;; this section's fixed-width plane,
+                                           ;; and a press outside the output is
+                                           ;; over no output -- so take the
+                                           ;; point from the visible part.
+                                           (visible (or (c:rect-intersect
+                                                         from (c:output-rect out))
+                                                        from))
+                                           (sx (+ (c:rect-x visible)
+                                                  (floor (c:rect-w visible) 2)))
+                                           (sy (+ (c:rect-y visible)
+                                                  (floor (c:rect-h visible) 2)))
+                                           (dst (cdr (assoc (late-call "lattice:cell" 0 0)
+                                                            rects :test #'equal)))
+                                           (dx (- (+ (c:rect-x dst)
+                                                     (floor (c:rect-w dst) 2))
+                                                  sx))
+                                           (dy (- (+ (c:rect-y dst)
+                                                     (floor (c:rect-h dst) 2))
+                                                  sy)))
+                                      (p:pointer-press policy *world* sx sy :move)
+                                      (r::start-pointer-op seat :move a)
+                                      (p:run-hooks :pointer-moved (+ sx dx) (+ sy dy))
+                                      (p:run-hooks :pointer-released :move)
+                                      (r::end-pointer-op seat))))
+                              (check (settle) "the drag-to-cell settles")
+                              (check (not (c:window-floating-p a))
+                                     "the dragged window is back in the tree, ~
+                                      not left floating")
+                              (check (null (c:duplicate-windows (c:world-root *world*)))
+                                     "the dragged window is in one leaf, not two")
+                              (check (= 1 (count a (c:node-windows (c:world-root *world*))))
+                                     "and the tree holds one copy of it: ~d"
+                                     (count a (c:node-windows (c:world-root *world*))))
+                              (check (equal (late-call "lattice:cell" 0 0)
+                                            (late-call "lattice:cell-holding" grid a))
+                                     "and it landed in the cell the hand let go over")))))
+                       ;; Put it back where the clip check left it.  The cursor
+                       ;; may have been repaired off the window by the float's
+                       ;; removal, so put it back on before asking verbs that act
+                       ;; on the focused window.
+                       (check (stand-on a) "the cursor can be put back on the window")
+                       (verb "move-to-cell" 1 0)
+                       (settle)
+                       ;; ZOOMING OUT WHILE FULLSCREEN EXITS FULLSCREEN FIRST
+                       ;; (#162).  Without it the fullscreen window stayed over
+                       ;; the whole output, underneath the zoomed-out plane.
+                       (verb "toggle-fullscreen")
+                       (check (c:window-fullscreen-p a)
+                              "toggle-fullscreen made the window fullscreen")
+                       (multiple-value-bind (result settled) (verb "zoom-out")
+                         (declare (ignore result))
+                         (check settled "zooming out completes a round trip"))
+                       (check (not (c:window-fullscreen-p a))
+                              "and zooming out exited fullscreen first (#162)")
+                       (let* ((grid (late-call "lattice:current-grid"))
+                              (policy (current-policy))
+                              (rects (late-call "lattice:cell-rects" policy grid area))
+                              (address (late-call "lattice:cell-holding" grid a))
+                              (cell-rect (cdr (assoc address rects :test #'equal))))
+                         (check (and cell-rect (c:window-rect a)
+                                     (c:rect-equal cell-rect (c:window-rect a)))
+                                "and its window rectangle is its cell's rectangle"))
+                       ;; Put the zoom back so the map section below sees the
+                       ;; two-cell plane it set up.
+                       (verb "zoom-in")
+                       (settle)
                        ;; THE DRAWN MAP DOES NOT COVER THE ECHO AREA, and it
                        ;; did.  DRAW-MAP-ON laid its cells out in OUTER-RECT and
                        ;; then sized and committed its canvas at the whole
@@ -2827,6 +2950,19 @@ a cell of ~d window~:p"
                   (check (equal before (funcall signature))
                          "and the tree is the one the file recorded: ~s vs ~s"
                          before (funcall signature))))))))
+
+       ;; ------------------------------------------------------------------
+       ;; NO REQUEST WAS REFUSED FOR ITS SEQUENCE (#155).  Every refusal logs
+       ;; at :WARN and is dropped, so this is the only place the whole run says
+       ;; whether anything asked the wire at the wrong moment.
+       (section "no request was refused for its sequence"
+         (let ((refused (remove-if-not
+                         (lambda (line)
+                           (search "may only be sent during" line))
+                         (logged-warnings))))
+           (check (null refused)
+                  "~d request~:p refused for sequence order~@[ (first: ~a)~]"
+                  (length refused) (first refused))))
 
        (section "shutting down"
          (let* ((runs 0)

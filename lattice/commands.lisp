@@ -76,6 +76,7 @@ is why zoom is not animated — it would relayout every window every frame."
   (with-grid (grid)
     (let ((viewport (grid-viewport grid))
           (focus (current-cell)))
+      (leave-fullscreen-for-viewport-change)
       (setf (viewport-cols viewport) (max 1 cols)
             (viewport-rows viewport) (max 1 rows))
       (when focus
@@ -92,6 +93,7 @@ is why zoom is not animated — it would relayout every window every frame."
               (min-y (reduce #'min cells :key #'cell-y))
               (max-y (reduce #'max cells :key #'cell-y))
               (viewport (grid-viewport grid)))
+          (leave-fullscreen-for-viewport-change)
           (setf (viewport-cols viewport) (1+ (- max-x min-x))
                 (viewport-rows viewport) (1+ (- max-y min-y))
                 (viewport-origin viewport) (cell min-x min-y)))))))
@@ -114,6 +116,7 @@ could be animated later and zooming could not."
                    (* cells (c:direction-sign direction)) 0))
            (dy (if (c:direction-vertical-p direction)
                    (* cells (- (c:direction-sign direction))) 0)))
+      (leave-fullscreen-for-viewport-change)
       (setf (viewport-origin viewport)
             (cell (+ (cell-x (viewport-origin viewport)) dx)
                   (+ (cell-y (viewport-origin viewport)) dy))))))

@@ -621,6 +621,13 @@ debug it (connecting, binding, the first manage sequence) is still after it."
                (bind-globals *server*)
                (attach-manager-hooks *server*)
                (safe-roundtrip display)
+               ;; A REFUSED SESSION ENDS HERE (#171).  The compositor answers a
+               ;; refused bind with :UNAVAILABLE as the first and only event,
+               ;; and HANDLE-MANAGER-EVENT has already logged it and cleared the
+               ;; running flag.  Do not run startup hooks or install a layout
+               ;; for a session that cannot manage anything.
+               (unless (server-running *server*)
+                 (return-from start nil))
                (apply-cursor-theme)
                ;; HERE, AND NOT BEFORE THE CONNECT.  A startup hook exists to
                ;; do something with the session, and above the LET there is no

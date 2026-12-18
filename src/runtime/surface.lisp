@@ -911,13 +911,24 @@ Forgetting our reference is the whole of what a client does here."
       ;; From here until the release event the pixels are the compositor's.
       (setf (canvas-busy canvas) t
             (overlay-committed overlay) canvas)
+      ;; AN OVERLAY COMMITS FROM A FRAME CALLBACK, WHICH IS OUTSIDE ANY
+      ;; PROTOCOL SEQUENCE (#155).  Position and render order are rendering
+      ;; state and may only be modified during a manage or render sequence; sent
+      ;; here they were refused, logged and dropped, leaving the overlay
+      ;; wherever river last had it.  DEFER-TO-RENDER queues them for the next
+      ;; sequence, or runs them at once when this commit is already inside one.
       (when (overlay-node overlay)
-        (best-effort "overlay position"
-          (w:node-set-position (overlay-node overlay)
-                               (c:rect-x rect) (c:rect-y rect))
-          ;; Overlays are always on top of everything else.  River leaves the
-          ;; initial render position undefined, so this is not optional.
-          (w:node-place-top (overlay-node overlay))))
+        (let ((node (overlay-node overlay))
+              (x (c:rect-x rect))
+              (y (c:rect-y rect)))
+          (defer-to-render
+            (lambda ()
+              (best-effort "overlay position"
+                (w:node-set-position node x y)
+                ;; Overlays are always on top of everything else.  River leaves
+                ;; the initial render position undefined, so this is not
+                ;; optional.
+                (w:node-place-top node))))))
       (setf (overlay-visible-p overlay) t))))
 
 (defun overlay-hide (overlay)

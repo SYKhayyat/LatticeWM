@@ -1,0 +1,352 @@
+{
+  "version": 2,
+  "next_id": 26,
+  "tasks": [
+    {
+      "id": 1,
+      "title": "#166 main red: gate 12 document list (merge branch)",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "tools/gates.lisp"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:04.722028992Z",
+      "updated": "2026-12-18T20:40:28.083871693Z"
+    },
+    {
+      "id": 2,
+      "title": "#173 gate 1 red on cold FASL cache (package variance)",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "tools/gates.lisp"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:04.762054543Z",
+      "updated": "2026-12-18T21:01:26.552539304Z"
+    },
+    {
+      "id": 3,
+      "title": "#174 make test writes into real ~/.local/state/latticewm",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "tools/test.lisp"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:04.787815163Z",
+      "updated": "2026-12-18T20:53:57.078147119Z"
+    },
+    {
+      "id": 4,
+      "title": "#175 integration deck check intermittently captures 2 pictures",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "tools/integration.lisp"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:04.808604844Z",
+      "updated": "2026-12-18T21:12:21.106248731Z"
+    },
+    {
+      "id": 5,
+      "title": "#155 overlay set_position and inform_unmaximized outside river sequence",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:04.826034293Z",
+      "updated": "2026-12-18T21:45:15.456855626Z"
+    },
+    {
+      "id": 6,
+      "title": "#171 handle river_window_manager_v1::unavailable",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:04.851911250Z",
+      "updated": "2026-12-18T21:45:15.529829503Z"
+    },
+    {
+      "id": 7,
+      "title": "#163 tree invariant: window in at most one leaf",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:04.884255125Z",
+      "updated": "2026-12-18T21:45:15.599718770Z"
+    },
+    {
+      "id": 8,
+      "title": "#162 zoom-out while fullscreen leaves window under plane",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:04.924406748Z",
+      "updated": "2026-12-18T21:45:15.672891766Z"
+    },
+    {
+      "id": 9,
+      "title": "#178 default-seat signals NO-APPLICABLE-METHOD when *server* NIL",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:04.968034945Z",
+      "updated": "2026-12-18T21:45:15.748808Z"
+    },
+    {
+      "id": 10,
+      "title": "#159 input devices announced with empty names",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:04.999073054Z",
+      "updated": "2026-12-18T21:45:15.800452189Z"
+    },
+    {
+      "id": 11,
+      "title": "#158 bare-metal display umbrella",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.036060135Z",
+      "updated": "2026-12-18T20:38:05.036060135Z"
+    },
+    {
+      "id": 12,
+      "title": "#165 seven extensions gave no enable/disable",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "extensions"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.055236627Z",
+      "updated": "2026-12-18T20:38:05.055236627Z"
+    },
+    {
+      "id": 13,
+      "title": "#156 floating-only replaces policy class instead of composing",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.074524664Z",
+      "updated": "2026-12-18T20:38:05.074524664Z"
+    },
+    {
+      "id": 14,
+      "title": "#170 launcher enable/disable/enabled-p and lattice enabled-p",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.092493967Z",
+      "updated": "2026-12-18T20:38:05.092493967Z"
+    },
+    {
+      "id": 15,
+      "title": "#169 lattice:disable directional focus signals",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.113448574Z",
+      "updated": "2026-12-18T20:38:05.113448574Z"
+    },
+    {
+      "id": 16,
+      "title": "#157 lattice:enable :cols/:rows ignored when layout restores",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.171844069Z",
+      "updated": "2026-12-18T20:38:05.171844069Z"
+    },
+    {
+      "id": 17,
+      "title": "#164 master-stack applies to every nested split",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.202944871Z",
+      "updated": "2026-12-18T20:38:05.202944871Z"
+    },
+    {
+      "id": 18,
+      "title": "#154 separate focus within a cell from focus between cells",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.230431375Z",
+      "updated": "2026-12-18T20:38:05.230431375Z"
+    },
+    {
+      "id": 19,
+      "title": "#153 lattice:enable takes Ctrl+Super resize keys",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.315168959Z",
+      "updated": "2026-12-18T20:38:05.315168959Z"
+    },
+    {
+      "id": 20,
+      "title": "#168 gate 25 empty *contract-expected* and commands",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "tools/gates.lisp"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.379148630Z",
+      "updated": "2026-12-18T20:38:05.379148630Z"
+    },
+    {
+      "id": 21,
+      "title": "#172 replay --expect against layout snapshot",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "tools/integration.lisp"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.413033585Z",
+      "updated": "2026-12-18T20:38:05.413033585Z"
+    },
+    {
+      "id": 22,
+      "title": "#176 record pointer/gesture fence coverage",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "tests/test-pointer.lisp"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.438185270Z",
+      "updated": "2026-12-18T20:38:05.438185270Z"
+    },
+    {
+      "id": 23,
+      "title": "#177 gesture path untested with river >= 0.5.0",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "tools"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.459502650Z",
+      "updated": "2026-12-18T20:38:05.459502650Z"
+    },
+    {
+      "id": 24,
+      "title": "#161 zoomed-out lattice shows only program names",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T20:38:05.488682812Z",
+      "updated": "2026-12-18T20:38:05.488682812Z"
+    },
+    {
+      "id": 25,
+      "title": "FILE: integration echo-area alternate-buffer check flaked once in two runs",
+      "state": "todo",
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-18T21:12:42.540414355Z",
+      "updated": "2026-12-18T21:12:42.540414355Z"
+    }
+  ]
+}

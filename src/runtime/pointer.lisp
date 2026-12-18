@@ -88,7 +88,12 @@ operation, so the check is here as well."
       ;; difference between "drag does nothing" and "drag does the obvious
       ;; thing"; *FLOAT-ON-DRAG* is for people who want the refusal.
       ((and (null float) p:*float-on-drag* (eq kind :move))
-       (float-window-now (p:current-policy) window)
+       ;; FLOAT-AWAY-FROM-TREE, not FLOAT-WINDOW-NOW (#163).  The latter adds a
+       ;; float record and leaves the window's leaf in the tree, so the window
+       ;; was in both places at once and docking it onto another cell left the
+       ;; same river window in two leaves.  Floating a tiled window takes it out
+       ;; of the tree; that is what the verb means.
+       (float-away-from-tree (p:current-policy) window)
        (setf float (c:float-of-window *world* window))
        (when float (start-pointer-op-1 seat kind window float :edges edges)))
       ((null float) nil)

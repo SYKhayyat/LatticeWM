@@ -458,6 +458,7 @@ without a compositor — which is the whole model."
      ;; The harness's own rulings, as functions: gate 1's warning classifier
      ;; (#173) is the first question no suite could ask before.
      (:file "test-warnings")
+     (:file "test-session")
      (:file "test-examples"))))
   :perform (test-op (o c)
              ;; Signal on a failing verdict rather than discarding it: RUN-ALL

@@ -2099,6 +2099,36 @@ D7's ruling that zoom is a camera and not an edit."
       (is (= 0 (l:zoom-index (l:grid-viewport grid)))
           "reset is the first rung: one cell filling the screen"))))
 
+(test zooming-out-while-a-window-is-fullscreen-exits-fullscreen-first
+  "A viewport change exits fullscreen first (#162).  Zoom, pan and fullscreen
+had no defined interaction; without this, zooming out left the fullscreen window
+drawn over the whole output underneath the plane, unreachable."
+  (with-lattice-world ()
+    (let* ((grid (l:current-grid))
+           (world r:*world*)
+           (window (t*::win "full"))
+           (leaf (c:make-leaf window))
+           (area (c:make-rect 0 0 1000 800)))
+      (setf (c:child-at grid (l:cell 0 0)) leaf)
+      (l:goto 0 0)
+      (l:set-zoom grid 0 :focus (l:cell 0 0))
+      (setf (c:window-fullscreen-p window) t)
+      (l:zoom-out)
+      (is-false (c:window-fullscreen-p window)
+                "zooming out exited fullscreen")
+      (is (>= (l:zoom-index (l:grid-viewport grid)) 1)
+          "and the viewport actually zoomed out")
+      ;; The window is laid out as its cell, not as the output: the placement
+      ;; of the leaf is the cell's own rectangle.
+      (let* ((cell-rect (cdr (assoc (l:cell 0 0)
+                                    (l:cell-rects p:*policy* grid area)
+                                    :test #'equal)))
+             (entry (find leaf (p:layout-node p:*policy* grid area) :key #'first)))
+        (is-true entry "the layout walks the leaf")
+        (when entry
+          (is (c:rect-equal cell-rect (third entry))
+              "and the leaf's rectangle is its cell's rectangle"))))))
+
 (test zoom-fit-finds-the-rung-that-holds-everything
   "The command exists because the ladder is a list of rungs and the right rung
 for a given plane is a fact about the plane, not something to try by hand."
@@ -2666,12 +2696,18 @@ and let go over cell 1,0 is in cell 1,0 afterwards and no longer floating."
       (let ((r:*world* world)
             (p:*policy* policy))
         (a-plane-with-a-window-at policy world grid (l:cell 0 0) "editor")
-        (let ((window (c:leaf-window (c:child-at grid (l:cell 0 0)))))
+        (let ((window (c:leaf-window (c:child-at grid (l:cell 0 0))))
+              (seat (make-instance 'r::seat :proxy nil)))
           (setf (c:window-rect window) (c:make-rect 0 0 400 300))
           (p:pointer-press policy world 100 100 :move)
-          ;; The drag floats it, exactly as a real one would.
-          (r:float-window-now policy window)
+          ;; The drag floats it through the real pointer path, exactly as a
+          ;; real one would (#163: FLOAT-WINDOW-NOW left the leaf in the tree).
+          (r::start-pointer-op seat :move window)
           (is-true (c:window-floating-p window) "the drag floated it")
+          (is (null (c:leaf-holding (c:world-root world) window))
+              "and took its leaf out of the tree")
+          (is (null (c:duplicate-windows (c:world-root world)))
+              "so no window is in two leaves")
           (let ((drawn (cdr (assoc (l:cell 1 0)
                                    (l:cell-rects policy grid rect
                                                  :viewport (l:grid-viewport grid))
@@ -2682,7 +2718,11 @@ and let go over cell 1,0 is in cell 1,0 afterwards and no longer floating."
           (is (null (c:window-floating-p window)) "and the drop unfloated it")
           (is (eq window (c:leaf-window (c:leaf-holding (c:child-at grid (l:cell 1 0))
                                                         window)))
-              "the window is in the cell the hand let go over"))))))
+              "the window is in the cell the hand let go over")
+          (is (null (c:duplicate-windows (c:world-root world)))
+              "and the same window is not in two leaves (#163)")
+          (is (= 1 (count window (c:node-windows (c:world-root world))))
+              "the tree holds one copy of it"))))))
 
 (test letting-go-where-you-picked-it-up-moves-nothing
   "A drag that ends where it began is a drag, not a move.  The window goes back
@@ -2694,10 +2734,11 @@ into the tree it came out of and the plane keeps its shape."
       (let ((r:*world* world)
             (p:*policy* policy))
         (a-plane-with-a-window-at policy world grid (l:cell 0 0) "editor")
-        (let ((window (c:leaf-window (c:child-at grid (l:cell 0 0)))))
+        (let ((window (c:leaf-window (c:child-at grid (l:cell 0 0))))
+              (seat (make-instance 'r::seat :proxy nil)))
           (setf (c:window-rect window) (c:make-rect 0 0 400 300))
           (p:pointer-press policy world 100 100 :move)
-          (r:float-window-now policy window)
+          (r::start-pointer-op seat :move window)
           (let ((drawn (cdr (assoc (l:cell 0 0)
                                    (l:cell-rects policy grid rect
                                                  :viewport (l:grid-viewport grid))
@@ -2707,7 +2748,9 @@ into the tree it came out of and the plane keeps its shape."
               (l:drag-pan-released :move)))
           (is (null (c:window-floating-p window)))
           (is (equal (l:cell 0 0) (l:cell-holding grid window))
-              "and it is back in the cell it came from"))))))
+              "and it is back in the cell it came from")
+          (is (null (c:duplicate-windows (c:world-root world)))
+              "in one leaf, not two (#163)"))))))
 
 (test letting-go-off-the-plane-leaves-the-window-floating
   "Dropped over nothing, a window is a float -- which is what a drag has always
@@ -2719,10 +2762,11 @@ meant, and what #13's stacking is for."
       (let ((r:*world* world)
             (p:*policy* policy))
         (a-plane-with-a-window-at policy world grid (l:cell 0 0) "editor")
-        (let ((window (c:leaf-window (c:child-at grid (l:cell 0 0)))))
+        (let ((window (c:leaf-window (c:child-at grid (l:cell 0 0))))
+              (seat (make-instance 'r::seat :proxy nil)))
           (setf (c:window-rect window) (c:make-rect 0 0 400 300))
           (p:pointer-press policy world 100 100 :move)
-          (r:float-window-now policy window)
+          (r::start-pointer-op seat :move window)
           (l:drag-pan-tracking -4000 -4000)
           (l:drag-pan-released :move)
           (is-true (c:window-floating-p window) "it is still a float")

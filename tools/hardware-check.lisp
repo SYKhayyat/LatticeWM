@@ -135,9 +135,8 @@ which is the thing that reads as a bug and is not one."
 ;;; the answer only if something else made it look.
 
 (defun note-input-added (device)
-  ;; The name and the kind are not here yet -- they arrive in events of the
-  ;; device's own, which is what the hook's docstring warns about and what the
-  ;; second line, from a later moment, is for.
+  ;; The hook fires on river's DONE for the device's burst, so the name and the
+  ;; kind are already set (#159).
   (note "INPUT   announced ~s" device))
 
 (defun note-input-removed (device)

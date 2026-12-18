@@ -82,6 +82,7 @@ the hand actually travelled across the picture."
            (viewport (getf *drag-pan* :viewport)))
       (unless (and (= (cell-x target) (cell-x (viewport-origin viewport)))
                    (= (cell-y target) (cell-y (viewport-origin viewport))))
+        (leave-fullscreen-for-viewport-change)
         (setf (viewport-origin viewport) target)
         (r:mark-dirty))
       target)))

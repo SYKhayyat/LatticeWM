@@ -79,6 +79,45 @@ counts redefinitions."))
 
 ;;; ------------------------------------------------------------- the rules
 
+;;; ------------------------------------------- the burst, in order (#159)
+
+(defvar *input-added-seen* nil
+  "Devices a test's :INPUT-ADDED recorder saw, newest first.")
+
+(defun record-test-input-device (device)
+  "A hook function the device tests attach for one test and remove again."
+  (push device *input-added-seen*))
+
+(test a-device-is-announced-once-its-burst-has-arrived-with-its-name
+  "River sends name and type after the device object and DONE after them (#159).
+Announcing at attach time gave every listener a nameless device; announcing on
+DONE gives it a device it can identify."
+  (let ((r:*server* (make-instance 'r:server :display nil))
+        (r:*world* (c:make-world))
+        (*input-added-seen* nil)
+        (device (make-instance 'c:input-device :proxy :fake-device)))
+    (p:add-hook :input-added 'record-test-input-device)
+    (unwind-protect
+         (progn
+           (r::handle-input-device-event device :name "ELAN0678:00 Touchpad")
+           (is (equal "ELAN0678:00 Touchpad" (c:input-device-name device))
+               "the name event sets the name once it is processed")
+           (r::handle-input-device-event device :type 1)
+           (is (eq :pointer (c:input-device-kind device))
+               "and the type event sets the kind")
+           (is (null *input-added-seen*)
+               "nothing announced the device before its burst was done")
+           (r::handle-input-device-event device :done)
+           (is (= 1 (length *input-added-seen*))
+               "DONE announced it once")
+           (is (equal "ELAN0678:00 Touchpad"
+                      (c:input-device-name (first *input-added-seen*)))
+               "with its name already set, which is the bug #159 was")
+           (r::handle-input-device-event device :done)
+           (is (= 1 (length *input-added-seen*))
+               "and a second DONE does not announce it twice"))
+      (p:remove-hook :input-added 'record-test-input-device))))
+
 (test rules-apply-in-order-and-the-later-one-wins
   ;; Which is what makes a rule for T read as a default and a rule naming a
   ;; device read as an override -- the order people write them in.

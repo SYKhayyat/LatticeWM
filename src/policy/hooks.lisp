@@ -444,10 +444,11 @@ drag it knew about either way, and this is how a policy that started something
 of its own on the press learns that the press is over.")
 
 (defhook :input-added (device) "Run when an input device is announced, before
-anything has been configured on it.  The device knows its own proxy and little
-else at this point -- its name and its kind arrive in the events that follow --
-so a hook that wants to know what it is should look at :KEYBOARD-LAYOUT-CHANGED
-or ask again from a later hook.")
+anything has been configured on it.
+
+Fires on river's DONE for the device's initial burst, so its name and its kind
+are already set -- they arrive in events after the device object does and the
+announcement waits for them (#159).  A hook here sees a device it can identify.")
 
 (defhook :input-removed (device) "Run after an input device is unplugged and
 forgotten.  The device object is still readable; every proxy on it is stale.")

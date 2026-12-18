@@ -157,6 +157,35 @@ that has to wait, so nothing downstream has to know that the wait happened."
        (request-manage)
        t)))
 
+(defun defer-to-render (thunk)
+  "Run THUNK inside a sequence that may carry rendering state: now if we are in
+one, at the next one if not.
+
+Rendering state -- a node's position and render order, which is what an overlay
+commit sets -- may only be modified during a manage or render sequence.  An
+overlay commits whenever it redraws, which is usually inside a frame callback
+and therefore outside both; the request was refused and dropped, leaving the
+overlay wherever river last had it (#155).
+
+A manage sequence is always followed by a render sequence, so asking for a
+manage sequence with REQUEST-MANAGE is enough to get a render sequence too."
+  (cond
+    ((member w:*sequence* '(:manage :render)) (funcall thunk) t)
+    ((null *server*) nil)
+    (t (push thunk (server-pending-render-work *server*))
+       (request-manage)
+       t)))
+
+(defun drain-render-work ()
+  "Run everything DEFER-TO-RENDER queued, oldest first.  Render or manage only.
+
+Taken off the server before any of it runs, for the reason DRAIN-MANAGE-WORK
+gives: a thunk that queues more work gets the next sequence."
+  (let ((work (nreverse (server-pending-render-work *server*))))
+    (setf (server-pending-render-work *server*) '())
+    (dolist (thunk work)
+      (guarded "deferred render work" (funcall thunk)))))
+
 (defun drain-manage-work ()
   "Run everything DEFER-TO-MANAGE queued, oldest first.  Manage only.
 
@@ -316,6 +345,7 @@ own size.  Cheap because the emitter diffs: in the common case where nothing
 moved, this sends nothing at all."
   (w:with-render-sequence ((server-manager *server*))
     (with-watchdog ("render sequence")
+      (drain-render-work)
       (when (server-dirty *server*)
         (setf (server-dirty *server*) nil)
         (relayout)))))

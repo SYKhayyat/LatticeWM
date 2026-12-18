@@ -69,10 +69,10 @@ NIL and DEFER-TO-MANAGE drops what it is given while *SERVER* is NIL."
 (defmacro with-a-dragable-float ((world window float seat) &body body)
   "Bind the world, a seat that can drag WINDOW, and the policy that decides.
 
-*SERVER* is a server with no seats rather than NIL, because DEFAULT-SEAT asks it
-which seat is the default even when the answer is going to be `the first one' --
-and SEAT-KEY asks DEFAULT-SEAT.  A NIL server is not a state this program ever
-runs in, so a test is not the place to require it."
+*SERVER* is a server with no seats rather than NIL: most of what is exercised
+here needs something to register the seat on.  A NIL server is now a supported
+state -- DEFAULT-SEAT answers NIL and SEAT-KEY follows (#178) -- and the test
+below asks exactly that."
   `(multiple-value-bind (,world ,window ,float) (a-float-in-a-world)
      (let* ((r:*world* ,world)
             (p:*policy* (policy))
@@ -346,6 +346,15 @@ person's cursor."
             "and leaves the first seat's keyboard where it was")))))
 
 ;;; ------------------------------------------------------------- the seat lookup
+
+(test with-no-server-the-default-seat-is-nil
+  "A world with no compositor answers NIL from DEFAULT-SEAT and SEAT-KEY instead
+of signalling NO-APPLICABLE-METHOD from SERVER-SEATS (#178)."
+  (let ((r:*server* nil))
+    (is (null (r::default-seat)) "default-seat answers NIL with no server")
+    (is (null (r::primary-seat)) "primary-seat follows it")
+    (is (null (r:seat-key nil))
+        "and seat-key of the NIL seat is NIL rather than a signal")))
 
 (test a-seat-is-found-by-its-proxy-and-falls-back-to-the-primary-one
   "The move and resize requests name a seat; on a two-seat machine the wrong one
