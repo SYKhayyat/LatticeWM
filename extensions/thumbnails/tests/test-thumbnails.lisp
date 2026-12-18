@@ -110,6 +110,28 @@ difference between a thumbnail and a video feed."
           (length *stub-calls*))
       (is (= 1 thumbnails:*captures*)))))
 
+(test a-reentrant-ask-during-a-capture-does-not-capture-twice
+  "A capture round-trips, and a deck paint dispatched inside that round trip
+asked for the same window's picture before the first capture had stored it
+(#175).  The re-entrant ask must answer nothing-yet, not capture again."
+  (let (leaf)
+    (with-the-module
+        (:source (lambda (window)
+                   (push window *stub-calls*)
+                   ;; The deck's own paint, inside this capture's round trip.
+                   (p:cell-picture p:*policy* leaf)
+                   (r::%make-pixels :width 4 :height 3
+                                    :data (make-array 12
+                                                      :element-type '(unsigned-byte 32)
+                                                      :initial-element #xff445566))))
+      (setf leaf (a-leaf-holding (a-window)))
+      (is-true (p:cell-picture p:*policy* leaf))
+      (is (= 1 (length *stub-calls*))
+          "one capture was attempted, not two: ~d" (length *stub-calls*))
+      (is (= 1 thumbnails:*captures*))
+      (is (= 1 (hash-table-count thumbnails:*pictures*))
+          "and the window ends cached rather than stuck pending"))))
+
 (test a-look-has-two-edges-and-both-clear-the-cache
   "Opening the deck again must show the session as it is now, not as it was the
 first time this evening."

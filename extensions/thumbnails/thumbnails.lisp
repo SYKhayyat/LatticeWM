@@ -127,13 +127,32 @@ child, and a split with nothing.
       (let* ((window (first windows))
              (cached (gethash window *pictures* :none)))
         (cond
+          ;; A CAPTURE IS IN PROGRESS FOR THIS WINDOW (#175).  CAPTURE-ONE
+          ;; does a Wayland round trip, and dispatching the events that come
+          ;; back can run a relayout and a deck paint *inside* that round
+          ;; trip -- the same frame, asking for the same window's picture
+          ;; before the first capture had returned and stored it.  That
+          ;; re-entrant ask was a cache miss, so one look counted two
+          ;; captures (intermittently, whenever a manage sequence was
+          ;; pending when the capture started).  The pending marker makes
+          ;; the re-entrant ask answer "nothing yet" rather than capture a
+          ;; second picture of the same window.
+          ((eq cached :pending) nil)
           ((not (eq cached :none)) cached)
-          (t (let ((picture (capture-one window)))
-               ;; A window that could not be captured is remembered as NIL, so
-               ;; the deck does not ask the compositor about it on every frame:
-               ;; the answer is "no picture" for the rest of this look.
-               (setf (gethash window *pictures*) picture)
-               picture)))))))
+          (t
+           (setf (gethash window *pictures*) :pending)
+           (unwind-protect
+                (let ((picture (capture-one window)))
+                  ;; A window that could not be captured is remembered as NIL,
+                  ;; so the deck does not ask the compositor about it on every
+                  ;; frame: the answer is "no picture" for the rest of this
+                  ;; look.
+                  (setf (gethash window *pictures*) picture)
+                  picture)
+             ;; A capture that unwound must not leave the window stuck on
+             ;; :pending for the rest of the look.
+             (when (eq (gethash window *pictures*) :pending)
+               (remhash window *pictures*)))))))))
 
 ;;; ============================================================ the answers
 

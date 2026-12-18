@@ -28,7 +28,7 @@ suite writing to the developer's real state and the intermittently red integrati
 
 ### Suite hygiene
 - [x] #174 `make test` writes into the real `~/.local/state/latticewm`: the log grows by 25 889 bytes with the suite's output and `scratchpad-claims.lisp` is rewritten.  Redirect `XDG_STATE_HOME` and the log path at the top of `tools/test.lisp`, as `tools/integration.lisp` already does; resolving test compares the ambient state directory's mtimes before and after the suite.  (`tools/test.lisp` redirects `XDG_STATE_HOME` to `/tmp/latticewm-test-<pid>/` before loading any system, snapshots the ambient state directory before the redirect, and fails the run if any file there appeared, changed size/mtime or was deleted.)
-- [ ] #175 the integration deck check `one look captured 1 picture` fails intermittently, counting 2 in about a quarter of runs.  Diagnose whether the capture cache key or the shared frame is wrong; resolving test repeats the same look N times in one session and requires exactly N captures.
+- [x] #175 the integration deck check `one look captured 1 picture` fails intermittently, counting 2 in about a quarter of runs.  Diagnose whether the capture cache key or the shared frame is wrong; resolving test repeats the same look N times in one session and requires exactly N captures.  (Cause: `R:CAPTURE-WINDOW` round-trips, and a deck paint dispatched inside that round trip asked for the same window before the first capture stored it, so the ask missed the cache and captured again.  `*pictures*` now carries a `:pending` marker for the window being captured; the unit test drives a re-entrant ask and the integration check repeats a look 5 times.)
 
 ## Phase 2 — Safety (runtime and protocol)
 

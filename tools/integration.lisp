@@ -1482,6 +1482,27 @@ a cell of ~d window~:p"
                                           (fired :preview-changed))
                                          2))
                             "with the last edge up, T, and the last one down, NIL")
+                     ;; THE SAME LOOK, N TIMES, IN ONE SESSION (#175).  A
+                     ;; single reading cannot catch a fault that shows up in
+                     ;; one run of four; a repetition turns "intermittent"
+                     ;; into a number that either holds or does not.  Each
+                     ;; look is begin → drawn → settle → finish and must
+                     ;; capture exactly one picture.  The fault was re-entrant:
+                     ;; CAPTURE-ONE round-trips, and a deck paint dispatched
+                     ;; inside that round trip asked for the same window's
+                     ;; picture before the first capture stored it, so one look
+                     ;; counted two.
+                     (let ((repeats 5)
+                           (start (count-of "*CAPTURES*")))
+                       (dotimes (i repeats)
+                         (wm (lambda () (funcall begin)))
+                         (drawn)
+                         (settle)
+                         (wm (lambda () (funcall finish))))
+                       (check (= repeats (- (count-of "*CAPTURES*") start))
+                              "~d looks in a row captured ~d picture~:p, ~
+                               one per look"
+                              repeats (- (count-of "*CAPTURES*") start)))
                      (call "DISABLE"))))
                 ;; A TAB GROUP IS THE ONE CELL WHERE A PICTURE IS CERTAIN:
                 ;; one of its children is selected, so it is one window and it
