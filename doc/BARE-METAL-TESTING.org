@@ -112,7 +112,7 @@ gesture object.  Use the documented shell to run the same suite against a
 newer compositor:
 
 #+begin_example
-nix-shell -I nixpkgs=channel:nixpkgs-unstable shell-river-newer.nix \
+nix-shell -I nixpkgs=https://github.com/NixOS/nixpkgs/archive/nixos-unstable.tar.gz shell-river-newer.nix \
   --run 'make build integration REQUIRE_INTEGRATION=1'
 #+end_example
 

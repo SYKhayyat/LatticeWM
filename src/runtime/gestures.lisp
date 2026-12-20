@@ -27,21 +27,16 @@
 
 (in-package #:latticewm/runtime)
 
-;;; ------------------------------------------------------------- the codes
+;;; ------------------------------------------------------------- the enums
 
-;;; The protocol's own enums, transcribed once.  Zero is `none' in both and is
-;;; deliberately absent from these tables: `none' is what a threshold says when
-;;; it is not being asked for, not a direction a spec can name.
-
-(defparameter +gesture-direction-codes+
-  '((:up . 1) (:down . 2) (:left . 3) (:right . 4))
-  "The river_touch_gesture_v1 direction enum.")
-
-(defparameter +gesture-edge-codes+
-  '((:top . 1) (:bottom . 2) (:left . 3) (:right . 4))
-  "The river_touch_gesture_v1 edge enum, which is a different enum with the
-same names in a different order -- :DOWN is 2 in one and :BOTTOM is 2 in the
-other.  Keeping them apart is the whole reason there are two tables.")
+;;; The protocol's direction and edge enums are handed to wayflan as the
+;;; keyword symbols its generated marshaller knows -- :UP/:DOWN/:LEFT/:RIGHT and
+;;; :TOP/:BOTTOM/:LEFT/:RIGHT -- not as integer wire codes.  Passing integers
+;;; made the marshaller signal "Unknown enum value
+;;; RIVER-TOUCH-GESTURE-V1.DIRECTION 1", drop every plan and leave the session
+;;; with no gesture objects at all; the river 0.5.2 integration run found it
+;;; (#177).  The two enums have a different order on the wire and wayflan owns
+;;; that mapping, so gestures.lisp names only the keywords.
 
 (defparameter +gesture-pinch-far+ 10.0
   "The outward threshold given to a gesture that only wants an inward pinch.
@@ -129,15 +124,11 @@ here.  A compositor without the protocol plans nothing and is told so once."
   (cond
     ((getf plan :direction)
      (w:gesture-set-direction object
-                              (or (cdr (assoc (getf plan :direction)
-                                              +gesture-direction-codes+))
-                                  0)
+                              (getf plan :direction)
                               (getf plan :distance)))
     ((getf plan :edge)
      (w:gesture-set-edge object
-                         (or (cdr (assoc (getf plan :edge)
-                                         +gesture-edge-codes+))
-                             0)
+                         (getf plan :edge)
                          (getf plan :distance)))
     ((getf plan :pinch)
      (let ((scale (getf plan :scale)))

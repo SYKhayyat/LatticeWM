@@ -6,16 +6,17 @@
 #   nix-shell shell-river-newer.nix
 #   nix-shell shell-river-newer.nix --run 'make build integration REQUIRE_INTEGRATION=1'
 #
-# Point NIX_PATH at a nixpkgs channel carrying river >= 0.5.0 when the ambient
-# one is older:
+# Point NIX_PATH at a nixpkgs carrying river >= 0.5.0 when the ambient one
+# is older (this tarball URL works without configuring a Nix channel):
 #
-#   nix-shell -I nixpkgs=channel:nixpkgs-unstable shell-river-newer.nix
+#   nix-shell -I nixpkgs=https://github.com/NixOS/nixpkgs/archive/nixos-unstable.tar.gz shell-river-newer.nix
 { pkgs ? import <nixpkgs> {} }:
 if pkgs.lib.versionOlder pkgs.river.version "0.5.0"
 then
   throw ''
     shell-river-newer.nix needs river >= 0.5.0 for river_touch_gestures_v1,
     but this nixpkgs has river ${pkgs.river.version}.  Point NIX_PATH at a
-    newer nixpkgs, e.g. -I nixpkgs=channel:nixpkgs-unstable.
+    newer nixpkgs, e.g.
+    -I nixpkgs=https://github.com/NixOS/nixpkgs/archive/nixos-unstable.tar.gz
   ''
 else import ./shell.nix { inherit pkgs; }
