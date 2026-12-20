@@ -16,9 +16,10 @@
 ;;;;
 ;;;; And the bare-metal session of 2026-12-07 has no command record at all --
 ;;;; journalling (#160) landed after it -- so the population of replayable logs is
-;;;; what the harness writes.  The last fence here reads those, and fails with the
-;;;; paths it tried when there are none: a fence with nothing to look at is not a
-;;;; fence.
+;;;; the committed fixture recorded in the same format the harness writes.  The
+;;;; last fence here reads that fixture (or LATTICEWM_LOGS when set), and fails
+;;;; with the paths it tried when there is nothing to look at: a fence with
+;;;; nothing to look at is not a fence.
 
 (in-package #:latticewm/tests)
 (in-suite replay)
@@ -59,18 +60,17 @@ difference prints itself."
 (defun session-log-directory ()
   "Where replayable session logs are, or NIL.
 
-LATTICEWM_LOGS is the override; build/sequences/ is where `make sequences' writes
-the logs it shrank; ~/latticewm-logs is where a bare-metal session writes its own.
-The first that exists wins."
+LATTICEWM_LOGS is the override; otherwise the committed fixture recorded in the
+same format `make sequences' writes is used.  The fixture makes the fence
+hermetic: a fresh checkout and a developer's tree agree on what is read, while
+setting LATTICEWM_LOGS checks a real session's logs instead."
   (let* ((root (uiop:ensure-directory-pathname
                 (or (uiop:getenv "LATTICEWM_ROOT")
                     (merge-pathnames "../.."
                                      (or *load-truename*
                                          *default-pathname-defaults*)))))
          (candidates (list (uiop:getenv "LATTICEWM_LOGS")
-                           (merge-pathnames "build/sequences/" root)
-                           (merge-pathnames "latticewm-logs/"
-                                            (user-homedir-pathname)))))
+                           (merge-pathnames "tests/fixtures/replay/" root))))
     (find-if (lambda (directory)
                (and directory
                     (probe-file directory)
@@ -171,8 +171,8 @@ typed, so there is no registry entry for them to drift against.  A `step' line i
 therefore neither checked nor dropped -- the sequences tool owns it."
   (let ((directory (session-log-directory)))
     (is-true directory
-             "no replayable session logs found in build/sequences/ or ~
-              ~/latticewm-logs (set LATTICEWM_LOGS to say where they are).  A ~
+             "no replayable session logs found in tests/fixtures/replay/ ~
+              (set LATTICEWM_LOGS to point at a session's own logs).  A ~
               session recorded before #160 has no command lines, which is why the ~
               bare-metal 2026-12-07 log cannot serve")
     (when directory

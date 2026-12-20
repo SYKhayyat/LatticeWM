@@ -1,0 +1,7 @@
+21:48:23 [debug] step (:NAME "lattice-on" :ARGS NIL)
+21:48:24 [debug] command (:NAME "focus" :ARGS (:RIGHT) :SOURCE :SEQUENCES :DEPTH 0)
+21:48:25 [debug] command (:NAME "split" :ARGS (:VERTICAL) :SOURCE :SEQUENCES :DEPTH 0)
+21:48:26 [debug] command (:NAME "spawn" :ARGS ("foot" "--app-id" "fixture" "true") :SOURCE :SEQUENCES :DEPTH 0)
+21:48:27 [debug] command (:NAME "pan" :ARGS (:DOWN) :SOURCE :SEQUENCES :DEPTH 0)
+21:48:28 [debug] command (:NAME "toggle-fullscreen" :ARGS NIL :SOURCE :SEQUENCES :DEPTH 0)
+21:48:29 [debug] command (:NAME "zoom-out" :ARGS NIL :SOURCE :SEQUENCES :DEPTH 0)

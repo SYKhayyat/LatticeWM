@@ -190,7 +190,7 @@ DESIGN D18.  Three separate claims, because they fail separately: the cursor
 must resolve (a path into a node that is gone is a crash waiting in
 WORLD-WINDOW-AT); an empty pane is a legal place, so a cursor on one is not a
 failure; and the keyboard must not still be on a window the cursor is not on —
-which is the "window stolen" half of the promise."
+which is the \"window stolen\" half of the promise."
   (let* ((root (c:world-root world))
          (path (c:world-cursor world))
          (node (and path (c:resolve-path root path))))
@@ -356,7 +356,7 @@ two intentions, and the difference is exactly one pane.
 
 Three windows in three panes.  Clearing the pane you are in leaves three panes
 and two windows, and the cursor is still standing on the emptied one — that is
-the whole of "an empty pane is a place".  Closing a window takes its pane with
+the whole of \"an empty pane is a place\".  Closing a window takes its pane with
 it, so the same world has two panes and one window."
   (let ((policy (policy))
         (world (conservation-world)))
