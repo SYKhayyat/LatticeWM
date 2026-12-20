@@ -1304,24 +1304,18 @@ The child is detached and its output goes nowhere, so a program that writes to
 stderr cannot fill a pipe nobody is reading and block.
 
 When *SPAWN-DIRECTORY* is bound, the child starts there.  The directory is
-changed and put back around RUN-PROGRAM because neither it nor anything under
-it takes a working directory; the window manager is single-threaded where
-commands run, so the window in which another thread could observe the moved
-directory does not exist."
+passed to RUN-PROGRAM's :DIRECTORY argument, which sets it in the child after
+fork; the parent process's working directory is never changed, because IPC,
+SWANK and the keymap compiler are separate threads that would observe a global
+CHDIR."
   (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :shell-command)
   (best-effort "spawn"
-    (if *spawn-directory*
-        (let ((previous (sb-posix:getcwd)))
-          (sb-posix:chdir (namestring *spawn-directory*))
-          (unwind-protect
-               (sb-ext:run-program (first command) (rest command)
-                                   :search t :wait nil
-                                   :output nil :error nil :input nil)
-            (sb-posix:chdir previous)))
-        (sb-ext:run-program (first command) (rest command)
-                            :search t :wait nil
-                            :output nil :error nil :input nil)))
+    (apply #'sb-ext:run-program (first command) (rest command)
+           :search t :wait nil
+           :output nil :error nil :input nil
+           (when *spawn-directory*
+             (list :directory (namestring *spawn-directory*)))))
   (logmsg :info "spawned ~{~a~^ ~}" command)
   nil)
 

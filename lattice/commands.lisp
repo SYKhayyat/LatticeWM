@@ -853,6 +853,47 @@ made by walking across it is litter rather than intent.  This is the broom."
 ;;; TURNING IT ON
 ;;; ==================================================================
 
+(defvar *lattice-keys-before-enable* nil
+  "The bindings INSTALL-LATTICE-KEYS displaced, newest first, each as
+(KEYMAP KEY OLD PRESENT TARGET).  DISABLE puts them back so ENABLE/DISABLE is
+a reversible change to the keymap as well as to the policy.")
+
+(defvar *lattice-keys-owned-p* nil
+  "True while *LATTICE-KEYS-BEFORE-ENABLE* describes the current enable cycle.
+A second ENABLE must not snapshot its own bindings as if they were the user's.")
+
+(defun lattice-define-key (keymap spec target)
+  "Like R:DEFINE-KEY, remembering the first binding this enable displaced."
+  (let ((key (r:kbd spec)))
+    (unless (find-if (lambda (entry)
+                       (and (eq (first entry) keymap)
+                            (equal (second entry) key)))
+                     *lattice-keys-before-enable*)
+      (multiple-value-bind (old present)
+          (gethash key (r:keymap-entries keymap))
+        (push (list keymap key old present target)
+              *lattice-keys-before-enable*))))
+  (r:define-key keymap spec target))
+
+(defun restore-lattice-keys ()
+  "Undo INSTALL-LATTICE-KEYS, leaving later user rebinds alone."
+  (when *lattice-keys-owned-p*
+    (let ((changed nil))
+      (dolist (entry *lattice-keys-before-enable*)
+        (destructuring-bind (keymap key old present target) entry
+          (multiple-value-bind (now nowp)
+              (gethash key (r:keymap-entries keymap))
+            ;; Only restore a binding that is still the one ENABLE installed;
+            ;; a binding the user changed after enabling is theirs, not ours.
+            (when (and nowp (equal now target))
+              (setf changed t)
+              (if present
+                  (setf (gethash key (r:keymap-entries keymap)) old)
+                  (remhash key (r:keymap-entries keymap)))))))
+      (setf *lattice-keys-before-enable* nil
+            *lattice-keys-owned-p* nil)
+      (when changed (r:rebind-keys)))))
+
 (defvar *policy-before-enable* nil
   "What the policy was before ENABLE composed the lattice over it, as
 (CLASS . NAME), or NIL when the lattice is not enabled.
@@ -891,6 +932,34 @@ object rather than replacing it."
 (defun enabled-p ()
   "True while the lattice is composed over the current policy."
   (typep (p:current-policy) 'lattice-mixin))
+(defparameter *lattice-hooks*
+  '((:draw-overlays draw-coordinate-overlay draw-map draw-preview)
+    (:pointer-moved drag-pan-tracking)
+    (:pointer-released drag-pan-released)
+    (:layout-restored rewrap-after-restore))
+  "Every hook the lattice owns, and the functions it installs on each.
+
+Symbols rather than function objects, because ADD-HOOK's own docstring says a
+symbol follows redefinition and a second attachment replaces rather than
+accumulates.  The functions live in files loaded after this one; they are
+looked up at ENABLE time, after the whole system is loaded, so no forward
+function reference is needed here.")
+
+(defun install-lattice-feature-hooks ()
+  "Attach the lattice's drawing, pointer and restore hooks, and its wrapper."
+  (dolist (entry *lattice-hooks*)
+    (dolist (function (rest entry))
+      (r:add-hook (first entry) function)))
+  (p:add-command-wrapper 'plane-undo-wrapper)
+  nil)
+
+(defun remove-lattice-feature-hooks ()
+  "Remove every hook and command wrapper ENABLE installed."
+  (dolist (entry *lattice-hooks*)
+    (dolist (function (rest entry))
+      (r:remove-hook (first entry) function)))
+  (p:remove-command-wrapper 'plane-undo-wrapper)
+  nil)
 
 (defun enable (&key ((:cols cols) nil cols-p) ((:rows rows) nil rows-p) (keys t))
   "Switch the running window manager over to the lattice.  Live.
@@ -969,11 +1038,9 @@ reported an error under the very tool written to check configurations."
   (setf cols (and cols-p (max 1 (or cols 1)))
         rows (and rows-p (max 1 (or rows 1))))
   (when keys (install-lattice-keys))
-  ;; And again after a saved layout is restored, because that replaces the tree
-  ;; wholesale — including the planes this call just made.  Enabling the
-  ;; lattice from a configuration file and then having the restore quietly
-  ;; unwrap it is exactly the failure :LAYOUT-RESTORED was declared for.
-  (r:add-hook :layout-restored 'rewrap-after-restore)
+  ;; Attach the drawing/pointer hooks, the restore rewrap, and the plane-undo
+  ;; wrapper only now: loading the system must remain invisible until enabled.
+  (install-lattice-feature-hooks)
   (let ((world r:*world*))
     (unless world
       (r:logmsg :info "lattice policy installed; no world yet, so nothing to wrap")
@@ -1039,13 +1106,16 @@ still does what it says (#157).  A new plane gets 1x1 when its axis is NIL."
 Everything the conventional layer bound still works: Super+arrows still move
 between panes, and now keep going into the cell next door when they run out of
 panes, because motion never knew the difference."
+  (unless *lattice-keys-owned-p*
+    (setf *lattice-keys-owned-p* t
+          *lattice-keys-before-enable* nil))
   (flet ((mod+ (&rest extra) (apply #'r::modifier-string extra)))
     (let ((mod (mod+)) (shift (mod+ :shift)) (ctrl (mod+ :ctrl)))
       ;; Zoom.  minus and equal because that is what every other zoom is.
-      (r:define-key keymap (format nil "~aminus" mod) '("zoom-out"))
-      (r:define-key keymap (format nil "~aequal" mod) '("zoom-in"))
-      (r:define-key keymap (format nil "~a0" ctrl) '("zoom-reset"))
-      (r:define-key keymap (format nil "~aequal" shift) '("zoom-fit"))
+      (lattice-define-key keymap (format nil "~aminus" mod) '("zoom-out"))
+      (lattice-define-key keymap (format nil "~aequal" mod) '("zoom-in"))
+      (lattice-define-key keymap (format nil "~a0" ctrl) '("zoom-reset"))
+      (lattice-define-key keymap (format nil "~aequal" shift) '("zoom-fit"))
       ;; Pan, and the cell-wise motions, on the same direction table the core
       ;; keymap uses — so nothing here has to know which keys mean which way.
       ;; The #154 key layout, in one place:
@@ -1066,26 +1136,26 @@ panes, because motion never knew the difference."
       ;; move-cell, so no lattice command loses its way out either.
       (loop for (direction . keys) in r::+direction-keys+
             do (dolist (key keys)
-                 (r:define-key keymap (format nil "~a~a" mod key)
+                 (lattice-define-key keymap (format nil "~a~a" mod key)
                    (list "focus" direction))
-                 (r:define-key keymap (format nil "~a~a" shift key)
+                 (lattice-define-key keymap (format nil "~a~a" shift key)
                    (list "move" direction))
-                 (r:define-key keymap (format nil "~a~a" ctrl key)
+                 (lattice-define-key keymap (format nil "~a~a" ctrl key)
                    (list "resize" direction))
-                 (r:define-key keymap (format nil "~a~a" (mod+ :alt) key)
+                 (lattice-define-key keymap (format nil "~a~a" (mod+ :alt) key)
                    (list "goto-next-occupied" direction))
-                 (r:define-key keymap (format nil "~a~a" (mod+ :ctrl :shift) key)
+                 (lattice-define-key keymap (format nil "~a~a" (mod+ :ctrl :shift) key)
                    (list "pan" direction))
-                 (r:define-key keymap (format nil "~a~a" (mod+ :alt :shift) key)
+                 (lattice-define-key keymap (format nil "~a~a" (mod+ :alt :shift) key)
                    (list "swap" direction))
-                 (r:define-key keymap (format nil "~a~a" (mod+ :ctrl :alt) key)
+                 (lattice-define-key keymap (format nil "~a~a" (mod+ :ctrl :alt) key)
                    (list "send-to-output" direction))
-                 (r:define-key keymap
+                 (lattice-define-key keymap
                    (format nil "~a~a" (mod+ :ctrl :alt :shift) key)
                    (list "move-cell" direction))))
-      (r:define-key keymap (format nil "~ag" mod) '("pan-to-cursor"))
-      (r:define-key keymap (format nil "~at" (mod+ :alt)) '("tidy"))
-      (r:define-key keymap (format nil "~aminus" (mod+ :alt))
+      (lattice-define-key keymap (format nil "~ag" mod) '("pan-to-cursor"))
+      (lattice-define-key keymap (format nil "~at" (mod+ :alt)) '("tidy"))
+      (lattice-define-key keymap (format nil "~aminus" (mod+ :alt))
         '("scratchpad-toggle"))
       ;; NOT Super+/.  That is HELP -- the one key that finds every other key,
       ;; the key the status-line hint points at, and the key a lost user is
@@ -1095,7 +1165,7 @@ panes, because motion never knew the difference."
       ;; about this" commands, where it belongs.
       (let ((help-map (r:lookup-key keymap (r:kbd (format nil "~aquestion" shift)))))
         (when (typep help-map 'r:keymap)
-          (r:define-key help-map "l" '("lattice-status"))))
+          (lattice-define-key help-map "l" '("lattice-status"))))
       (r:rebind-keys)
       keymap)))
 
@@ -1123,11 +1193,13 @@ container is inert, not broken."
                (change-class policy class)
                (setf (p:policy-name policy) name))
              (setf *policy-before-enable* nil)
-             ;; The hook goes too.  It is inert once the policy is no longer a
-             ;; LATTICE-MIXIN, but a hook that survives the feature it belongs
-             ;; to is a thing to have to reason about later, and REMOVE-HOOK
-             ;; exists precisely so nobody has to.
-             (r:remove-hook :layout-restored 'rewrap-after-restore)
+             ;; Every hook, the command wrapper and the key bindings go with
+             ;; the feature.  Leaving the hooks attached made loading and
+             ;; disabling invisible on paper only: the lattice kept drawing
+             ;; its overlays, wrapping every command and holding its keys
+             ;; after ENABLE was undone.
+             (restore-lattice-keys)
+             (remove-lattice-feature-hooks)
              (r:relayout :force t)
              t))))
 

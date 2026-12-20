@@ -212,6 +212,35 @@ window manager thread takes everything under the lock and runs it outside."
     (dolist (thunk thunks) (funcall thunk))
     thunks))
 
+(test a-form-that-starts-late-is-abandoned-not-reported-as-never-run
+  "THE REGRESSION TEST FOR #28.  The caller's wait for a thread that has not
+reached the queue is shorter than the form's own budget, so a form that starts
+just before the caller's patience expires used to be answered `did not answer,
+not run' while RUN-WITH-DEADLINE was still running it with a fresh budget.  A
+form that has started must be waited for until its own deadline reports it
+abandoned, never mislabelled as withdrawn."
+  (setf *ipc-mark* nil)
+  (let* ((thread (bt:make-thread
+                  (lambda ()
+                    ;; Let the caller's start-patience expire after 2s while
+                    ;; this thread reaches the queue at 1.5s: the form starts
+                    ;; before the cutoff and its own 1s budget ends at 2.5s.
+                    (sleep 1.5)
+                    (r::drain-wm-queue))
+                  :name "latticewm-test-delayed-wm"))
+         (r::*wm-thread* thread)
+         (r::*ipc-timeout-seconds* 1))
+    (unwind-protect
+         (let ((answer
+                 (r::evaluate-for-ipc
+                  "(progn (setq latticewm/tests::*ipc-mark* :started) (sleep 2) :finished)")))
+           (is (eq :started *ipc-mark*)
+               "the form really did start before the caller's cutoff")
+           (is (search "abandoned" answer))
+           (is (not (search "did not answer" answer))
+               "it is not reported as a thread that never reached the form"))
+      (ignore-errors (bt:join-thread thread)))))
+
 (test a-form-that-never-started-is-withdrawn-not-run-later
   "THE REGRESSION TEST FOR #99.  `:TIMEOUT' is a statement that the form did
 not run, and it has to stay true.  Before the fix the thunk was still on the

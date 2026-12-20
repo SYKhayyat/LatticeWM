@@ -298,7 +298,7 @@ A row that is not a list, or names an identifier no live window has, is skipped
 rather than signalled: a state file is untrusted input the moment somebody edits
 it by hand, which is the same ruling READ-NODE makes three functions up."
   (let ((anchored '()))
-    (dolist (row saved)
+    (dolist (row (proper-list-value saved))
       (when (consp row)
         ;; PER ROW, not around the whole loop: the DESTRUCTURING-BIND signals
         ;; on an odd-length plist tail or a key it does not expect -- both
@@ -405,10 +405,18 @@ which is a black screen, a status line confidently reporting [3/3], and every
 key doing something invisible.  Nothing about it looks like a workspace
 problem, which is what makes it worth a paragraph."
   (let ((outputs (c:world-outputs *world*))
-        (stack (c:world-workspaces *world*)))
+        (stack (c:world-workspaces *world*))
+        ;; Validate every saved entry before touching an output: a malformed
+        ;; section must mean "nothing useful to restore", not a signal after
+        ;; the tree has already been installed.
+        (entries (loop for entry in (proper-list-value saved)
+                       when (and (consp entry)
+                                 (stringp (car entry))
+                                 (integerp (cdr entry)))
+                         collect entry)))
     (when (and stack outputs)
       (dolist (output outputs)
-        (let ((index (cdr (assoc (c:output-name output) saved :test #'equal))))
+        (let ((index (cdr (assoc (c:output-name output) entries :test #'equal))))
           (when (and index (< -1 index (c:container-count stack)))
             (setf (c:prop output :workspace) index))))
       (let ((wanted (first (c:world-cursor *world*))))
@@ -772,6 +780,42 @@ bug again one layer out."
         (logmsg :warn "could not keep a copy of ~a: ~a" path condition)
         nil))))
 
+(defun proper-list-value (value)
+  "VALUE when it is a proper list, otherwise NIL.
+
+A dotted list satisfies LISTP but not the DOLIST / LENGTH / ASSOC operations
+applied to saved sections, and a hand-edited file can contain one.  The length
+call is what detects the improper tail; the handler turns that signal into the
+answer the caller needs."
+  (and (listp value)
+       (handler-case (progn (length value) value)
+         (error () nil))))
+
+(defun read-data-form (path)
+  "Read one form from PATH with *READ-EVAL* NIL, or NIL if it cannot be read.
+
+The safe reader for extension data files.  A file the documentation invites
+people to hand-edit is untrusted input; `#.' in it is a way to run code, not a
+way to write a layout or a session."
+  (ignore-errors
+    (with-open-file (in path :direction :input)
+      (let ((*read-eval* nil)
+            (*package* (find-package :keyword)))
+        (read in nil nil)))))
+
+(defun read-data-forms (path)
+  "Read every form from PATH with *READ-EVAL* NIL, or NIL if it cannot be read.
+
+Stops at the first unreadable form, like READ-DATA-FORM: a truncated manifest
+is kept invalid rather than half-interpreted."
+  (ignore-errors
+    (with-open-file (in path :direction :input)
+      (let ((*read-eval* nil)
+            (*package* (find-package :keyword)))
+        (loop for form = (read in nil nil)
+              while form
+              collect form)))))
+
 (defun read-state-form (path)
   "The form in PATH, or :UNREADABLE if there is not one.
 
@@ -807,31 +851,44 @@ deleted by the program that failed to read it."
   (guarded "load-state"
     (unless (probe-file path) (return-from load-state nil))
     (let ((form (read-state-form path)))
-      (unless (and (consp form) (eql +state-version+ (getf form :version)))
-        (let ((kept (keep-unreadable-state path (and (consp form)
-                                                     (getf form :version)))))
-          (if (eq form :unreadable)
-              (logmsg :warn "ignoring ~a: it could not be read~@[ (kept a copy at ~a)~]"
-                      path kept)
-              (logmsg :warn "ignoring ~a: version ~s, expected ~d~@[ (kept a copy at ~a)~]"
-                      path (and (consp form) (getf form :version)) +state-version+
-                      kept)))
-        (return-from load-state nil))
-      (let ((index (make-hash-table :test #'equal)))
+      (let ((plist (proper-list-value form)))
+        (unless (and plist
+                     (evenp (length plist))
+                     (eql +state-version+ (getf plist :version)))
+          (let* ((claimed (and plist (evenp (length plist))
+                               (getf plist :version)))
+                 (kept (keep-unreadable-state path claimed)))
+            (if (eq form :unreadable)
+                (logmsg :warn "ignoring ~a: it could not be read~@[ (kept a copy at ~a)~]"
+                        path kept)
+                (logmsg :warn "ignoring ~a: version ~s, expected ~d~@[ (kept a copy at ~a)~]"
+                        path claimed +state-version+ kept)))
+          (return-from load-state nil))
+      ;; Validate every section before installing anything.  A malformed saved
+      ;; section used to signal inside the restore after the tree was already
+      ;; installed, and the outer GUARDED swallowed it -- leaving a half
+      ;; restored world with no undo baseline, no :layout-restored hook, and no
+      ;; redraw.
+      (let* ((saved-windows (proper-list-value (getf form :windows)))
+             (saved-cursor (proper-list-value (getf form :cursor)))
+             (saved-outputs (proper-list-value (getf form :outputs)))
+             (index (make-hash-table :test #'equal)))
         (dolist (window (all-windows))
           (when (c:window-identifier window)
             (setf (gethash (c:window-identifier window) index) window)))
         ;; Before the tree, because it decides which windows the tree is
         ;; allowed to re-place: a window that was on a named scratchpad is
         ;; minimized again here, and the loop below skips minimized windows.
-        (let ((anchored (restore-window-facts *world* (getf form :windows) index)))
+        (let ((anchored (restore-window-facts *world* saved-windows index)))
         (let ((root (read-node (getf form :root) index)))
           ;; Anything we are managing that the file did not mention has to go
           ;; somewhere, or it would be invisible and unreachable.
           (let ((restored (c:node-windows root)))
             (setf (c:world-root *world*) root
                   (c:world-cursor *world*)
-                  (c:repair-path root (getf form :cursor)))
+                  (or (guarded "restore cursor"
+                        (c:repair-path root saved-cursor))
+                      (c:repair-path root nil)))
             (dolist (window (all-windows))
               (unless (or (member window restored)
                           (c:window-floating-p window)
@@ -842,7 +899,8 @@ deleted by the program that failed to read it."
           ;; resolved against (#151).
           (guarded "restore float anchors"
             (restore-float-anchors *world* root anchored))
-          (restore-output-workspaces (getf form :outputs))
+          (guarded "restore output workspaces"
+            (restore-output-workspaces saved-outputs))
           ;; The restored tree replaced whatever the configuration file built,
           ;; so a policy that requires a shape gets its chance here.  See the
           ;; hook's own documentation for the failure this exists for.
@@ -853,7 +911,7 @@ deleted by the program that failed to read it."
           (run-hooks :layout-restored)
           (logmsg :info "restored layout from ~a" path)
           (mark-dirty)
-          t))))))
+          t)))))))
 
 (p:define-option *save-interval-seconds* 5
   "How long the layout may sit changed before it is written out.

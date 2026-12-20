@@ -122,7 +122,7 @@ of grids rather than a tree with everything in it."
       (when (and r:*world* before (plusp r:*undo-depth*))
         (note-plane-settled command arguments before)))))
 
-(p:add-command-wrapper 'plane-undo-wrapper)
+;;; Installed by LATTICE:ENABLE via INSTALL-LATTICE-FEATURE-HOOKS, not at load time.
 
 ;;; -------------------------------------------------------------- the verbs
 

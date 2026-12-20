@@ -103,15 +103,11 @@ promise."
 (defun macros-directory ()
   "Where named macros live: *MACROS-DIRECTORY*, or the first data directory
 with a macros/ subdirectory we can write."
-  (or *macros-directory*
-      (let ((dir (find-if
-                  (lambda (root)
-                    (let ((macros (merge-pathnames "macros/" root)))
-                      (ignore-errors
-                       (ensure-directories-exist macros)
-                       (probe-file macros))))
-                  (r:data-directories))))
-        (and dir (merge-pathnames "macros/" dir)))))
+  (or *macros-directory* (r:data-subdirectory "macros")))
+
+(defun macro-file (name)
+  "The file SAVE-MACRO writes NAME to, or NIL when unsafe or nowhere."
+  (r:data-file (macros-directory) name))
 
 (defun all-macro-names ()
   "Every saved macro name, sorted.  Named macros are files, so the registry
@@ -128,22 +124,22 @@ and the directory are read together."
   (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :name)
   (cond
+    ((not (r:valid-data-name-p name))
+     (r:notify "~s is not a safe macro name" name) nil)
     ((null *macro*) (r:notify "no macro recorded") nil)
     (t (setf *macros* (acons name (copy-tree *macro*)
                              (remove name *macros* :key #'car :test #'equal)))
-       (let ((dir (macros-directory)))
-         (when dir
-           (let ((file (merge-pathnames (make-pathname :name name :type "lisp")
-                                        dir)))
-             (ensure-directories-exist file)
-             ;; A macro is the one thing here the user cannot retype from
-             ;; memory, so the file is replaced, never truncated: a write that
-             ;; fails halfway must leave the last saved sequence alone.
-             (r:call-with-replacement-file
-              file
-              (lambda (out)
-                (let ((*package* (find-package :keyword)))
-                  (write (list :version 1 :entries *macro*) :stream out)))))))
+       (let ((file (macro-file name)))
+         (when file
+           (ensure-directories-exist file)
+           ;; A macro is the one thing here the user cannot retype from
+           ;; memory, so the file is replaced, never truncated: a write that
+           ;; fails halfway must leave the last saved sequence alone.
+           (r:call-with-replacement-file
+            file
+            (lambda (out)
+              (let ((*package* (find-package :keyword)))
+                (write (list :version 1 :entries *macro*) :stream out))))))
        name)))
 
 (r:defcommand delete-macro (name)
@@ -151,8 +147,6 @@ and the directory are read together."
   (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :string)
   (setf *macros* (remove name *macros* :key #'car :test #'equal))
-  (let ((dir (macros-directory)))
-    (when dir
-      (let ((file (merge-pathnames (make-pathname :name name :type "lisp") dir)))
-        (when (probe-file file) (delete-file file)))))
+  (let ((file (macro-file name)))
+    (when (and file (probe-file file)) (delete-file file)))
   name)

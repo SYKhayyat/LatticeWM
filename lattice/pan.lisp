@@ -182,8 +182,8 @@ would have been before any of this existed."
 ;; would (rightly) refuse.  Both hooks do nothing unless a drag is running, and
 ;; a drag only ever starts from this file, so a session that never enables the
 ;; lattice pays one NIL test per motion event and nothing else.
-(p:add-hook :pointer-moved 'drag-pan-tracking)
-(p:add-hook :pointer-released 'drag-pan-released)
+;;; Both installed by LATTICE:ENABLE via INSTALL-LATTICE-FEATURE-HOOKS, not at
+;;; load time: loading the system must change nothing until ENABLE (#165/#170).
 
 ;;; ------------------------------------------------------------ the press
 

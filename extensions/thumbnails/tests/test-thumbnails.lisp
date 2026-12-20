@@ -49,7 +49,7 @@
                                           :initial-element #xff203040)))
 
 (defun a-capturable (window)
-  "Stand in for R:CAPTURE-WINDOW: answer a captured frame, and count the asking."
+  "Stand in for the real source: answer a captured frame, and count the asking."
   (push window *stub-calls*)
   (r::%make-pixels :width 4 :height 3
                    :data (make-array 12 :element-type '(unsigned-byte 32)
@@ -59,15 +59,24 @@
   (push window *stub-calls*)
   nil)
 
+(defun async-source (sync-source)
+  "Wrap SYNC-SOURCE in the (window callback) contract the module now uses."
+  (lambda (window callback)
+    (funcall callback (funcall sync-source window))
+    t))
+
 (defmacro with-the-module ((&key (on t) (source '#'a-capturable)) &body body)
   "This module in a known state, with a stub where the compositor was."
-  `(let ((thumbnails:*thumbnails* ,on)
+  `(let ((thumbnails:*thumbnails* nil)
          (thumbnails:*pictures* (make-hash-table :test #'eq))
          (thumbnails:*captures* 0)
-         (thumbnails:*picture-source* ,source)
+         (thumbnails:*picture-source*
+           (async-source (lambda (window) (funcall ,source window))))
          (*stub-calls* nil)
          (p:*policy* (t*::policy)))
-     ,@body))
+     (when ,on (thumbnails:enable))
+     (unwind-protect (progn ,@body)
+       (ignore-errors (thumbnails:disable)))))
 
 (defun a-leaf-holding (window)
   "A leaf holding WINDOW, as the tree would hold it."

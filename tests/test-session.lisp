@@ -42,3 +42,36 @@ session running."
     (r::handle-manager-event server :some-future-event 1 2)
     (is-true (r:server-running server))
     (is (null r:*session-end*))))
+
+;;; ------------------------------------------------------ command line validation
+
+(test command-line-validation-rejects-missing-and-malformed-values
+  "Unknown flags were already refused, but a missing value or a malformed one
+slipped through: --eval with no form exited 0, --swank-port abc disabled
+SWANK, and --log-level bogus interned a keyword.  VALIDATE-ARGUMENTS catches
+all three before MAIN acts on any of them."
+  (flet ((problems (arguments)
+           (multiple-value-bind (unknown problems)
+               (r::validate-arguments arguments)
+             (values unknown problems))))
+    (multiple-value-bind (unknown problems) (problems '("--eval"))
+      (is (null unknown))
+      (is (= 1 (length problems)))
+      (is (search "needs a value" (first problems))))
+    (multiple-value-bind (unknown problems)
+        (problems '("--eval" "--log-level" "debug"))
+      (is (null unknown))
+      (is (= 1 (length problems)))
+      (is (search "needs a value before" (first problems))))
+    (dolist (arguments '(("--swank-port" "abc")
+                         ("--swank-port" "70000")
+                         ("--swank-port" "-1")
+                         ("--log-level" "bogus")))
+      (multiple-value-bind (unknown problems) (problems arguments)
+        (is (null unknown))
+        (is (= 1 (length problems)) "~s should have one problem" arguments)))
+    (multiple-value-bind (unknown problems)
+        (problems '("--log-level" "debug" "--eval" "(+ 1 2)" "--bogus"))
+      (is (equal '("--bogus") unknown))
+      (is (null problems))
+      (is (null (problems '("--swank-port" "0" "--log-level" "none")))))))

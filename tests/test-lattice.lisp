@@ -1948,6 +1948,54 @@ worked example already names")
     (is (eq (find-class 'p:conventional-policy) (class-of p:*policy*))
         "and taking it off leaves exactly the class that was there")))
 
+(test disabling-the-lattice-removes-its-hooks-wrapper-and-keys
+  "Loading and enabling an extension must be a reversible switch: DISABLE takes
+the drawing/pointer hooks, the plane-undo wrapper and the lattice key bindings
+back out, not only the policy class."
+  (let ((p:*policy* (make-instance 'p:conventional-policy))
+        (r:*world* nil)
+        (r:*keymap* (r:make-keymap :name "lattice-lifecycle"))
+        (p::*warn-on-rebinding* nil))
+    (r:install-default-keymap r:*keymap*)
+    (let ((scratch-key (format nil "~aminus" (r::modifier-string)))
+          (zoom-key (format nil "~aequal" (r::modifier-string)))
+          (help-key (format nil "~aquestion"
+                            (r::modifier-string :shift))))
+      (is (equal '("scratchpad-toggle")
+                 (r:lookup-key r:*keymap* (r:kbd scratch-key))))
+      (is (null (r:lookup-key r:*keymap* (r:kbd zoom-key)))
+          "no zoom-in binding before enabling")
+      (l:enable)
+      (is-true (member 'l:draw-map (gethash :draw-overlays p:*hooks*)))
+      (is-true (member 'l:draw-preview (gethash :draw-overlays p:*hooks*)))
+      (is-true (member 'l:draw-coordinate-overlay
+                       (gethash :draw-overlays p:*hooks*)))
+      (is-true (member 'l:drag-pan-tracking
+                       (gethash :pointer-moved p:*hooks*)))
+      (is-true (member 'lattice::plane-undo-wrapper p:*command-wrappers*))
+      (is (equal '("zoom-in")
+                 (r:lookup-key r:*keymap* (r:kbd zoom-key)))
+          "the lattice key is installed")
+      (let ((help-map (r:lookup-key r:*keymap* (r:kbd help-key))))
+        (is (equal '("lattice-status")
+                   (r:lookup-key help-map (r:kbd "l")))))
+      (l:disable)
+      (is-false (member 'l:draw-map (gethash :draw-overlays p:*hooks*)))
+      (is-false (member 'l:draw-preview (gethash :draw-overlays p:*hooks*)))
+      (is-false (member 'l:draw-coordinate-overlay
+                        (gethash :draw-overlays p:*hooks*)))
+      (is-false (member 'l:drag-pan-tracking
+                        (gethash :pointer-moved p:*hooks*)))
+      (is-false (member 'lattice::plane-undo-wrapper p:*command-wrappers*))
+      (is (equal '("scratchpad-toggle")
+                 (r:lookup-key r:*keymap* (r:kbd scratch-key)))
+          "the core binding ENABLE displaced is back")
+      (is (null (r:lookup-key r:*keymap* (r:kbd zoom-key)))
+          "and the lattice-only binding is gone")
+      (let ((help-map (r:lookup-key r:*keymap* (r:kbd help-key))))
+        (is (null (r:lookup-key help-map (r:kbd "l")))
+            "including its added key inside the help submap")))))
+
 (test every-core-bound-command-is-still-reachable-after-lattice-enable
   "Issue #153: installing the lattice's keys must not take a core command
 away.  Collect every command the shipped keymap binds, install the lattice

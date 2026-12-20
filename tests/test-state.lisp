@@ -306,3 +306,93 @@ image would stop testing the thing it was written for."
         "the core knows nothing extra about a node, and says so")
     (is (null (c:restore-node-extra-facts split '(:tabs ("a" "b")) 0))
         "and facts from a file it cannot use are ignored, not an error")))
+
+;;; ----------------------------------- safe data files for extensions
+
+(defvar *read-eval-marker* nil)
+
+(test extension-data-readers-refuse-read-eval
+  "A layout, journal, session or respawn file is hand-editable input, so the
+shared extension reader must bind *READ-EVAL* NIL the same way the core state
+reader does.  Without that, opening a hand-edited file can run code inside the
+window manager."
+  (with-state-file (path)
+    (let ((*read-eval-marker* nil))
+      (with-open-file (out path :direction :output :if-exists :supersede)
+        (write-string "#.(progn (setf latticewm/tests::*read-eval-marker* :ran) :ok)" out))
+      (is (null (r:read-data-form path)) "a form using #. is refused")
+      (is (null *read-eval-marker*) "and its payload never ran")))
+  (with-state-file (path)
+    (with-open-file (out path :direction :output :if-exists :supersede)
+      (write-string "(:version 1) #.(error \"boom\")" out))
+    (is (null (r:read-data-forms path))
+        "a later unreadable form makes the whole manifest unreadable")))
+
+(test data-subdirectory-stays-one-directory-deep
+  "DATA-SUBDIRECTORY must return <data>/NAME/, not <data>/NAME/NAME/ from
+merging the relative directory twice."
+  (with-state-file (path)
+    (let* ((root (uiop:pathname-directory-pathname path))
+           (old (uiop:getenv "LATTICEWM_DATA")))
+      (unwind-protect
+           (progn
+             (sb-posix:setenv "LATTICEWM_DATA" (namestring root) 1)
+             (let ((dir (r:data-subdirectory "layouts")))
+               (is (equal (namestring (merge-pathnames "layouts/" root))
+                          (namestring dir)))
+               (is (probe-file dir))))
+        (if old
+            (sb-posix:setenv "LATTICEWM_DATA" old 1)
+            (sb-posix:unsetenv "LATTICEWM_DATA"))))))
+
+(test data-file-helper-keeps-user-names-inside-their-directory
+  "MAKE-PATHNAME accepts `../evil' and `a/b' as a :NAME component, which would
+let a named layout or journal escape its data directory.  The shared helper
+rejects every such name before it reaches the filesystem."
+  (with-state-file (path)
+    (let ((directory (uiop:pathname-directory-pathname path)))
+      (dolist (bad '("" "." ".." "../evil" "a/b" "a\\b" "*.lisp" "a?b" "a:b"))
+        (is-false (r:valid-data-name-p bad) "~s is not a plain file name" bad)
+        (is (null (r:data-file directory bad))
+            "and data-file refuses it rather than joining it"))
+      (dolist (good '("work" "notes-2026" "a.b" "x y"))
+        (is-true (r:valid-data-name-p good) "~s is a plain file name" good)
+        (is (equal (namestring (merge-pathnames
+                                (make-pathname :name good :type "lisp")
+                                directory))
+                   (namestring (r:data-file directory good)))
+            "and stays directly inside the directory")))))
+
+(test malformed-state-sections-do-not-leave-a-half-restored-world
+  "A hand-edited state file can make any section the wrong shape.  The restore
+must validate every section and still commit the layout, not signal after
+installing the tree and let the outer guard swallow the rest."
+  (with-state-file (path)
+    (let* ((world (fresh-world))
+           (output (make-instance 'c:output :name "DP-1")))
+      (setf (c:world-outputs world) (list output)
+            (c:prop output :workspace) nil)
+      (let ((*package* (find-package :keyword))
+            (*print-readably* nil))
+        (with-open-file (out path :direction :output :if-exists :supersede
+                                  :if-does-not-exist :create)
+          (write (list :version r::+state-version+
+                       :root '(:stack :selected 0 :children ((:leaf :window nil)))
+                       :cursor "not-a-path"
+                       :outputs 42
+                       :windows "not-a-list")
+                 :stream out)))
+      (let ((r::*world* world)
+            (r:*server* (state-server-holding '()))
+            (p:*log-level* nil))
+        (setf (c:prop world :needs-save) nil)
+        (is-true (r:load-state path)
+                 "the layout is restored despite malformed sections")
+        (is-true (typep (c:world-root world) 'c:node)
+                 "with a tree installed")
+        (is (listp (c:world-cursor world))
+            "and a valid cursor path")
+        (is (eql 0 (c:prop output :workspace))
+            "the safety net still puts the cursor workspace on an output")
+        (is-true (c:prop world :needs-save)
+                 "and the layout is marked for saving")))))

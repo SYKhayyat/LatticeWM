@@ -160,7 +160,8 @@ work for the thread you are on and then waiting for it is a deadlock with a
 long name."
   (if (in-wm-thread-p)
       (run-with-deadline thunk timeout)
-      (let ((semaphore (bt:make-semaphore))
+      (let ((started (bt:make-semaphore))
+            (done (bt:make-semaphore))
             (result nil)
             (status :timeout)
             ;; THE QUEUE ENTRY OUTLIVES THE ANSWER, and that is the whole of
@@ -168,34 +169,59 @@ long name."
             ;; manager did not answer', and for a MUTATING form that sentence
             ;; has to be true: an entry that runs when the thread next reaches
             ;; the queue does the opposite of what was reported, minutes
-            ;; later, with the terminal already back at a prompt.  So the
-            ;; wrapper asks this flag before it does anything, and the waiter
-            ;; sets it on the way out of its own patience.
+            ;; later, with the terminal already back at a prompt.
             ;;
-            ;; Under its own lock rather than `the queue is mostly drained
-            ;; fast': the two threads touch CANCELED at different moments by
-            ;; construction, which is the definition of the case a plain
-            ;; variable does not promise to get right.
+            ;; There are two handshakes, not one, because the two deadlines
+            ;; are different (#28).  WAITING FOR STARTED is the caller's
+            ;; patience for the window manager thread to reach this entry;
+            ;; once STARTED fires, the form's own deadline is RUN-WITH-DEADLINE's
+            ;; budget and the caller waits for DONE.  With one semaphore the
+            ;; caller's timeout could fire after the form had started but
+            ;; before its own longer budget expired, answering `timeout, not
+            ;; run' while the form was still running.  CANCELED is set only
+            ;; under the same lock that marks STARTED, so an entry is either
+            ;; withdrawn before it can run or is allowed to finish and report.
             (cancel-lock (bt:make-lock "latticewm-ipc-cancel"))
+            (state :waiting)
             (canceled nil))
-        (flet ((run-it ()
-                 (bt:with-lock-held (cancel-lock) (not canceled)))
-               (cancel-it ()
-                 (bt:with-lock-held (cancel-lock)
-                   (setf canceled t))))
-          (call-in-wm-thread
-           (lambda ()
-             (when (run-it)
+        (call-in-wm-thread
+         (lambda ()
+           (let ((run nil))
+             (bt:with-lock-held (cancel-lock)
+               (unless canceled
+                 (setf state :running run t)))
+             (when run
+               (bt:signal-semaphore started)
                (unwind-protect
                     (multiple-value-setq (result status)
                       (run-with-deadline thunk timeout))
-                 (bt:signal-semaphore semaphore)))))
-          (if (bt:wait-on-semaphore
-               semaphore
-               :timeout (and timeout (+ timeout +ipc-wait-grace-seconds+)))
-              (values result status)
-              (progn (cancel-it)
-                     (values nil :timeout)))))))
+                 (bt:with-lock-held (cancel-lock)
+                   (setf state :finished))
+                 (bt:signal-semaphore done))))))
+        (let ((started-in-time
+                (if timeout
+                    (bt:wait-on-semaphore
+                     started
+                     :timeout (+ timeout +ipc-wait-grace-seconds+))
+                    (progn (bt:wait-on-semaphore started) t))))
+          (cond
+            ((not started-in-time)
+             ;; Either the entry was withdrawn (never started) or it slipped
+             ;; in under the lock just as the wait expired.  The lock makes
+             ;; that decision atomic: STATE :RUNNING means the form owns the
+             ;; thread and must answer for itself.
+             (let ((running-p
+                     (bt:with-lock-held (cancel-lock)
+                       (if (eq state :running)
+                           t
+                           (progn (setf canceled t) nil)))))
+               (if running-p
+                   (progn (bt:wait-on-semaphore done)
+                          (values result status))
+                   (values nil :timeout))))
+            (t
+             (bt:wait-on-semaphore done)
+             (values result status)))))))
 
 (defun explain-evaluation-error (condition)
   "CONDITION as a message, with a hint when the mistake is a known one.

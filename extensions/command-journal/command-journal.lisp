@@ -94,20 +94,11 @@ more in it, not two journals."
 (defun journals-directory ()
   "Where saved journals live, like layouts do: the first data directory
 with a journals/ subdirectory we can write."
-  (or *journals-directory*
-      (let ((dir (find-if
-                  (lambda (root)
-                    (let ((journals (merge-pathnames "journals/" root)))
-                      (ignore-errors
-                       (ensure-directories-exist journals)
-                       (probe-file journals))))
-                  (r:data-directories))))
-        (and dir (merge-pathnames "journals/" dir)))))
+  (or *journals-directory* (r:data-subdirectory "journals")))
 
 (defun journal-file (name)
-  "The file journal NAME is kept in, or NIL with nowhere to keep it."
-  (let ((dir (journals-directory)))
-    (and dir (merge-pathnames (make-pathname :name name :type "lisp") dir))))
+  "The file journal NAME is kept in, or NIL if it is unsafe or nowhere."
+  (r:data-file (journals-directory) name))
 
 (defun all-journal-names ()
   "Every saved journal name, sorted."
@@ -123,6 +114,8 @@ with a journals/ subdirectory we can write."
   (:interactive :name)
   (let ((file (journal-file name)))
     (cond
+      ((not (r:valid-data-name-p name))
+       (r:notify "~s is not a safe journal name" name) nil)
       ((null file) (r:notify "nowhere to save journals") nil)
       (t (ensure-directories-exist file)
          ;; Replaced, not truncated: saving over the journal after an hour of
@@ -145,10 +138,7 @@ with a journals/ subdirectory we can write."
       ((or (null file) (not (probe-file file)))
        (r:notify "no journal named ~a" name)
        nil)
-      (t (let ((form (ignore-errors
-                      (with-open-file (in file)
-                        (let ((*package* (find-package :keyword)))
-                          (read in nil nil))))))
+      (t (let ((form (r:read-data-form file)))
            (cond
              ((and (consp form) (getf form :entries))
               (setf *journal* (copy-list (getf form :entries)))

@@ -344,7 +344,7 @@ strip under every thumbnail is height that comes out of the picture."
                                         (max 1 (floor (- room 4) (r:text-width "m"))))
                        text-color)))))
 
-(r:add-hook :draw-overlays 'draw-preview)
+;;; Installed by LATTICE:ENABLE via INSTALL-LATTICE-FEATURE-HOOKS, not at load time.
 
 (defun draw-preview ()
   "Draw the preview on every output, or take it down everywhere.

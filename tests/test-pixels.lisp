@@ -178,3 +178,15 @@ and that is an ordinary frame, not a broken one."
   (is (null (r:picture-fit (c:make-rect 0 0 0 20) 4 2)))
   (is (null (r:picture-fit (c:make-rect 0 0 20 20) 0 2)))
   (is (null (r:picture-fit (c:make-rect 0 0 20 20) nil nil))))
+
+(test synchronous-capture-does-not-pump-inside-a-sequence
+  "CAPTURE-WINDOW is now the diagnostic path; the deck uses the asynchronous
+one.  A synchronous capture asked for inside a manage/render sequence must
+decline rather than dispatch events recursively inside the sequence."
+  (with-a-toplevel-server ((a-toplevel "foot"))
+    (setf (r::server-capture-manager r:*server*) :a-manager
+          (r::server-toplevel-capture-source-manager r:*server*) :a-manager)
+    (let ((w:*sequence* :render))
+      (is (null (r:capture-window
+                 (make-instance 'c:window :app-id "foot")
+                 :server r:*server* :display :a-display))))))

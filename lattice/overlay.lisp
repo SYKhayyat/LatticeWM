@@ -173,4 +173,4 @@ coordinates onto the first, at positions that meant nothing there."
           (r:overlay-drew overlay drawn))
         (r:overlay-commit overlay :rect area)))))
 
-(r:add-hook :draw-overlays 'draw-coordinate-overlay)
+;;; Installed by LATTICE:ENABLE via INSTALL-LATTICE-FEATURE-HOOKS, not at load time.

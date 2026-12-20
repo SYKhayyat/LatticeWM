@@ -91,20 +91,11 @@ at most the last five seconds — the same reasoning the core's own
 (defun save-directory ()
   "Where the recorded session lives: the override, or respawn/ under the
 first data directory that exists."
-  (or *save-directory*
-      (let ((dir (find-if
-                  (lambda (root)
-                    (let ((respawn (merge-pathnames "respawn/" root)))
-                      (ignore-errors
-                        (ensure-directories-exist respawn)
-                        (probe-file respawn))))
-                  (r:data-directories))))
-        (and dir (merge-pathnames "respawn/" dir)))))
+  (or *save-directory* (r:data-subdirectory "respawn")))
 
 (defun session-file ()
   "The file the recorded session is kept in, or NIL with nowhere to keep it."
-  (let ((dir (save-directory)))
-    (and dir (merge-pathnames "session.lisp" dir))))
+  (r:data-file (save-directory) "session"))
 
 (defun identifier-to-app-id (form mapping)
   "Rewrite a serialized FORM's leaves from river identifiers to app-ids.
@@ -258,10 +249,7 @@ their argv is the option they hand to spawn."
 (defun guarded-read (file)
   "Read one form from FILE, or NIL.  A hand-edited file is untrusted input,
 the same ruling the core's state file makes."
-  (ignore-errors
-    (with-open-file (in file)
-      (let ((*package* (find-package :keyword)))
-        (read in nil nil)))))
+  (r:read-data-form file))
 
 (defun substitute-leaves (form path)
   "Replace every leaf naming an app-id with an empty leaf, registering each
@@ -353,6 +341,9 @@ session or its version is not this one's.  A recorded command whose window
 never arrives leaves the empty pane it was promised — the honest outcome
 when an application has gone missing."
   (:no-key "Reachable by name through M-x; no default keybinding.")
+  (unless *enabled*
+    (r:notify "auto-respawn is not enabled")
+    (return-from respawn-session nil))
   (let ((file (session-file)))
     (when (and file (probe-file file))
       (let ((form (guarded-read file)))
@@ -366,10 +357,10 @@ when an application has gone missing."
               (destructuring-bind (index node-form) entry
                 (when (consp node-form)
                   (restore-workspace index node-form)))))
-          ;; Both hooks stay installed: arrivals may appear seconds from now,
-          ;; and each hook is a no-op while nothing is pending.
-          (p:add-hook :window-rule 'rule-hook-bridge)
-          (p:add-hook :window-opened 'fill-arrived-window)
+          ;; The two arrival hooks are installed by ENABLE and removed by
+          ;; DISABLE; RESPAWN-SESSION does not reinstall them (a command run
+          ;; after DISABLE must not revive hooks behind the switch -- #165).
+          ;; Each hook already no-ops while nothing is pending.
           (let ((spawned 0))
             (dolist (entry (getf form :commands))
               (when (consp entry)
@@ -393,7 +384,9 @@ Idempotent.  Installs the spawn wrapper, the recording handler, the
 debounced save on layout change, a final save at shutdown, and — when
 *RESPAWN-ON-STARTUP* — the respawn-on-restore hook."
   (p:add-command-wrapper #'record-spawn-wrapper)
+  (p:add-hook :window-rule 'rule-hook-bridge)
   (p:add-hook :window-opened 'note-window-opened)
+  (p:add-hook :window-opened 'fill-arrived-window)
   (p:add-hook :layout-changed 'save-session-soon)
   (p:add-hook :layout-restored 'respawn-at-startup)
   (p:add-hook :shutdown 'save-session)
@@ -403,7 +396,9 @@ debounced save on layout change, a final save at shutdown, and — when
 (defun disable ()
   "Stop recording.  What was already saved is still there to respawn."
   (p:remove-command-wrapper #'record-spawn-wrapper)
+  (p:remove-hook :window-rule 'rule-hook-bridge)
   (p:remove-hook :window-opened 'note-window-opened)
+  (p:remove-hook :window-opened 'fill-arrived-window)
   (p:remove-hook :layout-changed 'save-session-soon)
   (p:remove-hook :layout-restored 'respawn-at-startup)
   (p:remove-hook :shutdown 'save-session)

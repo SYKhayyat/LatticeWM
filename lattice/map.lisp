@@ -273,4 +273,4 @@ should."
                      (draw-cell-floats canvas box node floats index)))
             (r:overlay-commit overlay :rect area)))))))
 
-(r:add-hook :draw-overlays 'draw-map)
+;;; Installed by LATTICE:ENABLE via INSTALL-LATTICE-FEATURE-HOOKS, not at load time.

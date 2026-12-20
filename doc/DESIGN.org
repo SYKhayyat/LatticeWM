@@ -1867,6 +1867,39 @@ to ~Alt+Super+t~), and ~scratchpad-toggle~ moves to ~Alt+Super+minus~ (~Super+mi
 stays the lattice's zoom-out).  The test suite checks that every command the
 shipped keymap bound is still reachable after ~lattice:enable~.
 
+*** D24 — The edges validate, and loading stays invisible
+:PROPERTIES:
+:CUSTOM_ID: d24
+:END:
+
+/Filed and fixed by the independent audit (#28–#36).  These are contracts at the
+boundaries rather than layout rules, recorded so a later change does not quietly
+undo them./
+
+- *Loading a system changes nothing observable.*  Hooks, command wrappers,
+  container kinds and key bindings are installed in ~ENABLE~ and removed in
+  ~DISABLE~; ~DISABLE~ restores any core binding it displaced.  Gate 25 scans
+  source files for top-level installers and compares hooks, wrappers, policy
+  classes and keymaps across the enable/disable round trip.
+- *Persistence files are data, not code.*  Extensions read forms through
+  ~R:READ-DATA-FORM~ / ~R:READ-DATA-FORMS~ (~*READ-EVAL*~ bound to NIL, package
+  ~CL-USER~), and name files through ~R:VALID-DATA-NAME-P~ and ~R:DATA-FILE~, which
+  allow exactly one plain path component under the runtime data directory.
+- *A timeout says what actually happened.*  The IPC caller has two handshakes:
+  wait for the queue entry to start, then wait for the form's own deadline.  A
+  form that started before the cutoff is reported ~ABANDONED~; only an entry
+  withdrawn while still waiting is reported ~TIMEOUT~ ("not run and will not
+  run later").
+- *No process-wide state around a child process.*  ~SPAWN~ passes its directory
+  to ~run-program~ for the child; the parent's cwd is never changed.
+- *Drawing never pumps the event loop.*  Window capture is asynchronous and
+  event-driven outside sequences; a synchronous capture asked for inside a
+  sequence declines rather than dispatching events re-entrantly.
+- *Saved state is validated before it is installed.*  A malformed section
+  falls back or is ignored per section, while the rest of the restore still
+  completes to its baseline, restore hook and dirty mark.
+- *The command line rejects values it cannot honour*, before taking any action.
+
 ** Questions still to settle before coding
 :PROPERTIES:
 :CUSTOM_ID: open

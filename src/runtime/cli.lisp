@@ -183,18 +183,62 @@ made in a session file — where the consequence is a desktop that comes up
 subtly not as configured, with no line anywhere saying why.  A program whose
 command line silently accepts anything has no command line.")
 
-(defun unknown-arguments (arguments)
-  "Every argument in ARGUMENTS that is not a flag or a flag's value.
+(defun option-value-problem (flag value)
+  "A sentence saying why VALUE is not a valid value for FLAG, or NIL.
 
-Positional arguments count as unknown, because this program has none: every
-value belongs to the flag before it."
-  (let ((out '())
-        (skip 0))
-    (dolist (argument arguments (nreverse out))
-      (cond ((plusp skip) (decf skip))
-            ((assoc argument +flags+ :test #'string=)
-             (setf skip (cdr (assoc argument +flags+ :test #'string=))))
-            (t (push argument out))))))
+Only values with a closed set or a syntactic shape are checked here; a form
+given to --eval and a path given to --log-file are the user's to spell."
+  (cond
+    ((string= flag "--log-level")
+     (unless (member value '("debug" "info" "warn" "error" "none")
+                     :test #'string-equal)
+       (format nil "--log-level must be debug, info, warn, error, or none, not ~s"
+               value)))
+    ((string= flag "--swank-port")
+     (multiple-value-bind (port end)
+         (parse-integer value :junk-allowed t)
+       (unless (and port
+                    (= end (length value))
+                    (<= 0 port 65535))
+         (format nil "--swank-port must be an integer from 0 to 65535, not ~s"
+                 value))))
+    (t nil)))
+
+(defun validate-arguments (arguments)
+  "Check ARGUMENTS, answering (VALUES UNKNOWN PROBLEMS).
+
+UNKNOWN is every positional or unrecognised token.  PROBLEMS is a list of
+sentences for recognised flags whose value is missing or malformed.  Both are
+kept separate so MAIN can suggest a correction for a mistyped flag without
+pretending a missing value is a typo."
+  (let ((unknown '())
+        (problems '()))
+    (loop with i = 0
+          while (< i (length arguments))
+          for argument = (nth i arguments)
+          for flag = (assoc argument +flags+ :test #'string=)
+          do (cond
+               ((null flag)
+                (push argument unknown)
+                (incf i))
+               ((zerop (cdr flag))
+                (incf i))
+               (t
+                (let ((value (nth (1+ i) arguments)))
+                  (cond
+                    ((null value)
+                     (push (format nil "~a needs a value" argument) problems)
+                     (incf i))
+                    ((assoc value +flags+ :test #'string=)
+                     (push (format nil "~a needs a value before ~a"
+                                   argument value)
+                           problems)
+                     (incf i))
+                    (t
+                     (let ((problem (option-value-problem argument value)))
+                       (when problem (push problem problems)))
+                     (incf i 2)))))))
+    (values (nreverse unknown) (nreverse problems))))
 
 (defun suggest-flag (argument)
   "The accepted flag ARGUMENT was most likely meant to be, or NIL.
@@ -251,8 +295,28 @@ these are things a script may check: --check-config in particular is only
 useful if a non-zero exit means what it says."
   (let ((arguments (rest sb-ext:*posix-argv*)))
     (flet ((flag (name) (member name arguments :test #'string=)))
-      ;; Applied before anything else, so that a diagnostic from any branch
-      ;; below lands where the user asked for it.
+      ;; Validate the whole command line before acting on any of it, so a
+      ;; missing or malformed value never gets a partial interpretation (for
+      ;; example --eval with no form exiting successfully because the empty
+      ;; form list looked like success).
+      (multiple-value-bind (unknown problems)
+          (validate-arguments arguments)
+        (when (or unknown problems)
+          (dolist (problem problems)
+            (format *error-output* "~&latticewm: ~a~%" problem))
+          (when unknown
+            (format *error-output*
+                    "~&latticewm: unrecognised argument~p ~{~s~^, ~}~
+                     ~{~%~a~}~2%~a~%"
+                    (length unknown) unknown
+                    (loop for argument in unknown
+                          for suggestion = (suggest-flag argument)
+                          when suggestion
+                            collect (format nil "  did you mean ~a ?" suggestion))
+                    "Run `latticewm --help' for the whole command line."))
+          (sb-ext:exit :code 2)))
+      ;; Applied before anything else that can log, so a diagnostic from any
+      ;; branch below lands where the user asked for it.
       (let ((level (argument-value arguments "--log-level"))
             (file (argument-value arguments "--log-file")))
         (when level
@@ -261,18 +325,6 @@ useful if a non-zero exit means what it says."
                                 (intern (string-upcase level) :keyword))))
         (when file
           (setf p:*log-file* (if (string= file "-") nil (pathname file)))))
-      (let ((unknown (unknown-arguments arguments)))
-        (when unknown
-          (format *error-output*
-                  "~&latticewm: unrecognised argument~p ~{~s~^, ~}~
-                   ~{~%~a~}~2%~a~%"
-                  (length unknown) unknown
-                  (loop for argument in unknown
-                        for suggestion = (suggest-flag argument)
-                        when suggestion
-                          collect (format nil "  did you mean ~a ?" suggestion))
-                  "Run `latticewm --help' for the whole command line.")
-          (sb-ext:exit :code 2)))
       (cond
         ((flag "--help") (printing (write-string +usage+)))
         ((flag "--version")
@@ -313,8 +365,7 @@ useful if a non-zero exit means what it says."
          (let* ((port (argument-value arguments "--swank-port"))
                 (started (start :swank-port (cond ((null port) :default)
                                                   ((string= port "0") nil)
-                                                  (t (parse-integer
-                                                      port :junk-allowed t)))
+                                                  (t (parse-integer port)))
                                 ;; :DEFAULT means `whatever the configuration
                                 ;; says', so the flag wins over init.lisp and
                                 ;; init.lisp wins over the shipped default --

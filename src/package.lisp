@@ -685,7 +685,8 @@ keybindings, the command registry, and the session loop.")
    #:container-kind-description #:restyle-container #:cursor-container
    #:kind-name #:kind-argument
    ;; Window pixels (#135).
-   #:capture-window #:capture-available-p #:capture-report #:pixels-checksum #:pixels #:pixels-width #:pixels-height
+   #:capture-window #:capture-window-async #:capture-available-p #:capture-report
+   #:pixels-checksum #:pixels #:pixels-width #:pixels-height
    #:pixels-data #:toplevel #:toplevel-app-id #:toplevel-title #:toplevel-closed
    #:match-toplevel #:server-toplevels
    #:*startup-profile* #:*profiles-directory*
@@ -715,7 +716,8 @@ keybindings, the command registry, and the session loop.")
    #:*honour-exclusive-zones* #:layer-shell-holds-keyboard-p
    #:layer-reserved-edges #:set-default-layer-output #:seat-layer-focus
    #:load-config #:config-file #:config-directory #:write-sample-config
-   #:sample-config #:data-directories #:register-data-registry
+   #:sample-config #:data-directories #:data-subdirectory
+   #:valid-data-name-p #:data-file #:register-data-registry
    #:extension-loaded-p #:load-extension #:executable-directory
    #:cannot-start #:connect-to-compositor #:emergency-shutdown
    #:install-default-keymap #:install-vocabulary
@@ -809,6 +811,7 @@ keybindings, the command registry, and the session loop.")
    ;; in files of their own and were still truncating them in place, so the
    ;; pair is published and they are its readers (their saves are the callers).
    #:call-with-replacement-file #:temporary-state-path
+   #:read-data-form #:read-data-forms
    #:serialize-node #:deserialize-node #:read-node
    #:serialize-children #:deserialize-children
    #:window-facts #:restore-window-facts))

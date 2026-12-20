@@ -3949,6 +3949,25 @@ class on DISABLE.  The list stays so a future known failure has a shape to be
 written in -- and so an entry added here without being removed once fixed fails
 the gate, as it did the day the last nine were fixed.")
 
+(defun keymap-contract-snapshot ()
+  "Every binding in the global keymap, including submaps, as comparable rows."
+  (let ((rows '())
+        (keymap-class (sym "latticewm/runtime:keymap"))
+        (entries-of (sym "latticewm/runtime:keymap-entries")))
+    (labels ((walk (map path)
+               (maphash
+                (lambda (key target)
+                  (let ((here (reverse (cons key path))))
+                    (push (list here (if (typep target keymap-class)
+                                         :submap
+                                         target))
+                          rows)
+                    (when (typep target keymap-class)
+                      (walk target here))))
+                (funcall entries-of map))))
+      (walk (symbol-value (sym "latticewm/runtime:*keymap*")) '())
+      (sort rows #'string< :key (lambda (row) (format nil "~s" (first row)))))))
+
 (defun contract-snapshot ()
   (let ((hooks '()))
     (maphash (lambda (name functions)
@@ -3957,6 +3976,7 @@ the gate, as it did the day the last nine were fixed.")
     (list :hooks (sort hooks #'string< :key (lambda (c) (symbol-name (car c))))
           :command-wrappers (copy-list
                              (symbol-value (sym "latticewm/policy::*command-wrappers*")))
+          :keymap (keymap-contract-snapshot)
           :policy-class (class-name
                          (class-of (funcall (sym "latticewm/policy:current-policy")))))))
 
@@ -4016,9 +4036,78 @@ the gate, as it did the day the last nine were fixed.")
                       (error (condition)
                         (list (format nil "does not load: ~a" condition)))))
               results))))
+
+;;; LOADING IS INVISIBLE.  Snapshotting hooks/wrappers after a system is
+;;; already in the image cannot see an ADD-HOOK at top level: it becomes part
+;;; of the baseline.  Scan the source of the lattice and every extension for
+;;; top-level installing forms so a future module that forgets to put them in
+;;; ENABLE fails here instead of quietly leaking them into every session.
+
+(defun top-level-installer-form-p (form)
+  (and (consp form)
+       (symbolp (first form))
+       (member (symbol-name (first form))
+               '("ADD-HOOK" "ADD-COMMAND-WRAPPER" "DEFINE-CONTAINER-KIND")
+               :test #'string=)))
+
+(defun top-level-installers (form)
+  "Every installing form at FORM's top level, descending through PROGN/EVAL-WHEN."
+  (cond
+    ((top-level-installer-form-p form) (list form))
+    ((and (consp form) (symbolp (first form))
+          (member (symbol-name (first form)) '("PROGN" "EVAL-WHEN") :test #'string=))
+     (mapcan #'top-level-installers
+             (if (string= (symbol-name (first form)) "EVAL-WHEN")
+                 (cddr form)
+                 (rest form))))
+    (t nil)))
+
+(defun source-files-for-installer-scan ()
+  (append (sort (directory (merge-pathnames "lattice/*.lisp" *root*))
+                #'string< :key #'namestring)
+          (loop for directory in (sort (directory (merge-pathnames "extensions/*/" *root*))
+                                       #'string< :key #'namestring)
+                append (sort (directory (merge-pathnames "*.lisp" directory))
+                             #'string< :key #'namestring))))
+
+(let ((stray '()))
+  (dolist (file (source-files-for-installer-scan))
+    (handler-case
+        (with-open-file (in file :direction :input)
+          (let ((*read-eval* nil)
+                (*package* (find-package :cl-user)))
+            (loop for form = (read in nil in)
+                  until (eq form in)
+                  do (cond
+                       ((and (consp form)
+                             (symbolp (first form))
+                             (string= (symbol-name (first form)) "IN-PACKAGE"))
+                        (let ((package (and (symbolp (second form))
+                                            (find-package (symbol-name
+                                                           (second form))))))
+                          (when package (setf *package* package))))
+                       (t
+                        (dolist (installer (top-level-installers form))
+                          (push (format nil "~a: ~s"
+                                        (file-namestring file)
+                                        installer)
+                                stray)))))))
+      (error (condition)
+        (push (format nil "~a: could not be read for the load-time scan: ~a"
+                      (file-namestring file) condition)
+              stray))))
+  (if stray
+      (fail 25 "these extensions/lattice install behaviour at load time rather ~
+than in ENABLE/DISABLE:~{~%    ~a~}~%~4tMove them into the package's ENABLE and ~
+remove them in DISABLE (#165/#170)."
+            (nreverse stray))
+      (format t "  no extension/lattice source installs hooks, wrappers or kinds ~
+at load time~%")))
+
+
   ;; The lattice lives outside extensions/ and is switched on and off the same
   ;; way, so the same contract holds for it.
-  (push (cons "lattice" (contract-problems "LATTICE" '(:cols 1 :rows 1 :keys nil)))
+  (push (cons "lattice" (contract-problems "LATTICE" '(:cols 1 :rows 1)))
         results)
   (setf results (nreverse results))
   (let ((passing 0))

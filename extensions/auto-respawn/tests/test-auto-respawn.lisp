@@ -29,7 +29,12 @@ RANDOM alone is deterministic on hosts whose entropy is quiet."
   (t*:fresh-temporary-directory "ar-test"))
 
 (defmacro with-session (&body body)
-  `(let ((ar::*enabled* t)
+  "A fresh world with auto-respawn enabled and its hooks installed.
+
+ENABLE and DISABLE are the only ways the hooks are installed now (#165), so a
+test that runs a respawn path has to go through the same ENABLE a user does
+rather than only binding the flag."
+  `(let ((ar::*enabled* nil)
          (ar::*launcher-commands* '())
          (ar::*recent-spawns* '())
          (ar::*pending-arrivals* '())
@@ -38,7 +43,9 @@ RANDOM alone is deterministic on hosts whose entropy is quiet."
          (ar::*window-command-guesses* '())
          (r:*world* (c:make-world))
          (p:*policy* (make-instance 'p:conventional-policy)))
-     ,@body))
+     (ar:enable)
+     (unwind-protect (progn ,@body)
+       (ignore-errors (ar:disable)))))
 
 ;;; ============================================================ recording
 
@@ -287,3 +294,19 @@ line for it, M-x could not find it, and a key binding had nothing to name.
   (is (null (r:run-command "respawn-session"))
       "and running it through the registry is the same call: no session file
 here, so it declines -- which is the documented answer, not an error"))
+
+(test respawn-session-refuses-while-disabled-and-installs-no-hooks
+  "A command that ran after DISABLE used to re-add the two arrival hooks.  A
+disabled extension must stay disabled, and RESPAWN-SESSION is a no-op with a
+sentence rather than a back door into its hooks."
+  (with-session
+    (setf ar::*launcher-commands* '(("foot" "foot")))
+    (is-true (ar::save-session))
+    (ar:enable)
+    (ar:disable)
+    (is-false (ar:enabled-p))
+    (let ((rules (copy-list (gethash :window-rule p:*hooks*)))
+          (opened (copy-list (gethash :window-opened p:*hooks*))))
+      (is (null (ar:respawn-session)))
+      (is (equal rules (gethash :window-rule p:*hooks*)))
+      (is (equal opened (gethash :window-opened p:*hooks*))))))

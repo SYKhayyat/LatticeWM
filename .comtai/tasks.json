@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "next_id": 28,
+  "next_id": 42,
   "tasks": [
     {
       "id": 1,
@@ -375,6 +375,231 @@
       },
       "created": "2026-12-18T22:40:53.986456667Z",
       "updated": "2026-12-18T22:40:53.986456667Z"
+    },
+    {
+      "id": 28,
+      "title": "IPC timeout can report a form not run while it is still running",
+      "note": "Audit finding 1: call-in-wm-thread-sync starts its wait at enqueue while run-with-deadline starts the form's timeout when it begins; wait is T+1 vs T. WM busy >1s lets caller return :timeout saying the form was not run while it is running/queued and can mutate later. Fix handshake/started state so timeout means never ran.",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/ipc.lisp",
+        "line": 132
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T15:28:19.042422253Z",
+      "updated": "2026-12-20T16:48:20.238279582Z"
+    },
+    {
+      "id": 29,
+      "title": "spawn changes process-wide cwd in a multithreaded process",
+      "note": "Audit finding 2: spawn wraps run-program in sb-posix:chdir and restore, but IPC, SWANK and xkb worker threads exist. Relative operations/spawns from other threads observe or race the temporary cwd. Pass directory to child or chdir child-side without global mutation.",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/verbs.lisp",
+        "line": 1308
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T15:28:19.057024614Z",
+      "updated": "2026-12-20T16:48:20.257213600Z"
+    },
+    {
+      "id": 30,
+      "title": "capture pump-until re-enters dispatch during drawing and blocks WM thread",
+      "note": "Audit finding 3: capture calls pump-until during p:cell-picture inside draw; nested dispatch-one-event can mutate model during render/manage and defer-to-render runs eagerly. Two waits up to 4s per window stall WM. Make capture async state machine or guard reentrancy and avoid blocking.",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/pixels.lisp",
+        "line": 198
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T15:28:19.069862731Z",
+      "updated": "2026-12-20T16:48:20.271071361Z"
+    },
+    {
+      "id": 31,
+      "title": "malformed saved state can leave world half-restored",
+      "note": "Audit finding 4: load-state installs world-root and cursor before restoring sections; malformed :outputs/restore-output-workspaces assoc signals after tree installed, guarded swallows, skips undo baseline, :layout-restored, mark-dirty. Validate/default all sections before mutating or guard per section.",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/state.lisp",
+        "line": 827
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T15:28:19.081841779Z",
+      "updated": "2026-12-20T16:48:20.289335551Z"
+    },
+    {
+      "id": 32,
+      "title": "extensions install hooks/wrappers at load time; gate 25 misses it",
+      "note": "Audit finding 5: thumbnails adds :preview-changed at load and never removes on disable; lattice adds draw/pointer hooks and plane-undo-wrapper at load, disable removes only :layout-restored; auto-respawn respawn-session re-adds hooks while disabled. Gate 25 snapshots hooks/wrappers after load so baseline hides it and ignores keymaps. Move install into enable/disable and take baseline before load.",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "extensions/thumbnails/thumbnails.lisp",
+        "line": 225
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T15:28:19.093078730Z",
+      "updated": "2026-12-20T16:48:20.304357940Z"
+    },
+    {
+      "id": 33,
+      "title": "extension persistence readers allow #. evaluation",
+      "note": "Audit finding 6: layout-persistence, declared-sessions, auto-respawn, command-journal call read without binding *read-eval* nil though files are untrusted; core readers bind it. Add shared safe reader used by all extension persistence.",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "extensions/layout-persistence/layout-persistence.lisp",
+        "line": 234
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T15:28:19.106648526Z",
+      "updated": "2026-12-20T16:48:20.315705786Z"
+    },
+    {
+      "id": 34,
+      "title": "layout/journal/session/macro names can escape their directory",
+      "note": "Audit finding 7: make-pathname :name accepts ../, a/b, absolute-ish names. save/load can read/write outside layouts/journals/sessions/macros dir; combined with unsafe #. reader. Validate names and centralize data-dir/file helpers.",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "extensions/layout-persistence/layout-persistence.lisp",
+        "line": 63
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T15:28:19.118482696Z",
+      "updated": "2026-12-20T16:48:20.328014303Z"
+    },
+    {
+      "id": 35,
+      "title": "CLI accepts missing or malformed option values",
+      "note": "Audit finding 8: unknown-arguments skips missing value slot; argument-value returns NIL at end, so --eval with no form exits 0, --swank-port abc disables SWANK, --log-level bogus silently interns :BOGUS. Reject missing/malformed values.",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/cli.lisp",
+        "line": 186
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T15:28:19.129777425Z",
+      "updated": "2026-12-20T16:48:20.338927957Z"
+    },
+    {
+      "id": 36,
+      "title": "duplicate defvar *menu* in window-restarts leaves second definition dead",
+      "note": "Audit finding 9: *menu* defined twice (string names then keyword names); defvar keeps first, second is dead. Remove duplicate and add duplicate-top-level-definition check.",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "extensions/window-restarts/window-restarts.lisp",
+        "line": 122
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T15:28:19.140826732Z",
+      "updated": "2026-12-20T16:48:20.352223768Z"
+    },
+    {
+      "id": 37,
+      "title": "SWANK in-wm is advisory: direct model mutations can race the WM thread",
+      "note": "SWANK's IN-WM evaluates forms on the caller thread unless it wraps them; an interactive form that mutates the world can race the WM thread. Make the interactive path run through CALL-IN-WM-THREAD-SYNC (with the timeout) or document/refuse direct mutation; add a test.",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/swank.lisp",
+        "line": 110
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T16:45:07.717827564Z",
+      "updated": "2026-12-20T16:45:07.717827564Z"
+    },
+    {
+      "id": 38,
+      "title": "request-manage reads manage-request-wanted-p before checking the WM thread",
+      "note": "request-manage evaluates manage-request-wanted-p (which reads policy/world state) before in-wm-thread-p and before marshalling, so an off-thread caller can read state while the WM thread mutates it. Check the thread first or marshal the whole decision.",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/sequence.lisp",
+        "line": 130
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T16:45:07.764434055Z",
+      "updated": "2026-12-20T16:45:07.764434055Z"
+    },
+    {
+      "id": 39,
+      "title": "temporary-state-path is pid-only, so concurrent writers in one process collide",
+      "note": "temporary-state-path builds a temp name from pid only (plus file name?), so two threads saving the same state file can write the same temp path and race the replacement. Add a unique nonce/thread id and test concurrent saves.",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/state.lisp",
+        "line": 443
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T16:45:07.798625230Z",
+      "updated": "2026-12-20T16:45:07.798625230Z"
+    },
+    {
+      "id": 40,
+      "title": "start-ipc-server sets process-wide umask around bind",
+      "note": "the socket bind is wrapped in a process-wide umask change, racing file creation in every other thread. Create with a private parent directory/chmod after bind or use a narrower primitive; test that permissions hold without touching global umask.",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/ipc.lisp",
+        "line": 500
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T16:45:07.827728071Z",
+      "updated": "2026-12-20T16:45:07.827728071Z"
+    },
+    {
+      "id": 41,
+      "title": ":abandoned interrupts a form at an arbitrary safe point and can leave model changes half-applied",
+      "note": "RUN-WITH-DEADLINE's timer interrupts a form mid-mutation; a form that changes the tree then blocks leaves half-applied state and the wire framing may be mid-sequence. Decide whether abandoning a mutating form needs a sequence-safe boundary/transaction or an explicit warning; test with a mutating form interrupted after a partial change.",
+      "state": "todo",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/ipc.lisp",
+        "line": 125
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-20T16:45:07.868723697Z",
+      "updated": "2026-12-20T16:45:07.868723697Z"
     }
-  ]
+  ],
+  "last_commit": "49bf7c741d0a51fb9b06c72111febe8eeb3148d3"
 }

@@ -130,15 +130,3 @@ key as the other two answers."
 Bind it behind whatever key you like -- a chord's second key is looked up in
 here, and river's ensure_next_key_eaten makes any key the menu does not bind
 leave the menu cleanly rather than leak into an application.")
-
-(defvar *menu*
-  (let ((map (r:make-keymap :name "restarts")))
-    (r:define-key map "r" '(:retry-broken-window))
-    (r:define-key map "u" '(:undo-for-broken-window))
-    (r:define-key map "d" '(:dismiss-broken-window))
-    map)
-  "The SLDB-shaped menu: R retry, U undo, D dismiss.
-
-Bind it behind whatever key you like -- a chord's second key is looked up in
-here, and river's ensure_next_key_eaten makes any key the menu does not bind
-leave the menu cleanly rather than leak into an application.")

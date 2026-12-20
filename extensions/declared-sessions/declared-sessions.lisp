@@ -53,20 +53,11 @@ Bound by tests; the default is computed from the data directories.")
 (defun sessions-directory ()
   "The directory manifests are read from: the override, or sessions/ under
 the first data directory that has one."
-  (or *sessions-directories*
-      (let ((dir (find-if
-                  (lambda (root)
-                    (let ((sessions (merge-pathnames "sessions/" root)))
-                      (ignore-errors
-                       (ensure-directories-exist sessions)
-                       (probe-file sessions))))
-                  (r:data-directories))))
-        (and dir (merge-pathnames "sessions/" dir)))))
+  (or *sessions-directories* (r:data-subdirectory "sessions")))
 
 (defun session-file (name)
-  "The file session NAME is declared in."
-  (let ((dir (sessions-directory)))
-    (and dir (merge-pathnames (make-pathname :name name :type "lisp") dir))))
+  "The file session NAME is declared in, or NIL if it is unsafe or nowhere."
+  (r:data-file (sessions-directory) name))
 
 (defun all-session-names ()
   "Every declared session name, sorted."
@@ -274,12 +265,7 @@ what the manifest promised."
 
 (defun read-manifest (file)
   "Read every form from FILE, or NIL if it cannot be read."
-  (ignore-errors
-   (with-open-file (in file)
-     (let ((*package* (find-package :keyword)))
-       (loop for form = (read in nil nil)
-             until (null form)
-             collect form)))))
+  (r:read-data-forms file))
 
 (defun load-session (name)
   "Build the arrangement declared in session NAME.

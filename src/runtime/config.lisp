@@ -189,6 +189,44 @@ file's business and nobody else's."
                     (when home
                       (list (merge-pathnames "extensions/" home)))))))
 
+(defun data-subdirectory (name)
+  "The first `<data-directory>/NAME/' that can be created and written, or NIL.
+
+NAME is a fixed directory name chosen by the caller (`layouts', `journals',
+...), not user input."
+  (let ((relative (make-pathname :directory (list :relative name))))
+    (dolist (root (data-directories) nil)
+      (let ((sub (merge-pathnames relative root)))
+        (when (ignore-errors
+                (ensure-directories-exist sub)
+                (probe-file sub))
+          (return sub))))))
+
+(defun valid-data-name-p (name)
+  "True when NAME is a plain file name that cannot leave its directory.
+
+A name is one path component: non-empty, not `.` or `..', and free of path
+separators, wildcard characters, control characters, and colons.  The
+extensions put user-supplied names into MAKE-PATHNAME, which otherwise accepts
+`../evil' and `a/b' as a single component and silently walks out of the data
+directory."
+  (and (stringp name)
+       (plusp (length name))
+       (not (member name '("." "..") :test #'string=))
+       (every (lambda (character)
+                (and (>= (char-code character) 32)
+                     (not (member character '(#\/ #\\ #\* #\? #\[ #\] #\:)))))
+              name)))
+
+(defun data-file (directory name)
+  "The pathname for NAME's .lisp file inside DIRECTORY, or NIL.
+
+NIL when DIRECTORY is NIL or NAME is not a valid single-component name
+(see VALID-DATA-NAME-P).  Every extension's named data file goes through
+this, so the containment rule is stated once rather than five times."
+  (when (and directory (valid-data-name-p name))
+    (merge-pathnames (make-pathname :name name :type "lisp") directory)))
+
 (defun register-data-registry ()
   "Put every existing data directory on ASDF's central registry.
 

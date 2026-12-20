@@ -54,14 +54,13 @@ A counter rather than a guess, because the only way to check that OFF means OFF
 is to be able to see that nothing was captured -- and \"nothing looks broken\" is
 not a check anybody can run.")
 
-(defvar *picture-source* #'r:capture-window
-  "Where a picture comes from: a function of a window, answering PIXELS or NIL.
+(defvar *picture-source* #'r:capture-window-async
+  "Where a picture request goes: (window callback), answering T if accepted.
 
-THE ONE SEAM.  R:CAPTURE-WINDOW needs a compositor, a toplevel list and a frame,
-so a test that wants to check the plumbing of this file cannot have any of them.
-Binding this to a stub is how that is tested; it is also where a future capture
-path would be swapped in, which is why it is a variable and not a test hook
-hiding in a comment.")
+THE ONE SEAM.  The real source asks the compositor without blocking and calls
+CALLBACK with PIXELS or NIL on the window manager thread.  A test binds this to
+a stub that calls CALLBACK immediately, which is how the queue and cache are
+checked without a compositor.")
 
 (defun enabled-p () "True while the deck is drawing pictures." *thumbnails*)
 
@@ -76,6 +75,7 @@ hiding in a comment.")
 (defun enable ()
   "Draw pictures in the deck.  Captures nothing until a deck is drawn."
   (setf *thumbnails* t)
+  (p:add-hook :preview-changed 'on-look-changed)
   (forget-pictures)
   ;; Take a fresh look at the next draw, whatever was on screen before.
   (r:mark-dirty)
@@ -83,6 +83,7 @@ hiding in a comment.")
 
 (defun disable ()
   "Stop drawing pictures, and forget the ones already taken.  Idempotent."
+  (p:remove-hook :preview-changed 'on-look-changed)
   (setf *thumbnails* nil)
   (forget-pictures)
   (r:mark-dirty)
@@ -100,11 +101,6 @@ CANVAS-BLIT is a copy."
     (list :width (r:pixels-width pixels)
           :height (r:pixels-height pixels)
           :data (r:pixels-data pixels))))
-
-(defun capture-one (window)
-  "Take a picture of WINDOW now, or answer NIL.  Counts what it attempts."
-  (incf *captures*)
-  (picture-of (funcall *picture-source* window)))
 
 (defun picture-for (node)
   "The picture to draw for NODE: the window it shows, when it shows one.
@@ -141,18 +137,25 @@ child, and a split with nothing.
           ((not (eq cached :none)) cached)
           (t
            (setf (gethash window *pictures*) :pending)
-           (unwind-protect
-                (let ((picture (capture-one window)))
-                  ;; A window that could not be captured is remembered as NIL,
-                  ;; so the deck does not ask the compositor about it on every
-                  ;; frame: the answer is "no picture" for the rest of this
-                  ;; look.
-                  (setf (gethash window *pictures*) picture)
-                  picture)
-             ;; A capture that unwound must not leave the window stuck on
-             ;; :pending for the rest of the look.
-             (when (eq (gethash window *pictures*) :pending)
-               (remhash window *pictures*)))))))))
+           (incf *captures*)
+           (let ((accepted
+                   (funcall *picture-source* window
+                            (lambda (pixels)
+                              ;; A capture that finishes after the look ended
+                              ;; or another window replaced it must not write
+                              ;; into a cache generation it does not own.
+                              (when (eq (gethash window *pictures*) :pending)
+                                (setf (gethash window *pictures*)
+                                      (picture-of pixels))
+                                (r:mark-dirty))))))
+             ;; The stub used by tests answers synchronously, so by the time
+             ;; the call returns the callback may already have filled the
+             ;; cache; the real source returns T with the entry still pending,
+             ;; and the deck draws its box until a later frame.
+             (unless accepted
+               (setf (gethash window *pictures*) nil))
+             (let ((now (gethash window *pictures*)))
+               (if (eq now :pending) nil now)))))))))
 
 ;;; ============================================================ the answers
 
@@ -218,11 +221,12 @@ keeps."
 
 ;;; ============================================================== plumbing
 
-;;; THE HOOK IS WHAT MAKES A LOOK A LOOK.  Without it the cache would be
-;;; per-session, and a deck opened at breakfast would still be showing breakfast;
-;;; with it, the pictures are as old as the look -- which is the honest age for a
-;;; copy of a window that has been changing since it was taken.
-(p:add-hook :preview-changed 'on-look-changed)
+;;; THE HOOK IS WHAT MAKES A LOOK A LOOK, and it is installed by ENABLE rather
+;;; than at load time (#165/#170): loading this module must change nothing
+;;; until somebody turns it on.  Without the hook the cache would be
+;;; per-session, and a deck opened at breakfast would still be showing
+;;; breakfast; with it, the pictures are as old as the look -- which is the
+;;; honest age for a copy of a window that has been changing since it was taken.
 
 ;;; A CONFIGURATION FILE IS READ IN LATTICEWM/USER, so the option's symbol has
 ;;; to be visible there or (setf *thumbnails* t) in an init file interns a new

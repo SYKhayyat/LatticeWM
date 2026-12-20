@@ -50,21 +50,11 @@ given and a fresh closure per call would accumulate rather than replace."
 (defun layouts-directory ()
   "Where named layouts live: the first data directory that has a layouts/
 subdirectory we can write, or NIL if there is nowhere at all."
-  (or *layouts-directory*
-      (let ((dir (find-if
-                  (lambda (root)
-                    (let ((layouts (merge-pathnames "layouts/" root)))
-                      (ignore-errors
-                       (ensure-directories-exist layouts)
-                       (probe-file layouts))))
-                  (r:data-directories))))
-        (and dir (merge-pathnames "layouts/" dir)))))
+  (or *layouts-directory* (r:data-subdirectory "layouts")))
 
 (defun layout-file (name)
-  "The file NAME's layout is kept in, or NIL with nowhere to keep it."
-  (let ((dir (layouts-directory)))
-    (and dir
-         (merge-pathnames (make-pathname :name name :type "lisp") dir))))
+  "The file NAME's layout is kept in, or NIL if it is unsafe or nowhere."
+  (r:data-file (layouts-directory) name))
 
 (defun all-layout-names ()
   "Every saved layout name, sorted."
@@ -156,6 +146,8 @@ the same thing after a reboot."
   (let ((file (layout-file name))
         (workspace (current-workspace-node)))
     (cond
+      ((not (r:valid-data-name-p name))
+       (r:notify "~s is not a safe layout name" name) nil)
       ((null file) (r:notify "nowhere to save layouts") nil)
       ((null workspace) nil)
       (t (destructuring-bind (index node) workspace
@@ -234,10 +226,7 @@ is not any mode's price."
 (defun guarded-read (file)
   "Read one form from FILE, or NIL.  A hand-edited layout file is untrusted
 input, same as the core's state file."
-  (ignore-errors
-   (with-open-file (in file)
-     (let ((*package* (find-package :keyword)))
-       (read in nil nil)))))
+  (r:read-data-form file))
 
 (defun restore-layout (name &optional (world r:*world*))
   "Put the layout called NAME back into WORLD's cursor workspace.
@@ -335,8 +324,9 @@ and the names were only ever visible at a completion prompt."
   (let ((old (layout-file name))
         (new (layout-file new-name)))
     (cond
-      ((null old) (r:notify "no layout named ~a" name) nil)
-      ((not (probe-file old)) (r:notify "no layout named ~a" name) nil)
+      ((or (null old) (not (probe-file old)))
+       (r:notify "no layout named ~a" name) nil)
+      ((null new) (r:notify "~s is not a safe layout name" new-name) nil)
       ((probe-file new) (r:notify "there is already a layout called ~a" new-name) nil)
       (t (ensure-directories-exist new)
          (rename-file old new)

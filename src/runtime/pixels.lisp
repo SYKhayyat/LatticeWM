@@ -227,6 +227,179 @@ predicate that is being handed events and never satisfied."
                (t (return))))
     (funcall predicate)))
 
+;;; ------------------------------------------------------------ async jobs
+
+(defparameter +capture-timeout-seconds+ 2
+  "How long an asynchronous capture may wait for the compositor.
+
+The same deadline the synchronous PUMP-UNTIL uses, but enforced by a timer so
+the window manager thread is free between capture events instead of sleeping
+in 5 ms slices inside a drawing routine.")
+
+(defstruct (capture-job (:constructor %make-capture-job))
+  window server display toplevel callback
+  source session frame pool buffer data size width height
+  timer
+  (state :waiting))
+
+(defvar *capture-current* nil
+  "The one capture job whose protocol requests are in flight, or NIL.
+
+One at a time keeps the cleanup order (frame, session, source) simple and
+prevents a deck of windows from opening a capture session per cell at once.
+Later requests wait in *CAPTURE-QUEUE* and start as the previous one finishes.")
+
+(defvar *capture-queue* '()
+  "Async capture jobs waiting for *CAPTURE-CURRENT* to finish, oldest first.")
+
+(defvar *sync-capture-active* nil
+  "True while the synchronous CAPTURE-TOPLEVEL path is pumping events.
+
+Used only by CAPTURE-REPORT and tests; drawing uses CAPTURE-WINDOW-ASYNC, so a
+render frame never sleeps in PUMP-UNTIL or re-enters dispatch mid-draw.")
+
+(declaim (ftype (function () t) pump-capture-queue))
+(declaim (ftype (function (t) t) start-capture-job))
+
+(defun cleanup-capture-job (job)
+  "Release every protocol object and mapping held by JOB."
+  (let ((frame (capture-job-frame job))
+        (session (capture-job-session job))
+        (source (capture-job-source job))
+        (data (capture-job-data job))
+        (size (capture-job-size job))
+        (buffer (capture-job-buffer job))
+        (pool (capture-job-pool job)))
+    (setf (capture-job-frame job) nil
+          (capture-job-session job) nil
+          (capture-job-source job) nil
+          (capture-job-data job) nil
+          (capture-job-buffer job) nil
+          (capture-job-pool job) nil)
+    (when frame (ignore-errors (wp:ext-image-copy-capture-frame-v1.destroy frame)))
+    (when session (ignore-errors (wp:ext-image-copy-capture-session-v1.destroy session)))
+    (when data (ignore-errors (sb-posix:munmap data size)))
+    (when buffer (ignore-errors (wl:wl-buffer.destroy buffer)))
+    (when pool (ignore-errors (wl:wl-shm-pool.destroy pool)))
+    (when source (ignore-errors (wp:ext-image-capture-source-v1.destroy source)))))
+
+(defun finish-capture-job (job result)
+  "Finish JOB once: clean up, call its callback with RESULT, start the next."
+  (unless (eq (capture-job-state job) :finished)
+    (setf (capture-job-state job) :finished)
+    (let ((timer (capture-job-timer job)))
+      (when timer
+        (remove-timer timer)
+        (setf (capture-job-timer job) nil)))
+    (cleanup-capture-job job)
+    (when (eq *capture-current* job)
+      (setf *capture-current* nil))
+    (let ((callback (capture-job-callback job)))
+      (when callback
+        (guarded "capture callback" (funcall callback result))))
+    (pump-capture-queue))
+  result)
+
+(defun begin-capture-frame (job)
+  "The session said its size and finished: allocate and request the frame."
+  (let* ((server (capture-job-server job))
+         (width (capture-job-width job))
+         (height (capture-job-height job)))
+    (if (and (integerp width) (integerp height)
+             (plusp width) (plusp height))
+        (multiple-value-bind (pool buffer data size)
+            (make-capture-buffer (server-shm server) width height)
+          (setf (capture-job-pool job) pool
+                (capture-job-buffer job) buffer
+                (capture-job-data job) data
+                (capture-job-size job) size)
+          (if (null buffer)
+              (finish-capture-job job nil)
+              (handler-case
+                  (let ((frame
+                          (wp:ext-image-copy-capture-session-v1.create-frame
+                           (capture-job-session job))))
+                    (setf (capture-job-frame job) frame)
+                    (on-events (frame "ext_image_copy_capture_frame_v1")
+                               (:ready
+                                (let ((pixels
+                                        (and (capture-job-data job)
+                                             (%make-pixels
+                                              :width width :height height
+                                              :data (xrgb-to-argb
+                                                     (capture-job-data job)
+                                                     width height)))))
+                                  (finish-capture-job job pixels)))
+                               (:failed (finish-capture-job job nil))
+                               (t nil))
+                    (wp:ext-image-copy-capture-frame-v1.attach-buffer frame buffer)
+                    (wp:ext-image-copy-capture-frame-v1.damage-buffer
+                     frame 0 0 width height)
+                    (wp:ext-image-copy-capture-frame-v1.capture frame))
+                (error (condition)
+                  (logmsg :debug "capture frame could not start: ~a" condition)
+                  (finish-capture-job job nil)))))
+        (finish-capture-job job nil))))
+
+(defun start-capture-job (job)
+  "Send JOB's create-source/create-session requests.  T on success."
+  (handler-case
+      (let ((server (capture-job-server job))
+            (toplevel (capture-job-toplevel job)))
+        (setf (capture-job-source job)
+              (wp:ext-foreign-toplevel-image-capture-source-manager-v1.create-source
+               (server-toplevel-capture-source-manager server)
+               (toplevel-handle toplevel)))
+        (setf (capture-job-session job)
+              (wp:ext-image-copy-capture-manager-v1.create-session
+               (server-capture-manager server)
+               (capture-job-source job) '()))
+        (on-events ((capture-job-session job) "ext_image_copy_capture_session_v1")
+                   (:buffer-size
+                    (setf (capture-job-width job) (first arguments)
+                          (capture-job-height job) (second arguments)))
+                   (:done (begin-capture-frame job))
+                   (:stopped (finish-capture-job job nil))
+                   (t nil))
+        (setf (capture-job-timer job)
+              (add-timer (list :capture-timeout job) +capture-timeout-seconds+
+                         (lambda () (finish-capture-job job nil))
+                         :repeat nil))
+        t)
+    (error (condition)
+      (logmsg :debug "capture could not start: ~a" condition)
+      nil)))
+
+(defun pump-capture-queue ()
+  "Start the next queued job when no capture is in flight."
+  (when (and (null *capture-current*) (not *sync-capture-active*))
+    (loop while (and (null *capture-current*) *capture-queue*)
+          do (let ((job (pop *capture-queue*)))
+               (setf *capture-current* job)
+               (unless (start-capture-job job)
+                 (finish-capture-job job nil))))))
+
+(defun capture-window-async (window &key (server *server*)
+                                      (display (server-display *server*))
+                                      callback)
+  "Ask for WINDOW's picture without blocking; CALLBACK gets PIXELS or NIL.
+
+Answers T when the request was accepted and queued, NIL when this compositor
+cannot capture WINDOW at all (no capture protocols, no display, no matching
+foreign toplevel).  The callback runs on the window manager thread once the
+frame arrives, fails, or the capture timer expires, and is what lets the deck
+draw without ever pumping the event loop inside a render sequence."
+  (when (and server (capture-available-p server) window display)
+    (let ((toplevel (match-toplevel server (c:window-app-id window)
+                                    (c:window-title window))))
+      (when toplevel
+        (let ((job (%make-capture-job :window window :server server
+                                      :display display :toplevel toplevel
+                                      :callback callback)))
+          (setf *capture-queue* (append *capture-queue* (list job)))
+          (pump-capture-queue)
+          t)))))
+
 (defun capture-window (window &key (server *server*) (display (server-display *server*)))
   "A PIXELS of WINDOW's contents at the moment it was asked, or NIL.
 
@@ -267,60 +440,72 @@ torn buffer, in a run that then passed because a probe clamped the assertion."
     (error 'capture-off-thread
            :thread sb-thread:*current-thread*
            :owner *wm-thread*))
+  ;; Synchronous pumping is for CAPTURE-REPORT and tests only now.  Never
+  ;; recurse into it, and never pump while a protocol sequence is active --
+  ;; nested dispatch inside a manage/render sequence is exactly the bug this
+  ;; path used to have when a deck drew inside one.
+  (when (or *sync-capture-active* w:*sequence*)
+    (return-from capture-toplevel nil))
   (let ((source nil) (session nil) (frame nil) (pool nil) (buffer nil)
         (data nil) (size 0)
         (width 0) (height 0) (ready nil) (failed nil) (done nil)
-        (result nil))
-    (unwind-protect
-         (progn
-           (setf source
-                 (wp:ext-foreign-toplevel-image-capture-source-manager-v1.create-source
-                  (server-toplevel-capture-source-manager server)
-                  (toplevel-handle toplevel)))
-           ;; THE OPTIONS ARGUMENT IS A BITFIELD, so wayflan wants a *list* of
-           ;; keywords and not the integer 0: `no options' is ().  The one bit
-           ;; is :PAINT-CURSORS, which a thumbnail does not want -- the deck
-           ;; draws the window, not whatever pointer happened to be over it.
-           (setf session (wp:ext-image-copy-capture-manager-v1.create-session
-                          (server-capture-manager server) source '()))
-           ;; THE SIZE COMES FROM THE COMPOSITOR, not from the window's own
-           ;; rectangle: the copy is of what is on screen, and a window that is
-           ;; partly off an output still captures at its full size.
-           (on-events (session "ext_image_copy_capture_session_v1")
-                      (:buffer-size (setf width (first arguments)
-                                          height (second arguments)))
-                      (:done (setf done t))
-                      (:stopped (setf failed t))
-                      (t nil))
-           (pump-until display (lambda () (or done failed)))
-           (when (and done (plusp width) (plusp height))
-             (multiple-value-setq (pool buffer data size)
-               (make-capture-buffer (server-shm server) width height))
-             (when buffer
-               (setf frame (wp:ext-image-copy-capture-session-v1.create-frame
-                            session))
-               (on-events (frame "ext_image_copy_capture_frame_v1")
-                          (:ready (setf ready t))
-                          (:failed (setf failed t))
-                          (t nil))
-               (wp:ext-image-copy-capture-frame-v1.attach-buffer frame buffer)
-               (wp:ext-image-copy-capture-frame-v1.damage-buffer
-                frame 0 0 width height)
-               (wp:ext-image-copy-capture-frame-v1.capture frame)
-               (pump-until display (lambda () (or ready failed)))
-               (when (and ready data)
-                 (setf result (%make-pixels :width width :height height
-                                            :data (xrgb-to-argb data width height)))
-                 (setf data nil))))
-           result)
-      ;; The order that matters: the frame before the session that owns it, the
-      ;; session before the source it was made from.
-      (when frame (ignore-errors (wp:ext-image-copy-capture-frame-v1.destroy frame)))
-      (when session (ignore-errors (wp:ext-image-copy-capture-session-v1.destroy session)))
-      (when data (ignore-errors (sb-posix:munmap data size)))
-      (when buffer (ignore-errors (wl:wl-buffer.destroy buffer)))
-      (when pool (ignore-errors (wl:wl-shm-pool.destroy pool)))
-      (when source (ignore-errors (wp:ext-image-capture-source-v1.destroy source))))))
+        (result nil)
+        (*sync-capture-active* t))
+    (let ((captured
+            (unwind-protect
+                 (progn
+                   (setf source
+                         (wp:ext-foreign-toplevel-image-capture-source-manager-v1.create-source
+                          (server-toplevel-capture-source-manager server)
+                          (toplevel-handle toplevel)))
+                   ;; THE OPTIONS ARGUMENT IS A BITFIELD, so wayflan wants a *list* of
+                   ;; keywords and not the integer 0: `no options' is ().  The one bit
+                   ;; is :PAINT-CURSORS, which a thumbnail does not want -- the deck
+                   ;; draws the window, not whatever pointer happened to be over it.
+                   (setf session (wp:ext-image-copy-capture-manager-v1.create-session
+                                  (server-capture-manager server) source '()))
+                   ;; THE SIZE COMES FROM THE COMPOSITOR, not from the window's own
+                   ;; rectangle: the copy is of what is on screen, and a window that is
+                   ;; partly off an output still captures at its full size.
+                   (on-events (session "ext_image_copy_capture_session_v1")
+                              (:buffer-size (setf width (first arguments)
+                                                  height (second arguments)))
+                              (:done (setf done t))
+                              (:stopped (setf failed t))
+                              (t nil))
+                   (pump-until display (lambda () (or done failed)))
+                   (when (and done (plusp width) (plusp height))
+                     (multiple-value-setq (pool buffer data size)
+                       (make-capture-buffer (server-shm server) width height))
+                     (when buffer
+                       (setf frame (wp:ext-image-copy-capture-session-v1.create-frame
+                                    session))
+                       (on-events (frame "ext_image_copy_capture_frame_v1")
+                                  (:ready (setf ready t))
+                                  (:failed (setf failed t))
+                                  (t nil))
+                       (wp:ext-image-copy-capture-frame-v1.attach-buffer frame buffer)
+                       (wp:ext-image-copy-capture-frame-v1.damage-buffer
+                        frame 0 0 width height)
+                       (wp:ext-image-copy-capture-frame-v1.capture frame)
+                       (pump-until display (lambda () (or ready failed)))
+                       (when (and ready data)
+                         (setf result (%make-pixels :width width :height height
+                                                    :data (xrgb-to-argb data width height)))
+                         (setf data nil))))
+                   result)
+              ;; The order that matters: the frame before the session that owns it, the
+              ;; session before the source it was made from.
+              (when frame (ignore-errors (wp:ext-image-copy-capture-frame-v1.destroy frame)))
+              (when session (ignore-errors (wp:ext-image-copy-capture-session-v1.destroy session)))
+              (when data (ignore-errors (sb-posix:munmap data size)))
+              (when buffer (ignore-errors (wl:wl-buffer.destroy buffer)))
+              (when pool (ignore-errors (wl:wl-shm-pool.destroy pool)))
+              (when source (ignore-errors (wp:ext-image-capture-source-v1.destroy source))))))
+      ;; Start anything queued while this capture was pumping, but answer with
+      ;; this capture's pixels rather than with PUSH-CAPTURE-QUEUE's NIL.
+      (pump-capture-queue)
+      captured)))
 
 (defun make-capture-buffer (shm width height)
   "An XRGB8888 wl_buffer of WIDTH x HEIGHT, its pool, its bytes and its size.
