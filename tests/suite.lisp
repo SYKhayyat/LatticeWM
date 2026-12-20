@@ -300,18 +300,34 @@ The failure being injected is the one an atomic save is built to survive: the
 temporary exists to make a write all-or-nothing, so a test of the surviving
 half has to stop the temporary from being created at all.  Returns the
 pathname that must be handed to UNBLOCK-THE-REPLACEMENT."
-  (let* ((temporary (r:temporary-state-path file))
-         ;; The namestring plus a slash, because ENSURE-DIRECTORY-PATHNAME
-         ;; would re-escape the dot SBCL escapes in the temporary's type.
-         (blocked (pathname (concatenate 'string (namestring temporary) "/"))))
-    (ensure-directories-exist blocked)
+  ;; Temporary names now carry a process-wide sequence as well as the pid, so
+  ;; blocking one name is not enough: block the next range of names this
+  ;; process could choose before the save under test runs.
+  (let* ((start (bt:with-lock-held (r::*temporary-file-lock*)
+                  r::*temporary-file-sequence*))
+         (blocked (loop for sequence from (1+ start) below (+ start 33)
+                        collect (let ((temporary
+                                        (make-pathname
+                                         :type (format nil "tmp.~d.~d"
+                                                       (sb-posix:getpid)
+                                                       sequence)
+                                         :defaults file)))
+                                  ;; The namestring plus a slash, because
+                                  ;; ENSURE-DIRECTORY-PATHNAME would re-escape
+                                  ;; the dot SBCL escapes in the type.
+                                  (pathname (concatenate 'string
+                                                         (namestring temporary)
+                                                         "/"))))))
+    (dolist (temporary blocked)
+      (ensure-directories-exist temporary))
     blocked))
 
 (defun unblock-the-replacement (temporary)
   "Undo BLOCK-THE-REPLACEMENT.  Safe to call twice, and from an unwind."
-  (ignore-errors
-    (uiop:delete-directory-tree temporary :validate t
-                                :if-does-not-exist :ignore)))
+  (dolist (temporary (if (listp temporary) temporary (list temporary)))
+    (ignore-errors
+      (uiop:delete-directory-tree temporary :validate t
+                                  :if-does-not-exist :ignore))))
 
 (defun wait-until (predicate &key (timeout 30))
   "Poll PREDICATE until it returns true, or TIMEOUT seconds elapse.

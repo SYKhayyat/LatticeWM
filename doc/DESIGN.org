@@ -1900,6 +1900,35 @@ undo them./
   completes to its baseline, restore hook and dirty mark.
 - *The command line rejects values it cannot honour*, before taking any action.
 
+*** D25 — The boundary answers stay honest
+:PROPERTIES:
+:CUSTOM_ID: d25
+:END:
+
+/Follow-ups #27 and #37–#41, recorded with D24 so the contracts at the same edges
+are not weakened by a later change./
+
+- *Fullscreen exit restores geometry explicitly.*  River says a window's
+  position and dimensions are undefined after ~exit_fullscreen~ until the
+  manager sends ~propose_dimensions~ and ~set_position~, and it ignores borders
+  and clip boxes while fullscreen.  The emitter forgets those cached properties
+  on exit, and window-management state is emitted before the layout in the
+  manage sequence so the requests go out together.
+- *An interactive form waits and reports.*  ~IN-WM~ runs through the same
+  timeout handshake as the control socket and returns the form's value or
+  signals its failure; it is not fire-and-forget.  Off-thread callers leave
+  server-state decisions (like the manage debounce) to the window manager
+  thread.
+- *Temporaries and sockets get their privacy locally.*  Replacement files carry
+  a per-process sequence as well as the pid, so two threads in one process do
+  not share a temporary.  The control socket is bound inside a fresh private
+  directory, chmodded there, and renamed into place, so no process-wide umask
+  has to change.
+- *An abandoned form is not a transaction.*  Arbitrary Lisp cannot be rolled
+  back safely; the answer says the interruption may have left only part of the
+  change, points at ~undo~, and ~after-command~ still records the layout step
+  and reconciles the screen.
+
 ** Questions still to settle before coding
 :PROPERTIES:
 :CUSTOM_ID: open

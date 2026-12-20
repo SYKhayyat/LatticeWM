@@ -2215,12 +2215,32 @@ a cell of ~d window~:p"
               ;; Fullscreen and minimize are window-management state, so a
               ;; command that sent its own requests worked from a key binding
               ;; and failed from a REPL.  These run from a REPL.
-              (verb "toggle-fullscreen")
-              (check (c:window-fullscreen-p (focused-window))
-                     "toggle-fullscreen reaches river from outside a sequence")
-              (verb "toggle-fullscreen")
-              (check (not (c:window-fullscreen-p (focused-window)))
-                     "and back again")
+              (let* ((window (focused-window))
+                     (before-rect (c:window-rect window))
+                     (before-sent (length *emitted*)))
+                (verb "toggle-fullscreen")
+                (check (c:window-fullscreen-p (focused-window))
+                       "toggle-fullscreen reaches river from outside a sequence")
+                (verb "toggle-fullscreen")
+                (check (not (c:window-fullscreen-p (focused-window)))
+                       "and back again")
+                (check (settle) "leaving fullscreen settles")
+                (let ((fresh (subseq *emitted* 0
+                                     (max 0 (- (length *emitted*) before-sent)))))
+                  ;; EXIT_FULLSCREEN makes position and dimensions undefined
+                  ;; until the manager sends them again (#27).  The diff cache
+                  ;; used to suppress all three because the values matched
+                  ;; before fullscreen, leaving river's chosen geometry in
+                  ;; place.
+                  (check (member "WINDOW-EXIT-FULLSCREEN" fresh :test #'string=)
+                         "exit_fullscreen went out")
+                  (check (member "WINDOW-PROPOSE-DIMENSIONS" fresh :test #'string=)
+                         "propose_dimensions went out after fullscreen")
+                  (check (member "NODE-SET-POSITION" fresh :test #'string=)
+                         "set_position went out after fullscreen"))
+                (check (and before-rect (c:window-rect window)
+                            (c:rect-equal before-rect (c:window-rect window)))
+                       "and the window's model rectangle is back where it was"))
               (let ((window (focused-window)))
                 (verb "minimize")
                 (check (c:window-minimized-p window) "minimize takes a window off the screen")

@@ -59,6 +59,11 @@ Called when a window goes away, and when we deliberately want the next
 relayout to re-send everything — after a hot reconnect, say."
   (remhash window (server-emitted *server*)))
 
+(defun forget-emitted-property (window property)
+  "Forget that PROPERTY was sent for WINDOW, so the next emit sends it again."
+  (let ((properties (gethash window (server-emitted *server*))))
+    (when properties (remhash property properties))))
+
 ;;; ------------------------------------------------------------ the layout
 
 (defun output-contents (policy)
@@ -308,25 +313,39 @@ that turns into.  Diffed, so the common case sends nothing."
         ;; draws no borders while fullscreen, so there is no relayout either
         ;; way.
         (when-changed (window :fullscreen (c:window-fullscreen-p window))
-          (best-effort "fullscreen"
-            (if (c:window-fullscreen-p window)
-                ;; THE WINDOW'S OUTPUT, NOT THE CURSOR'S.  This read
-                ;; CURRENT-OUTPUT, which is the output the *cursor* is on, so
-                ;; fullscreening a window on the second monitor while the
-                ;; cursor was on the first put it fullscreen on the first.
-                ;; OUTPUT-OF-WINDOW exists, is exported, and was called by
-                ;; nothing -- which is how a bug this visible survived: the
-                ;; right answer was written, published, and never reached.
-                ;;
-                ;; CURRENT-OUTPUT remains the fallback for a window whose rect
-                ;; overlaps no output at all, which is what a window that has
-                ;; never been placed looks like.
+          (if (c:window-fullscreen-p window)
+              ;; THE WINDOW'S OUTPUT, NOT THE CURSOR'S.  This read
+              ;; CURRENT-OUTPUT, which is the output the *cursor* is on, so
+              ;; fullscreening a window on the second monitor while the
+              ;; cursor was on the first put it fullscreen on the first.
+              ;; OUTPUT-OF-WINDOW exists, is exported, and was called by
+              ;; nothing -- which is how a bug this visible survived: the
+              ;; right answer was written, published, and never reached.
+              ;;
+              ;; CURRENT-OUTPUT remains the fallback for a window whose rect
+              ;; overlaps no output at all, which is what a window that has
+              ;; never been placed looks like.
+              (best-effort "fullscreen"
                 (let ((output (or (output-of-window window) (current-output))))
                   (when (and output (c:output-proxy output))
                     (w:window-fullscreen proxy (c:output-proxy output))
-                    (w:window-inform-fullscreen proxy)))
-                (progn (w:window-exit-fullscreen proxy)
-                       (w:window-inform-not-fullscreen proxy)))))))))
+                    (w:window-inform-fullscreen proxy))))
+              (progn
+                (best-effort "fullscreen"
+                  (w:window-exit-fullscreen proxy)
+                  (w:window-inform-not-fullscreen proxy))
+                ;; RIVER SAYS POSITION AND DIMENSIONS ARE UNDEFINED AFTER
+                ;; EXIT_FULLSCREEN until the manager proposes and positions
+                ;; the window.  While fullscreen, our normal emit still ran
+                ;; and left the diff table holding pre-fullscreen values, so
+                ;; on exit every same-value comparison skipped the
+                ;; requests and the window stayed at whatever geometry the
+                ;; compositor chose (#27).  Forget those properties so the
+                ;; relayout and dimension work now running in this same manage
+                ;; sequence send them again.  Borders and clip were ignored
+                ;; while fullscreen too, so they are resent as well.
+                (dolist (property '(:dimensions :position :borders :clip))
+                  (forget-emitted-property window property)))))))))
 
 (defun close-window-later (window)
   "Ask river to close WINDOW at the next manage sequence.

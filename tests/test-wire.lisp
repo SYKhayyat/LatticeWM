@@ -60,3 +60,30 @@ inside BEST-EFFORT, the way a compositor that cannot place the window would."
     (r::emit-dimension-work)
     (is (equal (list w::+int32-max+ 10) (r::emitted window :dimensions))
         "what the emitter recorded sending is the clamped size")))
+
+(test exiting-fullscreen-forgets-the-properties-river-ignored
+  "EXIT_FULLSCREEN leaves position and dimensions undefined until the manager
+sends propose_dimensions and set_position again, and borders and clip boxes
+were ignored while fullscreen.  The diff table still held their pre-fullscreen
+values, so on the way out every same-value check skipped the requests and the
+window stayed with whatever geometry the compositor had (#27).  Emitting the
+exit must clear those four cached facts so the relayout and dimension drain in
+the same manage sequence send them again."
+  (let* ((server (make-instance 'r::server))
+         (r:*server* server)
+         (p:*log-level* nil)
+         (window (win "was-fullscreen")))
+    (setf (c:window-proxy window) :sentinel
+          (c:window-fullscreen-p window) nil)
+    (setf (gethash window (r::server-windows server)) window)
+    ;; The state just before exit_fullscreen is sent: fullscreen was true and
+    ;; every normal property had been emitted at least once.
+    (setf (r::emitted window :fullscreen) t)
+    (dolist (property '(:dimensions :position :borders :clip))
+      (setf (r::emitted window property) :old))
+    (r::emit-window-management-state)
+    (is (null (r::emitted window :fullscreen))
+        "the exit itself was recorded")
+    (dolist (property '(:dimensions :position :borders :clip))
+      (is (eq :none (r::emitted window property))
+          "~a is forgotten so the next emit sends it again" property))))

@@ -111,6 +111,60 @@ be the bug again with extra steps.  The check is the directory, not the name."
     (is (equal (uiop:pathname-directory-pathname path)
                (uiop:pathname-directory-pathname (r::temporary-state-path path))))))
 
+(test temporary-state-paths-are-unique-within-a-process
+  "A pid-only temporary name let two threads saving the same file through each
+other's temporary (#39).  Two calls in one process are already two different
+files, while both stay in the target's directory for the atomic rename."
+  (with-state-file (path)
+    (let ((first (r:temporary-state-path path))
+          (second (r:temporary-state-path path)))
+      (is (not (equal first second))
+          "two calls give two names: ~a and ~a" first second)
+      (is (equal (uiop:pathname-directory-pathname path)
+                 (uiop:pathname-directory-pathname first))
+          "and both remain siblings of the target")
+      (is (not (equal (file-namestring first) (file-namestring second)))))))
+
+(test concurrent-replacements-use-distinct-temporaries
+  "Four threads replacing one file at once must each write their own temporary.
+With a shared temporary they overwrite and rename each other's bytes; the final
+file can be a mix or a writer can lose its temporary mid-save.  Every write
+here is a complete payload, so the final file must be exactly one of them."
+  (with-state-file (path)
+    (let* ((count 4)
+           (go (bt:make-semaphore))
+           (errors '())
+           (error-lock (bt:make-lock "state-test-errors"))
+           (payloads (loop for i below count
+                           collect (format nil "writer-~d ~a~%"
+                                           i
+                                           (make-string 128
+                                                        :initial-element
+                                                        (code-char (+ 65 i))))))
+           (threads (loop for payload in payloads
+                          collect (let ((payload payload))
+                                    (bt:make-thread
+                                     (lambda ()
+                                       (bt:wait-on-semaphore go)
+                                       (handler-case
+                                           (dotimes (n 8)
+                                             (r::call-with-replacement-file
+                                              path
+                                              (lambda (out)
+                                                (write-string payload out)
+                                                (finish-output out)
+                                                (sleep 0.001))))
+                                         (error (condition)
+                                           (bt:with-lock-held (error-lock)
+                                             (push condition errors))))))))))
+      (dotimes (i count) (bt:signal-semaphore go))
+      (dolist (thread threads) (bt:join-thread thread))
+      (is (null errors) "no writer failed: ~s" errors)
+      (is (member (read-text path) payloads :test #'equal)
+          "the file is one complete payload, not a mixture")
+      (is (equal '("state.lisp") (directory-files path))
+          "and no temporary was left behind"))))
+
 (test save-state-round-trips-and-leaves-no-temporary
   "The ordinary path, after the rewrite: one file, no debris, still readable."
   (with-state-file (path)

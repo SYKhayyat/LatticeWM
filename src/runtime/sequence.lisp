@@ -127,13 +127,15 @@ FAILING TOWARDS ASKING AGAIN.  The SETF is inside the BEST-EFFORT and after
 the request, so a send that signals leaves the flag alone and the next caller
 tries again.  The other direction — a flag stuck true — is a window manager
 that has gone deaf, and no log line would say so."
-  (cond
-    ((not (manage-request-wanted-p)) nil)
-    ((in-wm-thread-p)
-     (best-effort "manage_dirty"
-       (w:wm-manage-dirty (server-manager *server*))
-       (setf (server-manage-requested *server*) t)))
-    (t (call-in-wm-thread #'request-manage))))
+  (if (in-wm-thread-p)
+      (when (manage-request-wanted-p)
+        (best-effort "manage_dirty"
+          (w:wm-manage-dirty (server-manager *server*))
+          (setf (server-manage-requested *server*) t)))
+      ;; An off-thread caller must not even read the debounce flag here: the
+      ;; decision belongs on the thread that owns the server state, so queue
+      ;; the whole check (#38).
+      (call-in-wm-thread #'request-manage)))
 
 (defun defer-to-manage (thunk)
   "Run THUNK inside a manage sequence: now if we are in one, at the next if not.
@@ -329,10 +331,15 @@ ask comes from."
     (announce-new-outputs)
     (place-unplaced-windows)
     (drain-manage-work)
+    ;; RECONCILE WINDOW MANAGEMENT BEFORE THE LAYOUT.  exit_fullscreen leaves
+    ;; the window's position and dimensions undefined until the manager sends
+    ;; propose_dimensions and set_position; emitting management state first
+    ;; lets the relayout below send the position (and clear its diff) and the
+    ;; dimension drain send the size in the same manage sequence (#27).
+    (emit-window-management-state)
     (when (server-dirty *server*)
       (setf (server-dirty *server*) nil)
       (relayout))
-    (emit-window-management-state)
     (emit-pending-closes)
     (emit-dimension-work)
     (apply-keyboard-focus)

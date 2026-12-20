@@ -283,12 +283,34 @@ theirs and not the window manager's, what the budget was, and that the window
 manager is answering again — because the session was wedged by definition a
 moment ago, and the difference between `stuck' and `gone' is most of what the
 line is for.  The fourth is a warning, not a comfort: the form was interrupted
-where it stood, so whatever it had already done is still done."
+where it stood, so whatever it had already done is still done -- possibly only
+part of what it meant to do.  An abandoned form is not rolled back (#41);
+undo is offered where the change is a layout step."
   (format nil "the form ran for ~a seconds and was abandoned -- it was ~@
                interrupted where it stood, so whatever it had already done is~@
-               still done.  The window manager is answering again.  Raise ~a ~@
-               for a form that legitimately needs longer."
+               still done (and possibly only part of it).  Run undo if it ~@
+               changed the layout.  The window manager is answering again.  ~@
+               Raise ~a for a form that legitimately needs longer."
           *ipc-timeout-seconds* :*ipc-timeout-seconds*))
+
+(defun call-in-wm-thread-or-error (thunk)
+  "Run THUNK in the window manager thread and return its value.
+
+CALL-IN-WM-THREAD-SYNC with its status turned into an answer for an
+interactive caller: :ERROR re-signals the condition, while :ABANDONED and
+:TIMEOUT signal an error describing the deadline.  Used by the IN-WM macro so a
+REPL waits for the form and sees its result instead of racing on (#37)."
+  (multiple-value-bind (result status)
+      (call-in-wm-thread-sync thunk)
+    (ecase status
+      (:ok result)
+      (:error (error result))
+      (:abandoned (error "~a" (ipc-abandoned-message)))
+      (:timeout
+       (error "the window manager did not answer within ~a seconds, so ~
+               the form was not run and will not be run later.  The window ~
+               manager thread is stuck somewhere that is not your form"
+              *ipc-timeout-seconds*)))))
 
 ;;;; ---------------------------------------------------------- what is evaluated
 
@@ -506,6 +528,34 @@ socket and the slot it never took."
              (logmsg :warn "control socket: could not start a connection thread: ~a"
                      condition))))))))
 
+(defun bind-ipc-socket (socket path)
+  "Bind SOCKET at PATH with mode 0600 without touching the process umask.
+
+bind(2) creates a Unix socket node using the process-wide umask and accepts no
+mode argument.  Changing that umask races every other thread creating a file,
+so the socket is created inside a fresh 0700 directory in the same parent
+directory (same filesystem), chmodded to 0600 there, and renamed into place.
+The rename is atomic and keeps the mode; the private directory is removed on
+the way out (#40)."
+  (ensure-directories-exist path)
+  (ignore-errors (delete-file path))
+  (let* ((target (namestring path))
+         (directory (let ((directory (directory-namestring path)))
+                      (if (string= directory "") "./" directory)))
+         (temp-directory (sb-posix:mkdtemp
+                          (format nil "~alatticewm-ipc-XXXXXX" directory)))
+         (temp-socket (format nil "~a/s" temp-directory)))
+    (unwind-protect
+         (progn
+           ;; mkdtemp creates 0700, and chmod makes that explicit even if a
+           ;; future implementation changes its default.
+           (ignore-errors (sb-posix:chmod temp-directory #o700))
+           (sb-bsd-sockets:socket-bind socket temp-socket)
+           (ignore-errors (sb-posix:chmod temp-socket #o600))
+           (sb-posix:rename temp-socket target))
+      (ignore-errors (delete-file temp-socket))
+      (ignore-errors (sb-posix:rmdir temp-directory)))))
+
 (defun start-ipc-server ()
   "Open the control socket and start accepting on it.  Never signals.
 
@@ -517,19 +567,7 @@ there can only be one of us on it."
       (handler-case
           (let ((socket (make-instance 'sb-bsd-sockets:local-socket
                                        :type :stream)))
-            (ignore-errors (delete-file path))
-            (ensure-directories-exist path)
-            ;; Restrict the mode BEFORE the bind, not only after.  A chmod after
-            ;; SOCKET-BIND leaves a window in which the node sits at whatever the
-            ;; umask allowed, and under a loose umask -- or the /tmp fallback --
-            ;; a local user can connect in that window and reach an eval socket.
-            ;; Binding under a 0177 umask makes the node 0600 from the instant it
-            ;; exists; the chmod below then stays as a second guarantee.
-            (let ((old-umask (sb-posix:umask #o177)))
-              (unwind-protect
-                   (sb-bsd-sockets:socket-bind socket (namestring path))
-                (sb-posix:umask old-umask)))
-            (ignore-errors (sb-posix:chmod (namestring path) #o600))
+            (bind-ipc-socket socket path)
             (sb-bsd-sockets:socket-listen socket 8)
             (setf *ipc-listener* socket
                   *ipc-path* path

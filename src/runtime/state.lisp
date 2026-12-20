@@ -448,14 +448,21 @@ problem, which is what makes it worth a paragraph."
 ;;; the disk before the bytes it points at, and a power cut leaves the *name* of
 ;;; a file whose contents are a hole.
 
-(defun temporary-state-path (path)
-  "PATH with a temporary suffix, in the same directory.
+(defvar *temporary-file-lock* (bt:make-lock "latticewm-temporary-file"))
+(defvar *temporary-file-sequence* 0
+  "The next number for a temporary replacement file in this process.")
 
-Same directory because RENAME is only atomic within a filesystem.  The pid is in
-the name so two window managers -- which a --socket argument makes possible --
-do not write through each other's temporary."
-  (make-pathname :type (format nil "tmp.~d" (sb-posix:getpid))
-                 :defaults path))
+(defun temporary-state-path (path)
+  "PATH with a unique temporary suffix, in the same directory.
+
+Same directory because RENAME is only atomic within a filesystem.  The pid
+keeps two window managers apart and the sequence keeps two writers in this
+process apart: a pid-only name let two threads saving the same file through
+each other's temporary (#39)."
+  (let ((sequence (bt:with-lock-held (*temporary-file-lock*)
+                    (incf *temporary-file-sequence*))))
+    (make-pathname :type (format nil "tmp.~d.~d" (sb-posix:getpid) sequence)
+                   :defaults path)))
 
 (defun sync-file (stream)
   "Push STREAM's bytes to the disk, not merely to the kernel."

@@ -351,7 +351,7 @@
     {
       "id": 26,
       "title": "FILE: #158 pane draws black on bare metal (repro with --log-level debug + rects)",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src/runtime/emit.lisp"
@@ -360,12 +360,12 @@
         "kind": "manual"
       },
       "created": "2026-12-18T22:40:53.970825919Z",
-      "updated": "2026-12-18T22:40:53.970825919Z"
+      "updated": "2026-12-20T17:20:17.688075243Z"
     },
     {
       "id": 27,
       "title": "FILE: #158 fullscreen leaves other panes as lines that take focus (repro on bare metal)",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src/runtime/emit.lisp"
@@ -374,7 +374,7 @@
         "kind": "manual"
       },
       "created": "2026-12-18T22:40:53.986456667Z",
-      "updated": "2026-12-18T22:40:53.986456667Z"
+      "updated": "2026-12-20T17:20:17.710046013Z"
     },
     {
       "id": 28,
@@ -524,7 +524,7 @@
       "id": 37,
       "title": "SWANK in-wm is advisory: direct model mutations can race the WM thread",
       "note": "SWANK's IN-WM evaluates forms on the caller thread unless it wraps them; an interactive form that mutates the world can race the WM thread. Make the interactive path run through CALL-IN-WM-THREAD-SYNC (with the timeout) or document/refuse direct mutation; add a test.",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src/runtime/swank.lisp",
@@ -534,13 +534,13 @@
         "kind": "manual"
       },
       "created": "2026-12-20T16:45:07.717827564Z",
-      "updated": "2026-12-20T16:45:07.717827564Z"
+      "updated": "2026-12-20T17:20:17.733736103Z"
     },
     {
       "id": 38,
       "title": "request-manage reads manage-request-wanted-p before checking the WM thread",
       "note": "request-manage evaluates manage-request-wanted-p (which reads policy/world state) before in-wm-thread-p and before marshalling, so an off-thread caller can read state while the WM thread mutates it. Check the thread first or marshal the whole decision.",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src/runtime/sequence.lisp",
@@ -550,13 +550,13 @@
         "kind": "manual"
       },
       "created": "2026-12-20T16:45:07.764434055Z",
-      "updated": "2026-12-20T16:45:07.764434055Z"
+      "updated": "2026-12-20T17:20:17.755005667Z"
     },
     {
       "id": 39,
       "title": "temporary-state-path is pid-only, so concurrent writers in one process collide",
       "note": "temporary-state-path builds a temp name from pid only (plus file name?), so two threads saving the same state file can write the same temp path and race the replacement. Add a unique nonce/thread id and test concurrent saves.",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src/runtime/state.lisp",
@@ -566,13 +566,13 @@
         "kind": "manual"
       },
       "created": "2026-12-20T16:45:07.798625230Z",
-      "updated": "2026-12-20T16:45:07.798625230Z"
+      "updated": "2026-12-20T17:20:17.776680981Z"
     },
     {
       "id": 40,
       "title": "start-ipc-server sets process-wide umask around bind",
       "note": "the socket bind is wrapped in a process-wide umask change, racing file creation in every other thread. Create with a private parent directory/chmod after bind or use a narrower primitive; test that permissions hold without touching global umask.",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src/runtime/ipc.lisp",
@@ -582,13 +582,13 @@
         "kind": "manual"
       },
       "created": "2026-12-20T16:45:07.827728071Z",
-      "updated": "2026-12-20T16:45:07.827728071Z"
+      "updated": "2026-12-20T17:20:17.812852156Z"
     },
     {
       "id": 41,
       "title": ":abandoned interrupts a form at an arbitrary safe point and can leave model changes half-applied",
       "note": "RUN-WITH-DEADLINE's timer interrupts a form mid-mutation; a form that changes the tree then blocks leaves half-applied state and the wire framing may be mid-sequence. Decide whether abandoning a mutating form needs a sequence-safe boundary/transaction or an explicit warning; test with a mutating form interrupted after a partial change.",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "location": {
         "file": "src/runtime/ipc.lisp",
@@ -598,8 +598,8 @@
         "kind": "manual"
       },
       "created": "2026-12-20T16:45:07.868723697Z",
-      "updated": "2026-12-20T16:45:07.868723697Z"
+      "updated": "2026-12-20T17:20:17.886869209Z"
     }
   ],
-  "last_commit": "49bf7c741d0a51fb9b06c72111febe8eeb3148d3"
+  "last_commit": "b0d2ccd9b45140734b0e464659e0d0c7f40b014a"
 }

@@ -121,8 +121,15 @@ the reason a REPL cannot simply call protocol functions directly."
   t)
 
 (defmacro in-wm (&body body)
-  "Run BODY in the window manager thread.  For use from a SWANK REPL."
-  `(call-in-wm-thread (lambda () ,@body)))
+  "Run BODY in the window manager thread and return its value.
+
+For use from a SWANK REPL and from extension code that may run on either
+thread.  Unlike CALL-IN-WM-THREAD, this waits for the result and propagates a
+failure: an interactive `(in-wm (relayout))' must show its answer or its
+condition, and a caller must not race the window manager thread while the form
+is still running (#37).  Called on the window manager thread itself, BODY runs
+where it stands."
+  `(call-in-wm-thread-or-error (lambda () ,@body)))
 
 (defun drain-wm-queue ()
   "Run everything other threads have queued for us."

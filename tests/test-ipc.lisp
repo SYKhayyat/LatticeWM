@@ -212,6 +212,76 @@ window manager thread takes everything under the lock and runs it outside."
     (dolist (thunk thunks) (funcall thunk))
     thunks))
 
+(test in-wm-waits-for-the-window-manager-and-returns-its-value
+  "IN-WM used to queue the form and return T at once, so a SWANK use could read
+state while the form was still running and never saw its result or its error
+(#37).  It now runs synchronously through the same deadline path as the control
+socket and signals failures to the caller."
+  (with-fake-wm-thread ()
+    (is (eq r::*wm-thread* (r:in-wm sb-thread:*current-thread*))
+        "the body ran on the window manager thread")
+    (is (= 3 (r:in-wm (+ 1 2)))
+        "and the caller got the value")
+    (signals error (r:in-wm (error "boom")))))
+
+(test an-off-thread-request-manage-leaves-the-decision-for-the-wm-thread
+  "REQUEST-MANAGE read MANAGE-REQUEST-WANTED-P before checking the thread, so
+an off-thread caller could observe server state the window manager thread was
+changing and could skip queueing based on that racy read (#38).  The whole
+decision now runs on the window manager thread."
+  (with-fake-wm-thread (:drain nil)
+    (let ((r:*server* (make-instance 'r::server))
+          (r::*wm-thread-queue* '())
+          (p:*log-level* nil))
+      (setf (r::server-manager r:*server*) :not-a-proxy
+            (r::server-manage-requested r:*server*) t)
+      (r:request-manage)
+      (is (= 1 (length r::*wm-thread-queue*))
+          "queued without reading the debounce flag off-thread")
+      ;; Run the queued decision as the window manager thread would: there is
+      ;; no send because the flag says one is already outstanding.
+      (let ((r::*wm-thread* nil))
+        (run-queued-thunks))
+      (is (eql t (r::server-manage-requested r:*server*))
+          "and the queued check made no request"))))
+
+(test the-control-socket-is-private-and-binding-touches-no-process-umask
+  "The socket must be mode 0600 from the instant it exists, without changing
+the process-wide umask around bind (#40).  A wrapper on socket-bind records the
+umask in force while bind runs, which a process-wide change cannot hide."
+  (let* ((directory (fresh-temporary-directory "lw-ipc-mode"))
+         (path (merge-pathnames "control.sock" directory))
+         (r::*ipc-socket* path)
+         (r::*ipc-connections* 0)
+         (original (symbol-function 'sb-bsd-sockets:socket-bind))
+         (seen-umask nil)
+         (old-umask (sb-posix:umask #o022)))
+    (unwind-protect
+         (progn
+           (setf (symbol-function 'sb-bsd-sockets:socket-bind)
+                 (lambda (&rest arguments)
+                   (let ((current (sb-posix:umask #o022)))
+                     (sb-posix:umask current)
+                     (setf seen-umask current))
+                   (apply original arguments)))
+           (is (r::start-ipc-server) "the control socket opens")
+           (is (= #o600
+                  (logand #o777
+                          (sb-posix:stat-mode (sb-posix:stat (namestring path)))))
+               "the socket node is 0600")
+           (is (= #o022 seen-umask)
+               "bind ran under the caller's umask, not a process-wide private one: ~o"
+               seen-umask)
+           (is (= #o022 (let ((current (sb-posix:umask #o022)))
+                          (sb-posix:umask current)
+                          current))
+               "and the process umask was not changed"))
+      (setf (symbol-function 'sb-bsd-sockets:socket-bind) original)
+      (ignore-errors (r::stop-ipc-server))
+      (ignore-errors (sb-posix:umask old-umask))
+      (ignore-errors (uiop:delete-directory-tree directory :validate t
+                                                 :if-does-not-exist :ignore)))))
+
 (test a-form-that-starts-late-is-abandoned-not-reported-as-never-run
   "THE REGRESSION TEST FOR #28.  The caller's wait for a thread that has not
 reached the queue is shorter than the form's own budget, so a form that starts
@@ -306,13 +376,24 @@ and this form changes it and then hangs."
         (is (= 1 (length (r:undo-ring))))
         ;; And a change followed by a hang is a step too, because the push on
         ;; the way out of the deadline runs.
-        (is (search "abandoned"
-                    (r::evaluate-for-ipc
-                     "(progn (setf (c:child-at (c:world-root *world*) 0)
-                                   (c:make-leaf (make-instance 'c:window
-                                                               :app-id \"third\")))
-                             (loop))")))
-        (is (= 2 (length (r:undo-ring))))))))
+        (let ((answer
+                (r::evaluate-for-ipc
+                 "(progn (setf (c:child-at (c:world-root *world*) 0)
+                               (c:make-leaf (make-instance 'c:window
+                                                           :app-id \"third\")))
+                         (loop))")))
+          (is (search "abandoned" answer))
+          (is (search "only part" answer)
+              "the answer warns that the interruption may have left a partial change")
+          (is (search "undo" answer)
+              "and points at undo for the layout change that was left behind"))
+        (is (= 2 (length (r:undo-ring)))
+            "the interrupted structural change still became an undo step")
+        (r:undo)
+        (is (equal "second"
+                   (c:window-app-id
+                    (c:leaf-window (c:child-at (c:world-root r::*world*) 0))))
+            "and undo restores the state before the abandoned form")))))
 
 ;;; --------------------------------- #93: the number of clients is bounded
 
