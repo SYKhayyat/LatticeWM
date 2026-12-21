@@ -266,13 +266,6 @@ records nothing."
   (loop for op in (and canvas (canvas-ops canvas))
         collect (canvas-op-rect op)))
 
-(defvar *paint-faults* '()
-  "The last few damage faults, newest first, as (OVERLAY . RECTS).
-
-A fault is a commit whose damage did not cover something the log says the
-buffer painted.  Bounded to sixteen so a bug that fires every frame cannot grow
-the list without bound.")
-
 (defun surface-paint-fault (canvas shown damage)
   "The painted rectangles DAMAGE does not cover, or NIL.
 
@@ -1079,7 +1072,9 @@ Forgetting our reference is the whole of what a client does here."
 (defun overlay-commit (overlay &key (rect (overlay-rect overlay)))
   "Attach the canvas, damage what changed, commit, and position the surface."
   (let ((surface (overlay-surface overlay))
-        (canvas (overlay-canvas overlay)))
+        (canvas (overlay-canvas overlay))
+        (started (get-internal-real-time))
+        (damage-summary nil))
     (when (and surface canvas)
       (setf (overlay-rect overlay) rect)
       ;; Tell the compositor how many device pixels per logical one this buffer
@@ -1122,14 +1117,11 @@ Forgetting our reference is the whole of what a client does here."
         ;; was actually painted: a drawer that under-records leaves stale pixels
         ;; on screen, and nothing else in the program can see that without
         ;; reading the pixels back.
+        (setf damage-summary (if (eq damage t) :all (length damage)))
         (let ((fault (surface-paint-fault canvas shown damage)))
           (when fault
-            (setf *paint-faults*
-                  (subseq (cons (cons (overlay-name overlay) fault) *paint-faults*)
-                          0 (min 16 (1+ (length *paint-faults*)))))
-            (note-once (cons :damage-fault (overlay-kind overlay))
-                       "overlay ~a: damage leaves ~d painted rect~:p undamaged: ~s"
-                       (overlay-name overlay) (length fault) fault))))
+            (note-paint-fault (overlay-name overlay) (overlay-kind overlay)
+                              fault))))
       ;; Before the commit, because the callback is a question about *this*
       ;; frame: wl_surface.frame is a request on the pending surface state and
       ;; asking after the commit asks about the next one.
@@ -1156,6 +1148,10 @@ Forgetting our reference is the whole of what a client does here."
                 ;; the initial render position undefined, so this is not
                 ;; optional.
                 (w:node-place-top node))))))
+      (journal-record :overlay (overlay-name overlay)
+                      :started started
+                      :detail (list :damage damage-summary
+                                    :ops (length (canvas-ops canvas))))
       (setf (overlay-visible-p overlay) t))))
 
 (defun overlay-hide (overlay)

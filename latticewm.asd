@@ -294,6 +294,10 @@ system, an infinite zoomable plane of cells, is a proof of."
       ;; and the reason is the comment beside it.
       :components
       ((:file "server")
+       ;; The flight recorder and the live invariants: after server (whose
+       ;; CURRENT-PATH and ALL-WINDOWS the invariant asks) and before surface,
+       ;; whose overlay commits and damage faults it records.
+       (:file "journal" :depends-on ("server"))
        (:file "keys" :depends-on ("server"))
        (:file "font-table")
        (:file "font" :depends-on ("font-table"))
@@ -430,6 +434,7 @@ without a compositor — which is the whole model."
      ;; compositor was reading -- and the canvas docstring said so as though it
      ;; were a design property.
      (:file "test-overlay")
+     (:file "test-journal")
      ;; Which rivers this build will talk to.  The version check was an
      ;; equality, inline in BIND-ONE-GLOBAL and unreachable without a live
      ;; registry, so the one function deciding whether the program starts on

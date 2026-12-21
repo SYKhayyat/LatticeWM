@@ -1,0 +1,67 @@
+# Session 1 keyboard steps, driven through tools/uinput-drive.py.
+#
+# Runs the key-press half of doc/BARE-METAL-TESTING.org Session 1 on the real
+# libinput path.  Run it from the WM session against a fresh
+# `lattice-go --no-config --no-restore`:
+#
+#   tools/uinput-drive.py --script tools/session-1-keys.txt
+#
+# Between blocks, ask for (screen-state) or (journal) over the control socket
+# and compare with what Session 1 says should have happened.  Spawn keys only
+# work when the program they name is installed; a session that does nothing on
+# Super+O and Super+B is the script asking for something absent, not a failure.
+
+sleep 1.5
+
+# Spawn, and look at where they land.
+tap super+Return
+sleep 0.8
+tap super+o
+sleep 0.5
+tap super+b
+sleep 0.5
+
+# Split both ways.
+tap super+d
+sleep 0.3
+tap super+s
+sleep 0.3
+
+# Focus across the panes and at the screen edges.
+tap super+h
+tap super+j
+tap super+k
+tap super+l
+tap super+Left
+tap super+Down
+tap super+Up
+tap super+Right
+sleep 0.4
+
+# Move, swap, resize each direction, then equalize.
+tap shift+super+l
+tap shift+super+j
+tap alt+super+l
+tap alt+super+j
+tap ctrl+super+l
+tap ctrl+super+k
+tap super+e
+sleep 0.4
+
+# Workspaces: across and back, with a window sent along.
+tap super+2
+sleep 0.3
+tap super+1
+sleep 0.3
+
+# Help, then dismiss; then the eval prompt's cancel key.
+tap super+slash
+sleep 1
+tap Escape
+sleep 0.3
+
+# Close an empty pane and clear one (the status line's t e b f hint keys).
+tap super+q
+sleep 0.3
+tap shift+super+q
+sleep 0.3

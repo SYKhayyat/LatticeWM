@@ -349,6 +349,7 @@ You never edit this package.")
    #:*last-command* #:*not-repeatable*
    #:*command-wrappers* #:add-command-wrapper #:remove-command-wrapper
    #:*command-source* #:*command-cursor-function*
+   #:*command-observed-function*
    #:*seat*
    #:define-argument-type #:argument-type #:argument-type-name
    #:argument-type-prompt #:argument-type-candidates
@@ -746,8 +747,9 @@ keybindings, the command registry, and the session loop.")
    #:ensure-overlay #:overlay-commit #:overlay-hide #:overlay-rect
    #:overlay-drew #:canvas-drawn #:surface-damage
    ;; Measurement without a screenshot: what the session says it is showing,
-   ;; and what its own surfaces have painted (runtime/screen.lisp).
-   #:screen-state #:screen-text
+   ;; and what its own surfaces have painted (runtime/screen.lisp), and the
+   ;; flight recorder of what happened and how long it took (journal.lisp).
+   #:screen-state #:screen-text #:journal #:journal-clear
    #:text-width #:text-height
    #:server-compositor #:server-shm
    #:*help-visible* #:help-entries #:binding-description #:truncate-text

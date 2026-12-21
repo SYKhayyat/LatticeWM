@@ -77,6 +77,10 @@ per overlay and no wl_buffer.release listener survived every gate and 1783
 checks; what is here is the bookkeeping that decides which buffer is safe to
 draw into and what changed since the last one.")
 
+(def-suite journal :in model
+  :description "The flight recorder: a bounded ring of commands, sequence times,
+overlay frames and live invariant violations, readable without a screenshot.")
+
 (def-suite minibuffer :in model
   :description "Reading a line, which needs no compositor either — the prompt
 is a string, a point and a table of what keys mean.")

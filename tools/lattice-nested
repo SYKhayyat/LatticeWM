@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# lattice-nested: river + LatticeWM as a nested session inside the current
+# Wayland compositor (KDE), in a window of its own.
+#
+# WHY THIS EXISTS.  river is wlroots and wlroots has a Wayland backend, so
+# with WLR_BACKENDS=wayland it runs as an ordinary client of the compositor
+# already on screen: no DRM, no VT switch, KDE keeps running and usable beside
+# it.  Everything the window manager does through the protocol is the same as
+# on bare metal; what is different is the backend underneath, so real input
+# devices, DRM timing and output hotplug are not part of what this proves.
+# Use it for Sessions 1-4 of doc/BARE-METAL-TESTING.org and tools/lattice-go
+# for Session 5.
+#
+# Needs river on PATH: inside a nix shell, or
+#   nix-shell --run 'tools/lattice-nested'
+# Extra arguments go to latticewm, e.g.  tools/lattice-nested --no-config --no-restore
+set -u
+
+REPO=${LATTICEWM_REPO:-$HOME/Videos/LatticeWM}
+
+if [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  echo "lattice-nested: needs a Wayland session (KDE, or run inside nix-shell)." >&2
+  exit 1
+fi
+river_bin=${RIVER:-river}
+if ! command -v "$river_bin" >/dev/null 2>&1; then
+  echo "lattice-nested: river is not on PATH; run inside nix-shell." >&2
+  exit 1
+fi
+
+logs=${LATTICEWM_LOG_DIR:-$HOME/latticewm-logs}
+mkdir -p "$logs"
+stamp=$(date +%F-%H%M%S)
+cd "$REPO" || exit 1
+
+export WLR_BACKENDS=wayland
+# A nested output is a window, not a scanout: pixman avoids needing a GL device
+# on a host that may not hand one out.  Override with WLR_RENDERER=gl if wanted.
+export WLR_RENDERER=${WLR_RENDERER:-pixman}
+export WLR_WL_OUTPUTS=${WLR_WL_OUTPUTS:-1}
+
+echo "Starting nested LatticeWM.  Logs: $logs/*-nested-$stamp.log"
+echo "Quit the window manager (Shift+Super+Escape) to end the nested session."
+"$river_bin" -log-level info -c \
+  "exec $REPO/latticewm --log-level debug --log-file $logs/wm-nested-$stamp.log $*" \
+  2> "$logs/river-nested-$stamp.log" &
+river_pid=$!
+
+cleanup() {
+  kill -TERM "$river_pid" 2>/dev/null
+  wait "$river_pid" 2>/dev/null
+}
+trap cleanup INT TERM
+
+# A nested river with no window manager in it is just a black window: once the
+# window manager has appeared and then gone, end the session with it.
+seen=0
+while kill -0 "$river_pid" 2>/dev/null; do
+  if pgrep -x latticewm >/dev/null; then
+    seen=1
+  elif [ "$seen" = 1 ]; then
+    break
+  fi
+  sleep 1
+done
+cleanup
+echo "Nested LatticeWM ended.  Logs: $logs/*-nested-$stamp.log"

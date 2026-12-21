@@ -26,6 +26,26 @@ be able to do before anyone else can depend on it.
 
 ## Unreleased
 
+A flight recorder for the live session.  `(journal)` returns a bounded ring of
+what happened, newest first: one entry per command (source, cursor before and
+after, milliseconds), one per manage and render sequence, one per overlay
+commit (damage size and painted ops), and an `:invariant` entry written only
+when one of the core rules breaks after an action — the same rules
+`tools/sequences.lisp` checks after every step in CI (one leaf per window,
+every window placed/floating/minimized, the cursor names a leaf) plus any new
+damage fault.  `(journal-clear)` starts from empty before one step.  All of it
+is readable over the control socket; no screenshot and no polling by hand.
+
+Two runners for bare-metal testing that leave KDE where it is:
+`tools/lattice-go` (the repo copy of the TTY runner, plus a watchdog that
+terminates river if the control socket stops answering, and the KDE VT to
+return to) and `tools/lattice-nested` (river with `WLR_BACKENDS=wayland` as a
+window inside KDE — no DRM, no VT switch — for the sessions that do not need
+real hardware).  `doc/BARE-METAL-TESTING.org` documents both and warns what
+nested cannot show.  `tools/uinput-drive.py` creates a virtual keyboard on
+`/dev/uinput` so key taps can be scripted through the real libinput path
+(needs group `uinput`; says so and exits 2 without it).
+
 Measurement without a screenshot.  Every pixel the window manager paints on
 its own surfaces goes through `canvas-fill`, `canvas-blit` or `canvas-text`,
 and each canvas now keeps the list of what it painted (clipped per character

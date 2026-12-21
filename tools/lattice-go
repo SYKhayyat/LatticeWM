@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# lattice-go: start river + LatticeWM on a bare TTY, with a watchdog and a way
+# back to the desktop.
+#
+# Run this from a TTY (Ctrl+Alt+F3 and log in), not from inside KDE: river needs
+# DRM master, which only the active VT has.  Extra arguments go to latticewm,
+# e.g.  tools/lattice-go --no-config --no-restore
+#
+# KDE IS NOT TOUCHED.  It keeps its own VT and its own session the whole time;
+# this script never restarts a display manager and never activates a logind
+# session.  When river exits, this prints which VT the desktop session is on
+# (found through loginctl: the user's Type=wayland session) so the way back is
+# one keystroke -- Ctrl+Alt+F<n> -- and tries chvt back when permitted.
+#
+# THE WATCHDOG IS THE OTHER HALF.  A wedged window manager holds no keyboard
+# and no mouse, so the only way out would be another machine.  Every ten
+# seconds the watchdog asks the control socket for a trivial form, with a
+# four-second deadline.  Three failures in a row and it terminates river so the
+# VT is usable again; the session's logs say that is what happened.
+set -u
+
+REPO=${LATTICEWM_REPO:-$HOME/Videos/LatticeWM}
+
+if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+  echo "lattice-go: run this from a bare TTY (Ctrl+Alt+F3), not inside a desktop." >&2
+  exit 1
+fi
+if pgrep -x river >/dev/null; then
+  echo "lattice-go: river is already running.  Use lattice-back to reattach." >&2
+  exit 1
+fi
+
+logs=${LATTICEWM_LOG_DIR:-$HOME/latticewm-logs}
+mkdir -p "$logs"
+stamp=$(date +%F-%H%M%S)
+cd "$REPO" || exit 1
+
+# Which VT has the user's graphical session?  loginctl knows.
+return_vt=""
+for session in $(loginctl list-sessions --no-legend 2>/dev/null \
+                   | awk -v u="$USER" '$3 == u { print $1 }'); do
+  tty=$(loginctl show-session "$session" -p TTY --value 2>/dev/null)
+  kind=$(loginctl show-session "$session" -p Type --value 2>/dev/null)
+  if [ -n "$tty" ] && [ "$kind" = wayland ]; then
+    case "$tty" in tty[0-9]*) return_vt=${tty#tty} ;; esac
+  fi
+done
+
+watchdog() {
+  local fails=0 sock display
+  while kill -0 "$$" 2>/dev/null; do
+    sleep 10
+    sock=$(ls -t "${XDG_RUNTIME_DIR:-/tmp}"/latticewm-*.sock 2>/dev/null | head -1)
+    [ -n "$sock" ] || continue
+    display=${sock##*/latticewm-}
+    display=${display%.sock}
+    if WAYLAND_DISPLAY="$display" timeout 4 "$REPO/latticewm" --eval 't' \
+         >/dev/null 2>&1; then
+      fails=0
+    else
+      fails=$((fails + 1))
+      if [ "$fails" -ge 3 ]; then
+        echo "$(date '+%F %T') latticewm did not answer 3 times in a row; terminating river so the VT is usable" \
+          >> "$logs/watchdog-$stamp.log"
+        pkill -TERM -x river 2>/dev/null
+        pkill -TERM -x latticewm 2>/dev/null
+        break
+      fi
+    fi
+  done
+}
+
+watchdog &
+watch_pid=$!
+
+# river is started the way this machine has always started it: directly if it is
+# on PATH (a nix shell), otherwise through nix-shell --run.
+wm_args="$*"
+config="$HOME/.local/bin/lattice-land & exec $REPO/latticewm --log-level debug --log-file $logs/wm-$stamp.log $wm_args"
+echo "Starting LatticeWM.  Logs: $logs/*-$stamp.log"
+if command -v river >/dev/null 2>&1; then
+  river -log-level info -c "$config" 2> "$logs/river-$stamp.log"
+else
+  nix-shell --run "river -log-level info -c '$config'" 2> "$logs/river-$stamp.log"
+fi
+status=$?
+kill "$watch_pid" 2>/dev/null
+
+echo
+echo "LatticeWM ended (river exit status $status).  Last lines of river's log:"
+tail -n 15 "$logs/river-$stamp.log"
+echo
+echo "lattice-back  -> reattach to Claude here on the TTY"
+echo "lattice-go    -> start LatticeWM again and land back in Claude"
+if [ -n "$return_vt" ]; then
+  echo "Ctrl+Alt+F$return_vt -> back to the desktop (KDE is still running)"
+  chvt "$return_vt" 2>/dev/null || true
+fi

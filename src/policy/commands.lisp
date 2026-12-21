@@ -212,6 +212,15 @@ to know it is being logged.")
 The policy layer has no world to ask, so the runtime installs this when it
 loads.  The command log calls it before and after every command.")
 
+(defvar *command-observed-function* nil
+  "A function called with a plist after every command, or NIL.
+
+The runtime's flight recorder installs this (runtime/journal.lisp): one
+entry per command with the time it took, where it came from, and the cursor
+before and after, kept in a bounded ring the control socket can read.
+Called inside IGNORE-ERRORS because an observer must not be able to break a
+command.")
+
 (defvar *command-depth* 0
   "How many RUN-COMMANDs are on the stack around the current one.
 
@@ -262,13 +271,29 @@ answer, and the log of effects alone cannot give one."
       ((null command) (logmsg :warn "no such command: ~a" name) nil)
       (t
        (let ((before (command-cursor))
-             (depth *command-depth*))
+             (depth *command-depth*)
+             (started (get-internal-real-time)))
          (multiple-value-prog1
              (let ((*command-depth* (1+ depth)))
                (apply #'run-found-command command arguments))
-           (let ((*command-depth* depth))
-             (log-command (command-name command) arguments before
-                          (command-cursor)))))))))
+           (let* ((*command-depth* depth)
+                  (after (command-cursor)))
+             (log-command (command-name command) arguments before after)
+             (when *command-observed-function*
+               (ignore-errors
+                 (funcall *command-observed-function*
+                          (list :name (command-name command)
+                                :args arguments
+                                :source *command-source*
+                                :depth depth
+                                :before before
+                                :after after
+                                :elapsed (float
+                                          (/ (- (get-internal-real-time)
+                                                started)
+                                             (float
+                                              internal-time-units-per-second
+                                              1.0))))))))))))))
 
 (defun run-found-command (command &rest arguments)
   "RUN-COMMAND's body, once NAME has been found: wrappers, guard, repeat."

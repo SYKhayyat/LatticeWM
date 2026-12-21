@@ -3095,6 +3095,26 @@ a cell of ~d window~:p"
                                object could be configured on the wire~%"))))))))
 
        ;; ------------------------------------------------------------------
+       ;; THE FLIGHT RECORDER.  A bounded ring of what happened and how long it
+       ;; took, plus the live invariant check after every action.
+       (section "the flight recorder"
+         (wm (lambda () (journal-clear)))
+         (verb "equalize")
+         (let ((entries (wm (lambda () (journal 80)))))
+           (check (some (lambda (e)
+                          (and (eq :command (getf e :kind))
+                               (string= "equalize" (getf e :label))
+                               (numberp (getf e :ms))))
+                        entries)
+                  "a command wrote a :command entry naming it with a time")
+           (check (some (lambda (e) (eq :sequence (getf e :kind))) entries)
+                  "manage and render sequences wrote :sequence entries")
+           (check (some (lambda (e) (eq :overlay (getf e :kind))) entries)
+                  "an overlay commit wrote an :overlay entry")
+           (check (notany (lambda (e) (eq :invariant (getf e :kind))) entries)
+                  "and no invariant is reported broken in a clean session")))
+
+       ;; ------------------------------------------------------------------
        ;; NO REQUEST WAS REFUSED FOR ITS SEQUENCE (#155).  Every refusal logs
        ;; at :WARN and is dropped, so this is the only place the whole run says
        ;; whether anything asked the wire at the wrong moment.

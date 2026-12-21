@@ -631,36 +631,36 @@
     {
       "id": 44,
       "title": "bare-metal measurement 3: live frame journal + invariants",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "origin": {
         "kind": "manual"
       },
       "created": "2026-12-21T16:31:49.193739339Z",
-      "updated": "2026-12-21T16:31:49.193739339Z"
+      "updated": "2026-12-21T17:35:49.873583377Z"
     },
     {
       "id": 45,
       "title": "bare-metal measurement 4: uinput driver + scripted session",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "origin": {
         "kind": "manual"
       },
       "created": "2026-12-21T16:31:49.239217349Z",
-      "updated": "2026-12-21T16:31:49.239217349Z"
+      "updated": "2026-12-21T17:35:49.917482395Z"
     },
     {
       "id": 46,
       "title": "bare-metal measurement 5: VT wrapper + nested runner",
-      "state": "todo",
+      "state": "done",
       "branch": "main",
       "origin": {
         "kind": "manual"
       },
       "created": "2026-12-21T16:31:49.280933430Z",
-      "updated": "2026-12-21T16:31:49.280933430Z"
+      "updated": "2026-12-21T17:35:49.952483932Z"
     }
   ],
-  "last_commit": "b0d2ccd9b45140734b0e464659e0d0c7f40b014a"
+  "last_commit": "086c7dc93e672fb02f663b85149cbafd77d94264"
 }

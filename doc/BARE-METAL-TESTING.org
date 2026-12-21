@@ -38,15 +38,30 @@ named is lost evidence.
 
 * Setup
 
-| Script         | What it does                                                                    |
-|----------------+---------------------------------------------------------------------------------|
-| =lattice-go=   | From a bare TTY: starts river + LatticeWM, logs to =~/latticewm-logs/=.         |
-|                | Extra arguments go to latticewm: =lattice-go --no-config --no-restore=.         |
-| =lattice-land= | Started by river: waits for the socket, opens foot running =lattice-back=.      |
-| =lattice-back= | Attaches to (or creates) tmux session =lattice= running Claude; detaches others. |
+| Script                 | What it does                                                               |
+|------------------------+----------------------------------------------------------------------------|
+| =lattice-go=           | From a bare TTY: starts river + LatticeWM, logs to =~/latticewm-logs/=.    |
+|                        | Extra arguments go to latticewm: =lattice-go --no-config --no-restore=.    |
+| =tools/lattice-go=     | The repo copy of that runner.  Adds a watchdog that pings the control      |
+|                        | socket every ten seconds and terminates river if the WM stops answering,   |
+|                        | and reports (and tries =chvt= to) the VT the KDE session is on at exit.    |
+| =tools/lattice-nested= | Runs river with =WLR_BACKENDS=wayland= inside the current Wayland session: |
+|                        | a nested window on KDE, no VT switch, no DRM.  Use it for Sessions 1-4 -- |
+|                        | protocol and our own drawing are the same; real input devices, DRM timing  |
+|                        | and output hotplug are what it cannot show, so Session 5 stays bare metal. |
+| =lattice-land=         | Started by river: waits for the socket, opens foot running =lattice-back=. |
+| =lattice-back=         | Attaches to (or creates) tmux session =lattice= running Claude; detaches.  |
+| =tools/uinput-drive.py= | A virtual keyboard on =/dev/uinput=: real libinput path, scriptable    |
+|                        | key taps (=tap super+d=) and typing.  Needs membership in group =uinput= |
+|                        | (or a udev rule); says so and exits 2 without it.                       |
 
 Claude survives a WM crash because it runs inside tmux.  After a crash, run
 =lattice-back= from any terminal, or from the TTY.
+
+KDE STAYS UP.  Neither runner touches the display manager or another logind
+session: =tools/lattice-nested= never leaves KDE at all, and =tools/lattice-go=
+runs on its own VT and only prints or attempts a VT switch back.  Start it from
+a real TTY login (Ctrl+Alt+F3), not from a terminal inside KDE.
 
 Before each session:
 - =nix-shell --run 'make check'= passes on the commit being tested.  Note the
@@ -127,6 +142,57 @@ the log at =:warn= (once per overlay kind).
 - The person's words, verbatim.
 - No screenshots unless the person offers one.  Asking is faster and does not
   intrude.
+
+** The flight recorder: what just happened, and how long it took
+
+=(latticewm/runtime:journal)= returns the last few hundred things that
+happened, newest first, as plists.  Entries are written automatically:
+
+- =:COMMAND= -- every command: name, source, cursor before and after, =:MS=.
+- =:SEQUENCE= -- every manage and render sequence, with its time and whether
+  it timed out.  (A sequence past =*manage-warn-seconds*= is also logged.)
+- =:OVERLAY= -- every overlay commit: =:MS=, =:DAMAGE= (a count or =:ALL=),
+  =:OPS= (how many painted rectangles the buffer holds).
+- =:INVARIANT= -- written *only when one breaks*: the same core rules
+  =tools/sequences.lisp= checks after every step (one leaf per window, every
+  window placed or floating or minimized, the cursor names a leaf) plus any new
+  damage fault.  Nothing is written while they hold.
+
+Usage over the socket:
+
+#+begin_example
+./latticewm --eval '(let ((*print-length* nil) (*print-level* nil)) (journal 40))'
+./latticewm --eval '(journal-clear)'      # before one step you want measured alone
+#+end_example
+
+"It felt laggy for a second" is then a row with milliseconds and the command or
+sequence it belonged to; =:INVARIANT= rows are bugs the program noticed
+without a person looking.
+
+** Driving keys without hands (=tools/uinput-drive.py=)
+
+The steps in Session 1 that are key presses can be sent through a real input
+device instead of a person: a virtual keyboard created on =/dev/uinput= is an
+ordinary device to the kernel, libinput and river, so the whole path is
+exercised (and =INPUT-ADDED= plus the device name show up in the WM log, #159).
+Pair it with =SCREEN-STATE= and =JOURNAL= to check what the press did:
+
+#+begin_example
+tools/uinput-drive.py --list-keys
+tools/uinput-drive.py tap super+Return
+tools/uinput-drive.py type "echo hi" --enter
+tools/uinput-drive.py --script steps.txt     # lines: tap super+d / type x / sleep 0.4
+#+end_example
+
+=tools/session-1-keys.txt= scripts the key-press half of Session 1 for it
+(spawn, splits, focus, move/swap/resize, equalize, workspace switch, help and
+dismiss, empty-pane close/clear); run it and compare =SCREEN-STATE= against the
+Session 1 checklist between blocks.  Which spawn keys work depends on which
+programs are installed.
+
+Requires the user to be in the =uinput= group (re-login after adding) or a udev
+rule =KERNEL=="uinput", GROUP="uinput", MODE="0660"=.  Without either it exits 2
+and prints that; there is no fallback that pretends to have pressed a key.
 
 ** Replaying a recorded session and checking where it ended (#172)
 

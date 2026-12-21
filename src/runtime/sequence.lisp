@@ -217,7 +217,10 @@ for, had no undo at all.  EVAL-EXPRESSION and EVALUATE-FOR-IPC both end here,
 so hooking this covers all three, and runtime/swank.lisp does the same after
 draining its queue.  See runtime/history.lisp for the rest of the argument."
   (note-layout-settled)
-  (mark-dirty))
+  (mark-dirty)
+  ;; The live half of tools/sequences.lisp's rules: asked after every user
+  ;; action, recorded in the journal only when something actually broke.
+  (journal-after-command))
 
 (p:define-option *manage-warn-seconds* 0.25
   "Log a warning when a manage sequence takes longer than this.  NIL to stop.
@@ -251,7 +254,8 @@ finishes should ever meet it; it is a backstop, not a budget.")
 
 (defun call-with-watchdog (label thunk)
   "Run THUNK, complaining if it is slow and abandoning it if it never ends."
-  (let ((start (get-internal-real-time)))
+  (let ((start (get-internal-real-time))
+        (timed-out nil))
     (flet ((elapsed ()
              (/ (float (- (get-internal-real-time) start))
                 internal-time-units-per-second)))
@@ -260,6 +264,7 @@ finishes should ever meet it; it is a backstop, not a budget.")
               (handler-case
                   (sb-ext:with-timeout *manage-timeout-seconds* (funcall thunk))
                 (sb-ext:timeout ()
+                  (setf timed-out t)
                   (p:logmsg :error
                             "~a ran for ~,1f seconds and was abandoned. ~
                              Something in the policy is not returning -- the ~
@@ -268,6 +273,9 @@ finishes should ever meet it; it is a backstop, not a budget.")
                   nil))
               (funcall thunk))
         (let ((seconds (elapsed)))
+          (journal-record :sequence label
+                          :seconds seconds
+                          :detail (list :timeout timed-out))
           (when (and *manage-warn-seconds* (> seconds *manage-warn-seconds*))
             (p:logmsg :warn "~a took ~,3f seconds" label seconds)))))))
 
