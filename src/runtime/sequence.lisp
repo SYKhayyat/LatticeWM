@@ -47,6 +47,20 @@ script set the flag and stopped, so the model changed and the screen did not.
 Zoom looked completely broken while being completely correct — the viewport
 said 3x2 and the display showed one cell — and no unit test could have seen it,
 because the model was right."
+  ;; THE SERVER STATE AND *SEQUENCE* BELONG TO THE WINDOW MANAGER THREAD.
+  ;; An off-thread caller (the integration harness's SETTLE asks for a relayout
+  ;; this way, and any extension timer or thread may) used to read
+  ;; W:*SEQUENCE* on its own thread and set SERVER-DIRTY in place.  Caught
+  ;; mid-sequence that did neither of the two things it meant: *SEQUENCE* was
+  ;; non-NIL so REQUEST-MANAGE was skipped, and the sequence was already past
+  ;; its relayout check, so SERVER-DIRTY was left true with nobody asking for
+  ;; a manage sequence — the caller waited for a relayout that never came and
+  ;; read a model that had not moved.  That was the fullscreen rectangle flake
+  ;; (the harness's SETTLE raced the manage sequence it was waiting for).
+  ;; Queue the whole thing instead, the way REQUEST-MANAGE does.
+  (unless (in-wm-thread-p)
+    (call-in-wm-thread #'mark-dirty)
+    (return-from mark-dirty nil))
   (when *server*
     (setf (server-dirty *server*) t)
     ;; A changed layout is a layout worth writing down.  Debounced by

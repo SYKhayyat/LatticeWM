@@ -459,6 +459,22 @@ a layout bug is a diff rather than a description."
         (is (equal (list :x 0 :y 0 :w 160 :h 100) (getf row :rect)))
         (is (equal "left" (getf row :output)))))))
 
+(test screen-text-labels-a-window-box-with-its-app-id
+  "A window is a box with its app-id in the top border, on its own output."
+  (multiple-value-bind (world left right) (two-output-world :w 160 :h 80)
+    (declare (ignore right))
+    (let* ((p:*policy* (policy))
+           (r:*world* world)
+           (p:*seat* nil)
+           (server (make-instance 'r:server))
+           (r:*server* server)
+           (window (win "foot")))
+      (setf (gethash :proxy (r::server-windows server)) window)
+      (setf (c:window-rect window) (c:make-rect 0 0 160 80))
+      (let ((lines (r:screen-text left)))
+        (is (some (lambda (line) (search "foot" line)) lines)
+            "the box's top border carries the app-id: ~s" lines)))))
+
 (test screen-text-draws-windows-and-overlay-text-at-their-positions
   "SCREEN-TEXT is the screen as coarse ASCII: a labelled box for each window,
 and the overlay's own text cells where its buffer put them."
@@ -486,3 +502,110 @@ and the overlay's own text cells where its buffer put them."
           (setf (r::overlay-visible-p overlay) nil
                 (r::overlay-committed overlay) nil)
           (remhash (cons :echo left) r::*overlays*))))))
+
+;;; --------------------------------------------------- the pixel probe and diff
+
+(test a-canvas-log-reproduces-the-pixels-it-was-drawn-from
+  "The probe proper: clear a buffer, replay the op log with the same drawing
+calls, and compare the checksums.  A pixel the log cannot account for fails."
+  (with-canvases ((canvas 160 32))
+    (let ((p:*policy* (policy)))
+      (r:canvas-fill canvas #xff000000)
+      (r:canvas-text canvas 8 4 "ab" #xffffffff)
+      (is (eq t (r::canvas-log-reproduces-pixels-p canvas))
+          "a fill and two glyphs: replaying the log gives the same bytes")
+      (setf (sb-sys:sap-ref-32 (r::canvas-data canvas)
+                               (* 4 (+ (* 0 (r::canvas-width canvas)) 0)))
+            #xff00ff00)
+      (is (null (r::canvas-log-reproduces-pixels-p canvas))
+          "a pixel the log cannot account for is caught"))))
+
+(test a-partly-covered-glyph-stays-in-the-log-and-still-replays
+  "An opaque fill over part of a glyph leaves part of the glyph visible, so
+the text keeps the character and the fill replays over it."
+  (with-canvases ((canvas 160 32))
+    (let* ((p:*policy* (policy))
+           (cell (r:text-width "m")))
+      (r:canvas-fill canvas #xff000000)
+      (r:canvas-text canvas 8 4 "ab" #xffffffff)
+      (r:canvas-fill canvas #xff0000ff (c:make-rect 8 4 (floor cell 2) 16))
+      (is (equal '("ab") (r::canvas-text-lines canvas))
+          "a partly covered glyph is still visible, so the text keeps it")
+      (is (eq t (r::canvas-log-reproduces-pixels-p canvas))
+          "and replaying text then the fill over it matches the pixels"))))
+
+(test an-erase-drops-whole-cells-and-replays
+  "A transparent fill is an erase: the cells it covers leave the text log,
+and what remains is still what the pixels hold."
+  (with-canvases ((canvas 160 32))
+    (let* ((p:*policy* (policy))
+           (cell (r:text-width "m")))
+      (r:canvas-fill canvas #xff000000)
+      (r:canvas-text canvas 8 4 "abc" #xffffffff)
+      (r:canvas-fill canvas 0 (c:make-rect 8 4 (* 2 cell) 16))
+      (is (equal '("c") (r::canvas-text-lines canvas))
+          "the erased cells are gone from the text")
+      (is (eq t (r::canvas-log-reproduces-pixels-p canvas))
+          "and the remaining buffer is what the log says"))))
+
+(test screen-probe-reports-checksums-and-log-agreement
+  (with-canvases ((canvas 160 16))
+    (multiple-value-bind (world left right) (two-output-world :w 160 :h 100)
+      (declare (ignore right))
+      (let* ((p:*policy* (policy))
+             (r:*world* world)
+             (p:*seat* nil)
+             (r:*server* nil)
+             (overlay (r:overlay-for :echo left)))
+        (setf (r::overlay-visible-p overlay) t
+              (r::overlay-committed overlay) canvas
+              (r::overlay-rect overlay) (c:make-rect 0 84 160 16))
+        (unwind-protect
+             (progn
+               (r:canvas-fill canvas #xff000000)
+               (r:canvas-text canvas 8 0 "probe" #xffffffff)
+               (let* ((probe (r:screen-probe left))
+                      (row (find :echo (getf probe :surfaces)
+                                 :key (lambda (r) (getf r :kind)))))
+                 (is (string= "left" (getf probe :output)))
+                 (is (= 160 (getf row :width)))
+                 (is (numberp (getf row :checksum)))
+                 (is (plusp (getf row :non-zero)))
+                 (is (eq t (getf row :log-matches-p)))
+                 (is (eql 2 (getf row :ops)) "one fill and one text op")))
+          (setf (r::overlay-visible-p overlay) nil
+                (r::overlay-committed overlay) nil)
+          (remhash (cons :echo left) r::*overlays*))))))
+
+(test screen-diff-names-what-changed-and-nothing-else
+  (let* ((before
+          (list :version 1 :policy "P" :cursor '(0 (0 . 0))
+                :outputs (list (list :name "left"
+                                     :rect (list :x 0 :y 0 :w 100 :h 80)
+                                     :scale 1 :workspace 0))
+                :windows (list (list :app-id "foot" :title "one"
+                                     :rect (list :x 0 :y 0 :w 50 :h 80)
+                                     :floating nil :fullscreen nil :minimized nil
+                                     :focused t :output "left"))
+                :surfaces (list (list :kind :echo :name "echo" :output "left"
+                                      :visible t
+                                      :rect (list :x 0 :y 70 :w 100 :h 10)
+                                      :ops 3 :lines '("old line")))))
+         (same (copy-tree before))
+         (after (copy-tree before)))
+    (is (null (r:screen-diff before same)) "a snapshot agrees with itself")
+    (setf (getf (first (getf after :windows)) :rect)
+          (list :x 10 :y 0 :w 50 :h 80)
+          (getf (first (getf after :windows)) :focused) nil
+          (getf after :cursor) '(1 (2 . 3))
+          (getf (first (getf after :outputs)) :workspace) 1
+          (getf (first (getf after :surfaces)) :lines) '("new line"))
+    (let ((changes (r:screen-diff before after)))
+      (is (some (lambda (line) (search "0,0 50x80 -> 10,0 50x80" line))
+                changes)
+          "a moved window is reported as a move: ~s" changes)
+      (is (some (lambda (line) (search "focused T -> NIL" line)) changes))
+      (is (some (lambda (line) (search "cursor" line)) changes))
+      (is (some (lambda (line) (search "workspace 0 -> 1" line)) changes))
+      (is (some (lambda (line) (search "text gone" line)) changes))
+      (is (some (lambda (line) (search "text appeared" line)) changes)))))

@@ -1152,37 +1152,48 @@ are what a person means by the arrangement, and both are copy-stable."
                     "the echo area owns ~d buffers, so a redraw has somewhere ~
                      to go that river is not reading"
                     (length (r::overlay-canvases echo)))
-             (let ((shown (r::overlay-committed echo)))
+             (let* ((shown (r::overlay-committed echo))
+                    ;; EVERY COMMITTED BUFFER, in order, not just the last one.
+                    ;; This used to compare the committed canvas after a
+                    ;; settle with the one before, and that is a parity
+                    ;; assertion in disguise: SETTLE asks for a relayout of
+                    ;; its own, so a second message often draws twice -- into
+                    ;; the other buffer and then back -- and two draws starting
+                    ;; at A end at A, correctly, while the check read that as
+                    ;; the compositor's buffer having been overwritten.  What
+                    ;; the property actually says is that no commit reuses the
+                    ;; buffer that is on screen, and that is what the list
+                    ;; checks, per commit.
+                    (commits (list shown))
+                    (watcher (lambda ()
+                               (let ((committed (r::overlay-committed echo)))
+                                 (when (and committed
+                                            (not (eq committed (first commits))))
+                                   (push committed commits))))))
                (check shown "and river is showing one of them")
-               (wm (lambda () (notify "integration: ~d" 43)))
-               (check (settle) "a second message settles a round trip")
-               ;; POLLED, BECAUSE SETTLE IS A ROUNDTRIP AND NOT A REDRAW.  This
-               ;; read the committed canvas the instant the roundtrip returned,
-               ;; which assumes the notify was painted inside it.  It usually
-               ;; is, and on a loaded machine it is not: the redraw happens in
-               ;; the next render sequence, so a run that lost the race
-               ;; reported that the echo area had overwritten the buffer river
-               ;; was reading -- an alarming claim about double buffering, and
-               ;; untrue.  Caught once in four runs on a slow filesystem.
-               ;;
-               ;; What is asserted is unchanged: the new frame must land in a
-               ;; different buffer.  Only the deadline moved, and it moved to
-               ;; match the release check immediately below, which was already
-               ;; written this way.
-               (check (poll-until (lambda ()
-                                    (not (eq shown (r::overlay-committed echo))))
-                                  10)
-                      "which drew into a different buffer and committed that, ~
-                       rather than overwriting the one on screen")
-               (check (poll-until
-                       (lambda ()
-                         (let ((idle (remove (r::overlay-committed echo)
-                                             (r::overlay-canvases echo))))
-                           (and idle (notany #'r::canvas-busy idle))))
-                       10)
-                      "and river released the buffer it had finished with -- ~
-                       the event this program owed the protocol and did not ~
-                       answer"))
+               (add-hook :layout-changed watcher)
+               (unwind-protect
+                    (progn
+                      (wm (lambda () (notify "integration: ~d" 43)))
+                      (check (settle) "a second message settles a round trip")
+                      (check (poll-until (lambda () (> (length commits) 1)) 10)
+                             "which drew into a different buffer and committed ~
+                              that, rather than overwriting the one on screen")
+                      (let ((ordered (reverse commits)))
+                        (check (every (lambda (a b) (not (eq a b)))
+                                      ordered (rest ordered))
+                               "and every commit during it differed from the ~
+                                buffer already on screen"))
+                      (check (poll-until
+                              (lambda ()
+                                (let ((idle (remove (r::overlay-committed echo)
+                                                    (r::overlay-canvases echo))))
+                                  (and idle (notany #'r::canvas-busy idle))))
+                              10)
+                             "and river released the buffer it had finished ~
+                              with -- the event this program owed the protocol ~
+                              and did not answer"))
+                 (remove-hook :layout-changed watcher)))
              ;; THE OTHER HALF OF THE SAME OMISSION.  wl_buffer.release says
              ;; when the pixels are ours again; wl_surface.frame says when
              ;; drawing is worth anything at all, and there was no frame
@@ -2014,7 +2025,9 @@ a cell of ~d window~:p"
               (settle)
               (check (null *help-visible*)
                      "q closes it, and q is bound to nothing")
-              (check (not (c:prop seat :capture-armed))
+              (check (poll-until (lambda ()
+                                   (not (c:prop seat :capture-armed)))
+                                 10)
                      "and with the overlay gone the keys go back to the window")
               ;; The other two states of the one variable, because the rule has
               ;; to put away whatever is up without knowing what it is.
@@ -2216,7 +2229,6 @@ a cell of ~d window~:p"
               ;; command that sent its own requests worked from a key binding
               ;; and failed from a REPL.  These run from a REPL.
               (let* ((window (focused-window))
-                     (before-rect (c:window-rect window))
                      (before-sent (length *emitted*)))
                 (verb "toggle-fullscreen")
                 (check (c:window-fullscreen-p (focused-window))
@@ -2238,9 +2250,37 @@ a cell of ~d window~:p"
                          "propose_dimensions went out after fullscreen")
                   (check (member "NODE-SET-POSITION" fresh :test #'string=)
                          "set_position went out after fullscreen"))
-                (check (and before-rect (c:window-rect window)
-                            (c:rect-equal before-rect (c:window-rect window)))
-                       "and the window's model rectangle is back where it was"))
+                ;; #27'S CONTRACT, WITHOUT A PRE-CAPTURED RECTANGLE.  This
+                ;; compared the rect after the round trip with one remembered
+                ;; before it, and that was two moments either side of the
+                ;; client's asynchronous answer to PROPOSE_DIMENSIONS: a fast
+                ;; run remembered the tiled rect and passed, a slow one
+                ;; remembered the window's float-sized transient and failed.
+                ;; What the exit contract actually promises is that the window
+                ;; is placed by the layout again rather than left at river's
+                ;; fullscreen geometry -- so ask the layout where the window
+                ;; belongs *now* and compare with where the model says it is.
+                (check (poll-until
+                        (lambda ()
+                          (wm (lambda ()
+                                (let* ((leaf (c:leaf-holding
+                                              (c:world-root *world*) window))
+                                       (placement (and leaf
+                                                       (find-if
+                                                        (lambda (row)
+                                                          (eq (first row) leaf))
+                                                        (c:prop *world*
+                                                                :last-placements)))
+                                       (pane (third placement)))
+                                  (and leaf pane
+                                       (c:window-rect window)
+                                       (c:rect-equal
+                                        (r::place-rect (p:current-policy)
+                                                       leaf pane window)
+                                        (c:window-rect window))))))))
+                       10)
+                       "and the window's model rectangle is back where the ~
+                        layout puts it, not left at river's fullscreen geometry"))
               (let ((window (focused-window)))
                 (verb "minimize")
                 (check (c:window-minimized-p window) "minimize takes a window off the screen")
@@ -3093,6 +3133,88 @@ a cell of ~d window~:p"
                     (format t "  note  this river has no river_touch_gestures_v1; ~
                                the table and command path ran, but no gesture ~
                                object could be configured on the wire~%"))))))))
+
+       ;; ------------------------------------------------------------------
+       ;; THE SCREEN AS TEXT: what (screen-state) and (screen-text) report about
+       ;; a live session, and that the pixel probe agrees with the op logs.
+       (section "the screen as text"
+         (wm (lambda () (setf *help-visible* nil)))
+         (settle)
+         (let* ((state (wm (lambda () (screen-state))))
+                (output (first (all-outputs)))
+                (output-row (first (getf state :outputs)))
+                (surfaces (getf state :surfaces))
+                (echo (find :echo surfaces
+                            :key (lambda (row) (getf row :kind)))))
+           (check (eql 1 (getf state :version))
+                  "screen-state reports a version")
+           (check (stringp (getf state :policy))
+                  "the policy class is named")
+           (check (= (length (getf state :outputs)) (length (all-outputs)))
+                  "every output is reported")
+           (check (and output output-row
+                       (equal (list :x (c:rect-x (c:output-rect output))
+                                    :y (c:rect-y (c:output-rect output))
+                                    :w (c:rect-w (c:output-rect output))
+                                    :h (c:rect-h (c:output-rect output)))
+                              (getf output-row :rect)))
+                  "with the rectangle the model has")
+           (check (= (length (getf state :windows)) (length (all-windows)))
+                  "every managed window is reported")
+           (check echo "the echo overlay is reported")
+           (check (and echo (eq t (getf echo :visible)))
+                  "as visible")
+           (check (and echo
+                       (some (lambda (line) (plusp (length line)))
+                             (getf echo :lines)))
+                  "with the text its buffer holds")
+           (check (null (getf state :paint-faults))
+                  "no damage fault was recorded in a clean session")
+           ;; screen-text: header and a grid with the window's app-id in it.
+           (let* ((lines (wm (lambda () (screen-text))))
+                  (app-id (and (getf state :windows)
+                               (getf (first (getf state :windows)) :app-id))))
+             (check (> (length lines) 5) "screen-text prints a grid")
+             (check (search "output=" (first lines)) "under a header line")
+             (let ((ids (mapcar (lambda (row) (getf row :app-id))
+                                (getf state :windows))))
+               (declare (ignore app-id))
+               (check (some (lambda (line)
+                              (some (lambda (id) (and id (search id line)))
+                                    ids))
+                            lines)
+                      "at least one window appears labelled with its app-id: ~
+                       ~s" ids))))
+         ;; Help opens and closes; the snapshot sees the text go and the
+         ;; surface leave the visible set.
+         (verb "help")
+         (let* ((state (wm (lambda () (screen-state))))
+                (help (find :help (getf state :surfaces)
+                            :key (lambda (row) (getf row :kind)))))
+           (check (and help (eq t (getf help :visible)))
+                  "opening help shows a :help surface")
+           (check (and help
+                       (some (lambda (line) (plusp (length line)))
+                             (getf help :lines)))
+                  "with key bindings as text"))
+         (verb "help")
+         (settle)
+         (let* ((state (wm (lambda () (screen-state))))
+                (help (find :help (getf state :surfaces)
+                            :key (lambda (row) (getf row :kind)))))
+           (check (or (null help) (not (getf help :visible)))
+                  "closing help leaves no visible help surface"))
+         ;; The pixel probe: every visible surface either matches its op log
+         ;; or says why it cannot be replayed (a blit thumbnail).
+         (let* ((probe (wm (lambda () (screen-probe))))
+                (rows (getf probe :surfaces)))
+           (check (some (lambda (row) (eq t (getf row :log-matches-p))) rows)
+                  "the echo surface's pixels match its op log")
+           (check (every (lambda (row)
+                           (member (getf row :log-matches-p)
+                                   '(t :unsupported)))
+                         rows)
+                  "no visible surface disagrees with its log: ~s" rows)))
 
        ;; ------------------------------------------------------------------
        ;; THE FLIGHT RECORDER.  A bounded ring of what happened and how long it

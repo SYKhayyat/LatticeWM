@@ -26,6 +26,30 @@ be able to do before anyone else can depend on it.
 
 ## Unreleased
 
+Two integration flakes fixed at the root, and one real race behind them.
+`mark-dirty` called from a thread other than the window manager's (the harness's
+`settle` does) read `*sequence*` and set `SERVER-DIRTY` in place; caught between
+sequences it skipped the manage request and left a dirty flag nobody would ask
+about, so the caller waited for a relayout that never came.  It now queues
+itself onto the window manager thread the way `request-manage` does.  The echo
+test asserted buffer parity across a `settle` that may itself cause another
+relayout (two draws starting at A correctly end at A); it now records every
+committed buffer and asserts no commit reuses the one on screen.  The
+fullscreen check compared a rect captured before a toggle with one after --
+two moments either side of the client's asynchronous answer to
+`propose_dimensions`; it now asks the layout where the window belongs and
+compares with the model.  The overlay close check polls for disarming like the
+arm checks beside it.
+
+`(screen-probe)` checks the pixels of our own surfaces against their op logs:
+replay the log onto a blank buffer and compare checksums (T, NIL, or
+`:UNSUPPORTED` for a blit).  `(screen-diff before after)` names what changed
+between two `screen-state` snapshots.  `tools/session-check.py` runs the
+Session 1 key steps through the virtual keyboard with `screen-state`,
+`screen-text`, `screen-probe` and `journal` assertions between them;
+`tools/sequences.lisp` gained a `:damage-fault` rule so random command sequences
+check damage coverage too.
+
 A flight recorder for the live session.  `(journal)` returns a bounded ring of
 what happened, newest first: one entry per command (source, cursor before and
 after, milliseconds), one per manage and render sequence, one per overlay

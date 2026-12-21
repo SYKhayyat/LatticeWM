@@ -94,13 +94,18 @@ a human to read."
   ;; compositor to redraw.  Newest first, logical coordinates.
   (ops nil))
 
+(defvar *record-canvas-log* t
+  "Whether CANVAS-FILL/TEXT/BLIT append to the op log.
+NIL while a probe replays a log onto a scratch buffer, so the replay does not
+grow a log of its own.")
+
 (defstruct (canvas-op (:constructor %make-canvas-op (kind x y w h)))
   "One painted rectangle in a canvas's record of what it holds.
 
 KIND is :FILL, :BLIT or :TEXT.  X, Y, W and H are its bounding box in logical
 pixels.  A :TEXT op also carries the string still visible in it, the
-per-character advance CELL-W and the font SCALE, so a later fill or erase can
-clip it per character cell instead of guessing at glyph boundaries."
+per-character advance CELL-W, the font SCALE and the FONT and TRACKING it was
+drawn with — everything needed to replay it and compare the pixels."
   (kind :fill :type keyword)
   (x 0 :type fixnum)
   (y 0 :type fixnum)
@@ -109,7 +114,9 @@ clip it per character cell instead of guessing at glyph boundaries."
   (color 0 :type (unsigned-byte 32))
   (text "" :type string)
   (cell-w 0 :type fixnum)
-  (scale 1 :type fixnum))
+  (scale 1 :type fixnum)
+  (font nil)
+  (tracking 0 :type fixnum))
 
 (defun canvas-logical-width (canvas)
   "The canvas's width in logical pixels."
@@ -166,15 +173,22 @@ overlap.  RECT itself when they do not overlap; NIL when CUT covers it."
                                (c:rect-w rect) (c:rect-h rect))))
     (setf (canvas-op-color copy) (canvas-op-color op)
           (canvas-op-cell-w copy) (canvas-op-cell-w op)
-          (canvas-op-scale copy) (canvas-op-scale op))
+          (canvas-op-scale copy) (canvas-op-scale op)
+          (canvas-op-font copy) (canvas-op-font op)
+          (canvas-op-tracking copy) (canvas-op-tracking op))
     copy))
 
-(defun canvas-op-clip-text (op cut inside)
+(defun canvas-op-clip-text (op cut inside &optional erase-p)
   "The runs of OP's text whose cells survive CUT.
 
 INSIDE T keeps the characters whose cell overlaps CUT (clipping to the
-canvas); NIL keeps the ones it does not touch (a fill or erase covering part
-of the text).  A run is a fresh :TEXT op with its own substring and X."
+canvas).  NIL is a later paint over the text: ERASE-P (a transparent fill,
+which is what OVERLAY-HIDE and CANVAS-ERASE use) drops every character the cut
+touches, while an opaque fill drops only characters whose whole cell it
+covers -- a partly covered glyph is still on the canvas, and the fill op that
+partly covers it is replayed after it, so keeping the character makes the log
+and the pixels agree exactly.  A run is a fresh :TEXT op with its own substring
+and X."
   (let* ((text (canvas-op-text op))
          (n (length text))
          (x0 (canvas-op-x op))
@@ -190,28 +204,35 @@ of the text).  A run is a fresh :TEXT op with its own substring and X."
                  (setf (canvas-op-color run) (canvas-op-color op)
                        (canvas-op-text run) (subseq text start end)
                        (canvas-op-cell-w run) cell-w
-                       (canvas-op-scale run) (canvas-op-scale op))
+                       (canvas-op-scale run) (canvas-op-scale op)
+                       (canvas-op-font run) (canvas-op-font op)
+                       (canvas-op-tracking run) (canvas-op-tracking op))
                  (push run runs))
                (setf start nil))))
       (loop for i from 0 below n
             for cell = (c:make-rect (+ x0 (* i cell-w)) y0 cell-w height)
             for hit = (and (c:rect-intersect cell cut) t)
-            for keep = (if inside hit (not hit))
+            for covered = (null (rect-subtract-list cell cut))
+            for keep = (cond (inside hit)
+                             (erase-p (not hit))
+                             (t (not covered)))
             do (if keep
                    (unless start (setf start i))
                    (emit i))
             finally (emit n)))
     (nreverse runs)))
 
-(defun canvas-ops-remove (ops cut)
+(defun canvas-ops-remove (ops cut &optional erase-p)
   "OPS with whatever CUT covers taken out.
 
-A text op is cut per character cell rather than dropped whole, and any other
-op is split into the slabs CUT leaves.  The order (newest first) is kept."
+A text op is cut per character cell rather than dropped whole (see
+CANVAS-OP-CLIP-TEXT for what an opaque fill does to a partly covered glyph),
+and any other op is split into the slabs CUT leaves.  The order (newest
+first) is kept."
   (let ((kept '()))
     (dolist (op ops)
       (if (eq (canvas-op-kind op) :text)
-          (dolist (run (canvas-op-clip-text op cut nil))
+          (dolist (run (canvas-op-clip-text op cut nil erase-p))
             (push run kept))
           (dolist (piece (rect-subtract-list (canvas-op-rect op) cut))
             (push (copy-canvas-op-with-rect op piece) kept))))
@@ -223,9 +244,10 @@ op is split into the slabs CUT leaves.  The order (newest first) is kept."
 An opaque color also takes out whatever the log said was under RECT; color 0
 is premultiplied transparent, which is what an erase is, so it removes and
 records nothing."
+  (unless *record-canvas-log* (return-from canvas-note-paint nil))
   (let ((box (c:rect-intersect rect (canvas-bounds-rect canvas))))
     (when (and box (not (c:rect-empty-p box)))
-      (let ((ops (canvas-ops-remove (canvas-ops canvas) box)))
+      (let ((ops (canvas-ops-remove (canvas-ops canvas) box (zerop color))))
         (unless (zerop color)
           (let ((op (%make-canvas-op kind (c:rect-x box) (c:rect-y box)
                                      (c:rect-w box) (c:rect-h box))))
@@ -249,14 +271,16 @@ records nothing."
 
 (defun canvas-note-text (canvas x y string color scale font tracking width)
   "Record STRING painted at (X, Y) in CANVAS's log, clipped to the canvas."
-  (unless (zerop (length string))
+  (when (and *record-canvas-log* (plusp (length string)))
     (let* ((cell-w (max 1 (* scale (+ (p:font-width font) tracking))))
            (height (max 1 (* scale (p:font-height font))))
            (op (%make-canvas-op :text x y (max 1 width) height)))
       (setf (canvas-op-color op) color
             (canvas-op-text op) string
             (canvas-op-cell-w op) cell-w
-            (canvas-op-scale op) scale)
+            (canvas-op-scale op) scale
+            (canvas-op-font op) font
+            (canvas-op-tracking op) tracking)
       (dolist (run (canvas-op-clip-text op (canvas-bounds-rect canvas) t))
         (push run (canvas-ops canvas)))))
   nil)
@@ -278,6 +302,68 @@ are about to.  T as DAMAGE covers the whole surface and cannot fault."
                               (canvas-paint-rects shown))
           unless (rects-cover-p damage rect)
             collect rect)))
+
+(defun canvas-pixel-checksum (canvas)
+  "A numeric summary of CANVAS's pixels: (values CHECKSUM NON-ZERO-WORDS).
+
+The same idea as PIXELS-CHECKSUM for a captured frame, over a canvas's own
+mapping: enough to say two surfaces agree or not without printing megabytes."
+  (let ((sap (canvas-data canvas))
+        (size (canvas-size canvas))
+        (sum 0)
+        (non-zero 0))
+    (loop for offset of-type fixnum from 0 below size by 4
+          for word of-type (unsigned-byte 32) = (sb-sys:sap-ref-32 sap offset)
+          do (setf sum (logand #xffffffff (+ sum (ldb (byte 24 0) word))))
+             (when (plusp (ldb (byte 24 0) word)) (incf non-zero)))
+    (values sum non-zero)))
+
+(defun make-scratch-canvas (canvas)
+  "Anonymous memory shaped like CANVAS, for replaying a log without wl_shm."
+  (let* ((size (canvas-size canvas))
+         (data (sb-posix:mmap nil size
+                              (logior sb-posix:prot-read sb-posix:prot-write)
+                              (logior sb-posix:map-private sb-posix:map-anon)
+                              -1 0)))
+    (%make-canvas :width (canvas-width canvas)
+                  :height (canvas-height canvas)
+                  :scale (canvas-scale canvas)
+                  :stride (canvas-stride canvas)
+                  :size size :fd -1 :data data)))
+
+(defun release-scratch-canvas (canvas)
+  (ignore-errors (sb-posix:munmap (canvas-data canvas) (canvas-size canvas)))
+  nil)
+
+(defun canvas-log-reproduces-pixels-p (canvas)
+  "Whether replaying CANVAS's op log onto a blank buffer gives its pixels.
+
+T or NIL, or :UNSUPPORTED when the log contains a BLIT op: a picture's pixels
+are not kept in the log (they can be a megabyte of thumbnail), so a rebuild
+would put a blank where the picture was."
+  (if (some (lambda (op) (eq (canvas-op-kind op) :blit)) (canvas-ops canvas))
+      :unsupported
+      (let ((scratch (make-scratch-canvas canvas))
+            (*record-canvas-log* nil))
+        (unwind-protect
+             (progn
+               (dolist (op (reverse (canvas-ops canvas)))
+                 (ecase (canvas-op-kind op)
+                   (:fill
+                    (canvas-fill scratch (canvas-op-color op)
+                                 (canvas-op-rect op)))
+                   (:text
+                    (canvas-text scratch (canvas-op-x op) (canvas-op-y op)
+                                 (canvas-op-text op) (canvas-op-color op)
+                                 :scale (canvas-op-scale op)
+                                 :tracking (canvas-op-tracking op)
+                                 :font (or (canvas-op-font op) (current-font))))))
+               (multiple-value-bind (expected expected-nonzero)
+                   (canvas-pixel-checksum canvas)
+                 (multiple-value-bind (got got-nonzero)
+                     (canvas-pixel-checksum scratch)
+                   (and (= expected got) (= expected-nonzero got-nonzero)))))
+          (release-scratch-canvas scratch)))))
 
 (defun make-shm-file (size)
   "An anonymous file of SIZE bytes in the runtime directory.

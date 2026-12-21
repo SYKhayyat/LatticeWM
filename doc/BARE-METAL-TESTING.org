@@ -118,6 +118,24 @@ What it cannot see: what a client drew inside its own buffer, and whether the
 compositor really put our pixels where we asked.  Those still need a person or
 a readback probe reported as numbers.
 
+Two helpers over the same data:
+
+- =(latticewm/runtime:screen-probe)= -- a number-only pixel probe for our own
+  surfaces.  For each visible overlay it returns its device size, a checksum of
+  its committed canvas and =:log-matches-p=: the canvas is cleared, its op log
+  replayed with the same drawing calls, and the checksums compared.  T means
+  the record and the pixels agree; NIL means a fill or erase skipped the log or
+  a clipped glyph disagrees; =:UNSUPPORTED= means the surface holds a blit (a
+  thumbnail), whose picture data is not kept in the log.  No image anywhere.
+- =(latticewm/runtime:screen-diff BEFORE AFTER)= -- the differences between two
+  =SCREEN-STATE= snapshots as readable strings: cursor, outputs, windows paired
+  by app-id and title (a move reads as a move), and surfaces by kind -- text
+  that went, text that arrived, visibility, rectangle.
+
+#+begin_example
+./latticewm --eval '(let ((*print-length* nil) (*print-level* nil)) (screen-probe))'
+#+end_example
+
 THE DAMAGE CHECK RUNS ON EVERY COMMIT.  When an overlay commits, what it
 declares damaged to the compositor is compared with what the op log says the
 new and shown buffers actually hold (=surface-paint-fault= in
@@ -189,6 +207,15 @@ tools/uinput-drive.py --script steps.txt     # lines: tap super+d / type x / sle
 dismiss, empty-pane close/clear); run it and compare =SCREEN-STATE= against the
 Session 1 checklist between blocks.  Which spawn keys work depends on which
 programs are installed.
+
+=tools/session-check.py= does that comparison itself: it taps the keys through
+the same virtual keyboard, asks the running window manager for =SCREEN-STATE=,
+=SCREEN-TEXT=, =SCREEN-PROBE= and =JOURNAL= over the control socket, and
+asserts on the answers -- help opens and closes, workspaces switch, splits
+change the screen, a spawned window is placed and focused, every probed surface
+matches its op log, and no live invariant or damage fault appeared.  A step
+whose program is not installed is a skip, not a failure.  =--selftest= checks
+the parser offline.  Permissions are the same as the driver above.
 
 Requires the user to be in the =uinput= group (re-login after adding) or a udev
 rule =KERNEL=="uinput", GROUP="uinput", MODE="0660"=.  Without either it exits 2

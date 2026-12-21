@@ -63,7 +63,12 @@
 
 (defun snapshot ()
   (list :fullscreen (remove-if-not #'c:window-fullscreen-p (all-windows))
-        :viewport (lattice-viewport)))
+        :viewport (lattice-viewport)
+        ;; The commit-time damage check's monotonic count (runtime/journal.lisp).
+        ;; A step that under-damages an overlay is the stale-pixel class the
+        ;; suite cannot see otherwise, and it is checked after every step here
+        ;; the same way the live journal checks it after every command.
+        :faults r::*paint-fault-count*))
 
 (defun app-id (window)
   (or (c:window-app-id window) "?"))
@@ -73,6 +78,7 @@
     (:one-leaf       "a window is in at most one leaf of the tree")
     (:window-placed  "every window is in the tree, floating, or minimized")
     (:cursor-on-leaf "the cursor names a leaf")
+    (:damage-fault  "damage covers every rectangle the canvas painted")
     (:fullscreen-through-zoom
      "a viewport change does not leave a window fullscreen under the plane")
     (:master-stack-shape
@@ -128,6 +134,16 @@ can span lines, and a rule's WHAT is printed on one."
               (note :fullscreen-through-zoom
                     "~a stayed fullscreen while the viewport went from ~s to ~s"
                     (app-id window) then now)))))
+      (let ((then (getf before :faults))
+            (now r::*paint-fault-count*))
+        (when (and then (< then now))
+          (note :damage-fault
+                "~d new damage fault~:p: ~s" (- now then)
+                (mapcar (lambda (fault)
+                          (list (car fault)
+                                (length (cdr fault))))
+                        (subseq r::*paint-faults*
+                                0 (min (- now then) (length r::*paint-faults*)))))))
       (when (and (extension-on-p "master-stack")
                  (not (extension-on-p "lattice")))
         (let ((columns

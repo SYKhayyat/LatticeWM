@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "next_id": 47,
+  "next_id": 51,
   "tasks": [
     {
       "id": 1,
@@ -660,7 +660,51 @@
       },
       "created": "2026-12-21T16:31:49.280933430Z",
       "updated": "2026-12-21T17:35:49.952483932Z"
+    },
+    {
+      "id": 47,
+      "title": "fix integration flakes: off-thread mark-dirty, echo parity, fullscreen rect, overlay disarm",
+      "state": "done",
+      "branch": "main",
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-21T18:37:08.886225602Z",
+      "updated": "2026-12-21T18:59:36.571041247Z"
+    },
+    {
+      "id": 48,
+      "title": "CI: sequences damage rule + integration screen-state/screen-text/probe section",
+      "state": "done",
+      "branch": "main",
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-21T18:37:08.923956164Z",
+      "updated": "2026-12-21T18:59:36.604555836Z"
+    },
+    {
+      "id": 49,
+      "title": "screen-probe pixel checksum vs op log + screen-diff",
+      "state": "done",
+      "branch": "main",
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-21T18:37:08.952744774Z",
+      "updated": "2026-12-21T18:59:36.665228231Z"
+    },
+    {
+      "id": 50,
+      "title": "session-check.py: Session 1 keys with screen-state/journal assertions",
+      "state": "done",
+      "branch": "main",
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-21T18:37:08.976704491Z",
+      "updated": "2026-12-21T18:59:36.702405411Z"
     }
   ],
-  "last_commit": "086c7dc93e672fb02f663b85149cbafd77d94264"
+  "last_commit": "ac494a4ffca74a278fb57ac02be239d33b3d6e8c"
 }

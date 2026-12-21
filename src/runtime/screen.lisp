@@ -191,12 +191,18 @@ Over the control socket the printer clamps length, so ask for the whole form:
               do (put r c0 #\|) (put r c1 #\|))
         (put r0 c0 corner) (put r0 c1 corner)
         (put r1 c0 corner) (put r1 c1 corner)
+        ;; THE LABEL GOES ON THE FIRST ROW INSIDE THE BORDER, not on the top
+        ;; border itself: a thin overlay line (the empty-pane outline) drawn
+        ;; over the same pixels erases the top row in this coarse grid, and a
+        ;; window whose label vanished because an unrelated outline crossed it
+        ;; reads as a window with no name.
         (let* ((inner (max 0 (- (- c1 c0) 1)))
+               (label-row (if (>= (- r1 r0) 2) (1+ r0) r0))
                (text (if (<= (length label) inner)
                          label
                          (subseq label 0 (max 0 inner)))))
           (loop for i from 0 below (length text)
-                do (put r0 (1+ c0) (char text i)))))
+                do (put label-row (+ 1 c0 i) (char text i)))))
       (unless (and (>= (- c1 c0) 1) (>= (- r1 r0) 1))
         (loop for r from r0 to r1
               do (loop for c from c0 to c1
@@ -308,3 +314,154 @@ cell for the shipped font."
                                (coerce (loop for cc from 0 below cols
                                              collect (aref grid r cc))
                                        'string))))))))
+
+;;; -------------------------------------------------------------- pixel probe
+
+(defun screen-probe (&optional output)
+  "Numbers about the pixels this program drew, with no image anywhere.
+
+For every visible overlay on OUTPUT (default: the current output) this reports
+its rectangle, its device size, a checksum of its committed canvas, and whether
+replaying that canvas's op log onto a blank buffer reproduces those pixels.
+The last flag is the one thing the text snapshot cannot say: it compares the
+record of what was painted against the bytes themselves, so a fill or erase
+that skipped the log, or a clipped glyph that disagrees with the pixels, reads
+NIL here instead of waiting for a person to notice something on screen.
+
+:UNSUPPORTED for a surface holding a blit (a thumbnail): its picture data is
+not kept in the log, so a replay would be a blank where the picture is.  What
+this cannot see is the compositor's scanout; it verifies our buffers, not the
+screen."
+  (let ((output (or output (current-output) (first (all-outputs)))))
+    (list :output (and output (c:output-name output))
+          :surfaces
+          (loop for overlay in (sort (remove-if-not #'overlay-visible-p
+                                                    (all-overlays))
+                                     #'screen-surface-less-p)
+                when (or (null output) (eq output (overlay-output overlay)))
+                  append (let* ((canvas (or (overlay-committed overlay)
+                                            (overlay-canvas overlay)))
+                                (rect (overlay-rect overlay)))
+                           (when canvas
+                             (multiple-value-bind (checksum non-zero)
+                                 (canvas-pixel-checksum canvas)
+                               (list (list :kind (overlay-kind overlay)
+                                           :output (let ((o (overlay-output overlay)))
+                                                     (and o (c:output-name o)))
+                                           :rect (serialize-rect rect)
+                                           :width (canvas-width canvas)
+                                           :height (canvas-height canvas)
+                                           :ops (length (canvas-ops canvas))
+                                           :checksum checksum
+                                           :non-zero non-zero
+                                           :log-matches-p
+                                           (canvas-log-reproduces-pixels-p
+                                            canvas))))))))))
+
+;;; -------------------------------------------------------------- screen diff
+
+(defun %screen-rect-text (rect)
+  "A screen-state rectangle plist as \"X,Y WxH\", or \"none\"."
+  (if rect
+      (format nil "~a,~a ~ax~a"
+              (getf rect :x) (getf rect :y) (getf rect :w) (getf rect :h))
+      "none"))
+
+(defun screen-diff (before after)
+  "The differences between two SCREEN-STATE plists, as readable strings.
+
+Compares the policy, the cursor, outputs by name, windows paired by app-id and
+title (so a moved window reads as a move rather than as one window closing and
+another appearing), and surfaces by kind and output -- visibility, rectangle,
+and the text lines that went or arrived.  An empty list means everything
+compared is the same, which is the answer `did that step change what it
+should' wants."
+  (let ((out '()))
+    (flet ((diff (control &rest arguments)
+             (push (apply #'format nil control arguments) out)))
+      (unless (equal (getf before :policy) (getf after :policy))
+        (diff "policy ~a -> ~a" (getf before :policy) (getf after :policy)))
+      (unless (equal (getf before :cursor) (getf after :cursor))
+        (diff "cursor ~s -> ~s" (getf before :cursor) (getf after :cursor)))
+      (dolist (old (getf before :outputs))
+        (let ((new (find (getf old :name) (getf after :outputs)
+                         :key (lambda (row) (getf row :name)) :test #'equal)))
+          (cond
+            ((null new) (diff "output ~a gone" (getf old :name)))
+            (t
+             (unless (equal (getf old :rect) (getf new :rect))
+               (diff "output ~a: rect ~a -> ~a" (getf old :name)
+                     (%screen-rect-text (getf old :rect))
+                     (%screen-rect-text (getf new :rect))))
+             (unless (equal (getf old :workspace) (getf new :workspace))
+               (diff "output ~a: workspace ~s -> ~s" (getf old :name)
+                     (getf old :workspace) (getf new :workspace)))
+             (unless (equal (getf old :scale) (getf new :scale))
+               (diff "output ~a: scale ~s -> ~s" (getf old :name)
+                     (getf old :scale) (getf new :scale)))))))
+      (dolist (new (getf after :outputs))
+        (unless (find (getf new :name) (getf before :outputs)
+                      :key (lambda (row) (getf row :name)) :test #'equal)
+          (diff "output ~a appeared (~a)" (getf new :name)
+                (%screen-rect-text (getf new :rect)))))
+      (let ((remaining (copy-list (getf after :windows))))
+        (dolist (old (getf before :windows))
+          (let ((match (find-if (lambda (row)
+                                  (and (equal (getf row :app-id)
+                                              (getf old :app-id))
+                                       (equal (getf row :title)
+                                              (getf old :title))))
+                                remaining)))
+            (if (null match)
+                (diff "window ~a ~s gone" (getf old :app-id)
+                      (getf old :title))
+                (progn
+                  (setf remaining (remove match remaining :test #'eq))
+                  (unless (equal (getf old :rect) (getf match :rect))
+                    (diff "window ~a ~s moved ~a -> ~a"
+                          (getf old :app-id) (getf old :title)
+                          (%screen-rect-text (getf old :rect))
+                          (%screen-rect-text (getf match :rect))))
+                  (dolist (key '(:focused :floating :fullscreen :minimized
+                                 :output))
+                    (unless (equal (getf old key) (getf match key))
+                      (diff "window ~a ~s: ~(~a~) ~s -> ~s"
+                            (getf old :app-id) (getf old :title)
+                            key (getf old key) (getf match key))))))))
+        (dolist (new remaining)
+          (diff "window ~a ~s appeared at ~a"
+                (getf new :app-id) (getf new :title)
+                (%screen-rect-text (getf new :rect)))))
+      (flet ((same-surface-p (a b)
+               (and (eq (getf a :kind) (getf b :kind))
+                    (equal (getf a :output) (getf b :output)))))
+        (dolist (old (getf before :surfaces))
+          (let* ((new (find-if (lambda (row) (same-surface-p old row))
+                               (getf after :surfaces)))
+                 (what (format nil "surface ~a~@[ on ~a~]"
+                               (getf old :kind) (getf old :output))))
+            (cond
+              ((null new) (diff "~a gone" what))
+              (t
+               (unless (equal (getf old :visible) (getf new :visible))
+                 (diff "~a: visible ~s -> ~s" what
+                       (getf old :visible) (getf new :visible)))
+               (unless (equal (getf old :rect) (getf new :rect))
+                 (diff "~a: rect ~a -> ~a" what
+                       (%screen-rect-text (getf old :rect))
+                       (%screen-rect-text (getf new :rect))))
+               (let* ((old-lines (getf old :lines))
+                      (new-lines (getf new :lines))
+                      (removed (set-difference old-lines new-lines :test #'equal))
+                      (added (set-difference new-lines old-lines :test #'equal)))
+                 (when removed
+                   (diff "~a: text gone ~{~s~^, ~}" what removed))
+                 (when added
+                   (diff "~a: text appeared ~{~s~^, ~}" what added)))))))
+        (dolist (new (getf after :surfaces))
+          (unless (find-if (lambda (row) (same-surface-p new row))
+                           (getf before :surfaces))
+            (diff "surface ~a~@[ on ~a~] appeared~:[~; (visible)~]"
+                  (getf new :kind) (getf new :output)
+                  (getf new :visible))))))
+    (nreverse out)))

@@ -749,7 +749,8 @@ keybindings, the command registry, and the session loop.")
    ;; Measurement without a screenshot: what the session says it is showing,
    ;; and what its own surfaces have painted (runtime/screen.lisp), and the
    ;; flight recorder of what happened and how long it took (journal.lisp).
-   #:screen-state #:screen-text #:journal #:journal-clear
+   #:screen-state #:screen-text #:screen-probe #:screen-diff
+   #:journal #:journal-clear
    #:text-width #:text-height
    #:server-compositor #:server-shm
    #:*help-visible* #:help-entries #:binding-description #:truncate-text
