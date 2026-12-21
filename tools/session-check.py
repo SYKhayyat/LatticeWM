@@ -267,17 +267,22 @@ def run_session(args):
             outputs = session.state()
             first = getf(outputs, ":OUTPUTS")[0]
             return getf(first, ":WORKSPACE")
-        before_ws = workspace()
-        session.tap("super+2")
-        session.check("Super+2 switches workspace",
-                      session.wait(lambda: workspace() != before_ws, 2.0))
-        session.tap("super+1")
-        session.check("Super+1 switches back",
-                      session.wait(lambda: workspace() == before_ws, 2.0))
+        if args.avoid_host_shortcuts:
+            print("  skip  workspace chords (Super+1/2 are desktop shortcuts on a "
+                  "host that reserves them)")
+        else:
+            before_ws = workspace()
+            session.tap("super+2")
+            session.check("Super+2 switches workspace",
+                          session.wait(lambda: workspace() != before_ws, 2.0))
+            session.tap("super+1")
+            session.check("Super+1 switches back",
+                          session.wait(lambda: workspace() == before_ws, 2.0))
 
-        # Split: the layout changes, and the model still holds.
+        # Split: the layout changes, and the model still holds.  On a desktop
+        # that owns Super+d (show desktop) the vertical split key stands in.
         before_state = session.state()
-        session.tap("super+d")
+        session.tap("super+s" if args.avoid_host_shortcuts else "super+d")
         after_split = session.state()
         session.check("Super+d changes the screen",
                       after_split != before_state)
@@ -304,7 +309,7 @@ def run_session(args):
 
         # Focus moves through the panes.
         before_cursor = cursor(session.state())
-        session.tap("super+l")
+        session.tap("super+k" if args.avoid_host_shortcuts else "super+l")
         session.check("Super+l moves the cursor (or stays on one pane)",
                       cursor(session.state()) is not None,
                       before_cursor)
@@ -394,6 +399,9 @@ def main():
     parser.add_argument("--selftest", action="store_true")
     parser.add_argument("--no-keys", action="store_true",
                         help="only the checks that need no keyboard")
+    parser.add_argument("--avoid-host-shortcuts", action="store_true",
+                        help="skip/substitute chords the host desktop reserves "
+                             "(for a session nested inside KDE)")
     args = parser.parse_args()
     if args.selftest:
         return selftest()

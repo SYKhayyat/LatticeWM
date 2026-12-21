@@ -223,6 +223,14 @@ desktop and its window is not focused the other chords would land in the
 desktop.  If help does not open in the session under test, it stops there.
 Permissions are the same as the driver above.
 
+ON A DESKTOP THAT OWNS SOME OF THE SAME CHORDS, pass
+=--avoid-host-shortcuts=: it skips the workspace chords (Super+1/2 activate task
+manager entries on KDE) and substitutes Super+s for the split and Super+k for
+the focus move, because KDE reserves Super+d (show desktop), Super+l (lock
+screen) and the arrow chords.  Focus the nested window first (a KWin scripting
+call or a click); the focus gate refuses to go further if the chords do not
+reach it.
+
 Requires the user to be in the =uinput= group (re-login after adding) or a udev
 rule =KERNEL=="uinput", GROUP="uinput", MODE="0660"=.  Without either it exits 2
 and prints that; there is no fallback that pretends to have pressed a key.

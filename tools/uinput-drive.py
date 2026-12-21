@@ -39,11 +39,26 @@ super/meta/logo, ctrl/control, shift, alt plus one key name.
 """
 
 import argparse
+import ctypes
 import fcntl
 import os
 import struct
 import sys
 import time
+
+# UI_SET_EVBIT and UI_SET_KEYBIT are _IOW(int) ioctls whose legacy kernel
+# handler takes the int by value, not through a pointer.  fcntl.ioctl with a
+# packed buffer passes a pointer and the kernel rejects it with EINVAL; libc's
+# ioctl with an integer third argument is what every C example means.
+LIBC = ctypes.CDLL(None, use_errno=True)
+
+
+def ioctl_int(fd, request, value):
+    ctypes.set_errno(0)
+    result = LIBC.ioctl(fd, ctypes.c_ulong(request), ctypes.c_ulong(value))
+    if result < 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
 
 UINPUT_DEVICE = "/dev/uinput"
 
@@ -118,9 +133,9 @@ class VirtualKeyboard:
             raise SystemExit(2)
         try:
             # Enable a keyboard: EV_KEY events, and every key code we know.
-            fcntl.ioctl(self.fd, UI_SET_EVBIT, struct.pack("i", EV_KEY))
+            ioctl_int(self.fd, UI_SET_EVBIT, EV_KEY)
             for code in sorted(set(KEY.values())):
-                fcntl.ioctl(self.fd, UI_SET_KEYBIT, struct.pack("i", code))
+                ioctl_int(self.fd, UI_SET_KEYBIT, code)
             setup = struct.pack("<HHHH80sI", BUS_USB, 0x1234, 0x5678, 1,
                                 name.encode()[:79], 0)
             fcntl.ioctl(self.fd, UI_DEV_SETUP, setup)

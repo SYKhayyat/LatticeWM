@@ -50,7 +50,11 @@ Session 1 key steps through the virtual keyboard with `screen-state`,
 chord is a focus gate that stops before any other key can land in the host
 desktop; `--no-keys` runs the model-only checks);
 `tools/sequences.lisp` gained a `:damage-fault` rule so random command sequences
-check damage coverage too.
+check damage coverage too.  `tools/uinput-drive.py` passes the legacy
+`UI_SET_EVBIT`/`UI_SET_KEYBIT` ints by value through libc's ioctl (a python
+fcntl buffer pointer was refused with EINVAL); `session-check` has
+`--avoid-host-shortcuts` for a session nested in a desktop that reserves some
+of the same Meta chords, and its first chord is a focus gate.
 
 A flight recorder for the live session.  `(journal)` returns a bounded ring of
 what happened, newest first: one entry per command (source, cursor before and
