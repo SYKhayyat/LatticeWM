@@ -82,7 +82,34 @@ a human to read."
   ;; T rather than NIL for a fresh buffer, which is not a lie about the zeroes
   ;; in it: T means "cannot say which part of this changed", the first commit of
   ;; a new buffer has to damage all of it, and the erase skips T anyway.
-  (drawn t))
+  (drawn t)
+  ;; WHAT THIS BUFFER HOLDS, AS OPS RATHER THAN PIXELS.
+  ;;
+  ;; The pixels are the compositor's copy of the truth and nothing in Lisp can
+  ;; read a screen.  Every pixel this program paints on its own surfaces goes
+  ;; through one of four functions below, so a canvas can keep the list of
+  ;; what it painted: a text grid readable without a screenshot (see
+  ;; SCREEN-STATE in runtime/screen.lisp), and the painted rectangles the
+  ;; damage check in OVERLAY-COMMIT compares against what it asked the
+  ;; compositor to redraw.  Newest first, logical coordinates.
+  (ops nil))
+
+(defstruct (canvas-op (:constructor %make-canvas-op (kind x y w h)))
+  "One painted rectangle in a canvas's record of what it holds.
+
+KIND is :FILL, :BLIT or :TEXT.  X, Y, W and H are its bounding box in logical
+pixels.  A :TEXT op also carries the string still visible in it, the
+per-character advance CELL-W and the font SCALE, so a later fill or erase can
+clip it per character cell instead of guessing at glyph boundaries."
+  (kind :fill :type keyword)
+  (x 0 :type fixnum)
+  (y 0 :type fixnum)
+  (w 0 :type fixnum)
+  (h 0 :type fixnum)
+  (color 0 :type (unsigned-byte 32))
+  (text "" :type string)
+  (cell-w 0 :type fixnum)
+  (scale 1 :type fixnum))
 
 (defun canvas-logical-width (canvas)
   "The canvas's width in logical pixels."
@@ -91,6 +118,173 @@ a human to read."
 (defun canvas-logical-height (canvas)
   "The canvas's height in logical pixels."
   (floor (canvas-height canvas) (canvas-scale canvas)))
+
+(defun canvas-bounds-rect (canvas)
+  "The logical rectangle CANVAS covers."
+  (c:make-rect 0 0 (canvas-logical-width canvas)
+               (canvas-logical-height canvas)))
+
+(defun canvas-op-rect (op)
+  "OP's bounding box as a rectangle."
+  (c:make-rect (canvas-op-x op) (canvas-op-y op)
+               (canvas-op-w op) (canvas-op-h op)))
+
+(defun rect-subtract-list (rect cut)
+  "The parts of RECT that CUT does not cover, as a list of rectangles.
+
+Up to four non-overlapping slabs: above, below, left and right of the
+overlap.  RECT itself when they do not overlap; NIL when CUT covers it."
+  (let ((overlap (c:rect-intersect rect cut)))
+    (if (null overlap)
+        (list rect)
+        (let* ((x (c:rect-x rect)) (y (c:rect-y rect))
+               (r (c:rect-right rect)) (b (c:rect-bottom rect))
+               (ox (c:rect-x overlap)) (oy (c:rect-y overlap))
+               (oR (c:rect-right overlap)) (oB (c:rect-bottom overlap))
+               (pieces '()))
+          (when (> oy y) (push (c:make-rect x y (- r x) (- oy y)) pieces))
+          (when (< oB b) (push (c:make-rect x oB (- r x) (- b oB)) pieces))
+          (when (> ox x)
+            (push (c:make-rect x oy (- ox x) (- oB oy)) pieces))
+          (when (< oR r)
+            (push (c:make-rect oR oy (- r oR) (- oB oy)) pieces))
+          (remove-if #'c:rect-empty-p pieces)))))
+
+(defun rects-cover-p (covers target)
+  "Whether the union of the rectangles COVERS contains all of TARGET."
+  (let ((pieces (list target)))
+    (dolist (cover covers)
+      (when pieces
+        (setf pieces (loop for piece in pieces
+                           append (rect-subtract-list piece cover)))))
+    (null pieces)))
+
+(defun copy-canvas-op-with-rect (op rect)
+  "OP's kind and attributes over RECT instead of its own bounding box."
+  (let ((copy (%make-canvas-op (canvas-op-kind op)
+                               (c:rect-x rect) (c:rect-y rect)
+                               (c:rect-w rect) (c:rect-h rect))))
+    (setf (canvas-op-color copy) (canvas-op-color op)
+          (canvas-op-cell-w copy) (canvas-op-cell-w op)
+          (canvas-op-scale copy) (canvas-op-scale op))
+    copy))
+
+(defun canvas-op-clip-text (op cut inside)
+  "The runs of OP's text whose cells survive CUT.
+
+INSIDE T keeps the characters whose cell overlaps CUT (clipping to the
+canvas); NIL keeps the ones it does not touch (a fill or erase covering part
+of the text).  A run is a fresh :TEXT op with its own substring and X."
+  (let* ((text (canvas-op-text op))
+         (n (length text))
+         (x0 (canvas-op-x op))
+         (y0 (canvas-op-y op))
+         (cell-w (max 1 (canvas-op-cell-w op)))
+         (height (canvas-op-h op))
+         (runs '())
+         (start nil))
+    (flet ((emit (end)
+             (when start
+               (let ((run (%make-canvas-op :text (+ x0 (* start cell-w)) y0
+                                           (* (- end start) cell-w) height)))
+                 (setf (canvas-op-color run) (canvas-op-color op)
+                       (canvas-op-text run) (subseq text start end)
+                       (canvas-op-cell-w run) cell-w
+                       (canvas-op-scale run) (canvas-op-scale op))
+                 (push run runs))
+               (setf start nil))))
+      (loop for i from 0 below n
+            for cell = (c:make-rect (+ x0 (* i cell-w)) y0 cell-w height)
+            for hit = (and (c:rect-intersect cell cut) t)
+            for keep = (if inside hit (not hit))
+            do (if keep
+                   (unless start (setf start i))
+                   (emit i))
+            finally (emit n)))
+    (nreverse runs)))
+
+(defun canvas-ops-remove (ops cut)
+  "OPS with whatever CUT covers taken out.
+
+A text op is cut per character cell rather than dropped whole, and any other
+op is split into the slabs CUT leaves.  The order (newest first) is kept."
+  (let ((kept '()))
+    (dolist (op ops)
+      (if (eq (canvas-op-kind op) :text)
+          (dolist (run (canvas-op-clip-text op cut nil))
+            (push run kept))
+          (dolist (piece (rect-subtract-list (canvas-op-rect op) cut))
+            (push (copy-canvas-op-with-rect op piece) kept))))
+    (nreverse kept)))
+
+(defun canvas-note-paint (canvas kind rect color)
+  "Record a paint of RECT as KIND over CANVAS.
+
+An opaque color also takes out whatever the log said was under RECT; color 0
+is premultiplied transparent, which is what an erase is, so it removes and
+records nothing."
+  (let ((box (c:rect-intersect rect (canvas-bounds-rect canvas))))
+    (when (and box (not (c:rect-empty-p box)))
+      (let ((ops (canvas-ops-remove (canvas-ops canvas) box)))
+        (unless (zerop color)
+          (let ((op (%make-canvas-op kind (c:rect-x box) (c:rect-y box)
+                                     (c:rect-w box) (c:rect-h box))))
+            (setf (canvas-op-color op) color)
+            (push op ops)))
+        (setf (canvas-ops canvas) ops))))
+  nil)
+
+(defun canvas-note-fill (canvas rect color)
+  "Record a fill of RECT — or the whole canvas when NIL — in COLOR."
+  (canvas-note-paint canvas :fill
+                     (if rect
+                         (c:make-rect (c:rect-x rect) (c:rect-y rect)
+                                      (c:rect-w rect) (c:rect-h rect))
+                         (canvas-bounds-rect canvas))
+                     color))
+
+(defun canvas-note-blit (canvas rect)
+  "Record a picture painted inside RECT."
+  (canvas-note-paint canvas :blit rect #xffffffff))
+
+(defun canvas-note-text (canvas x y string color scale font tracking width)
+  "Record STRING painted at (X, Y) in CANVAS's log, clipped to the canvas."
+  (unless (zerop (length string))
+    (let* ((cell-w (max 1 (* scale (+ (p:font-width font) tracking))))
+           (height (max 1 (* scale (p:font-height font))))
+           (op (%make-canvas-op :text x y (max 1 width) height)))
+      (setf (canvas-op-color op) color
+            (canvas-op-text op) string
+            (canvas-op-cell-w op) cell-w
+            (canvas-op-scale op) scale)
+      (dolist (run (canvas-op-clip-text op (canvas-bounds-rect canvas) t))
+        (push run (canvas-ops canvas)))))
+  nil)
+
+(defun canvas-paint-rects (canvas)
+  "Every rectangle CANVAS's log says it holds."
+  (loop for op in (and canvas (canvas-ops canvas))
+        collect (canvas-op-rect op)))
+
+(defvar *paint-faults* '()
+  "The last few damage faults, newest first, as (OVERLAY . RECTS).
+
+A fault is a commit whose damage did not cover something the log says the
+buffer painted.  Bounded to sixteen so a bug that fires every frame cannot grow
+the list without bound.")
+
+(defun surface-paint-fault (canvas shown damage)
+  "The painted rectangles DAMAGE does not cover, or NIL.
+
+DAMAGE is what OVERLAY-COMMIT is about to tell the compositor changed.
+CANVAS and SHOWN are the buffer being attached and the one on screen; every
+op either of them holds is a place where the pixels differ between the two or
+are about to.  T as DAMAGE covers the whole surface and cannot fault."
+  (when (listp damage)
+    (loop for rect in (append (canvas-paint-rects canvas)
+                              (canvas-paint-rects shown))
+          unless (rects-cover-p damage rect)
+            collect rect)))
 
 (defun make-shm-file (size)
   "An anonymous file of SIZE bytes in the runtime directory.
@@ -236,6 +430,7 @@ bignum as far as the compiler is concerned, so without it SBCL emits generic
 arithmetic and twenty-two compilation notes, and this project does not have a
 build you scroll past."
   (declare (type (unsigned-byte 32) color))
+  (canvas-note-fill canvas rect color)
   (let* ((data (canvas-data canvas))
          (scale (canvas-scale canvas))
          (width (canvas-width canvas))
@@ -321,6 +516,7 @@ index arithmetic fixnum."
         (declare (type (simple-array (unsigned-byte 32) (*)) data))
         (multiple-value-setq (left top draw-w draw-h)
           (picture-fit rect width height))
+        (canvas-note-blit canvas (c:make-rect left top draw-w draw-h))
         (when background
           (let ((color (the (unsigned-byte 32) background)))
             (loop for y of-type fixnum from (max 0 (c:rect-y rect))
@@ -425,7 +621,9 @@ is different on every row, which is what makes it a glyph."
              (incf pen (the fixnum (* total (+ font-width tracking)))))
     ;; Logical, so a caller's pen arithmetic stays in the units it started in.
     ;; Exact: the advance is a whole multiple of the device scale.
-    (floor (- pen origin-x) device)))
+    (let ((width (floor (- pen origin-x) device)))
+      (canvas-note-text canvas x y string color scale font tracking width)
+      width)))
 
 ;;; ------------------------------------------------------- shell surfaces
 
@@ -656,6 +854,10 @@ which is 33 megabytes on a 2x monitor to guard against a thing no drawer does."
   (let ((drawn (canvas-drawn canvas)))
     (unless (eq drawn t)
       (dolist (rect drawn) (canvas-fill canvas 0 rect)))
+    ;; A whole-canvas buffer erases nothing and is about to be repainted whole;
+    ;; its log would otherwise describe the frame two redraws back until the
+    ;; first fill lands.
+    (when (eq drawn t) (setf (canvas-ops canvas) nil))
     (setf (canvas-drawn canvas) t)
     drawn))
 
@@ -898,10 +1100,10 @@ Forgetting our reference is the whole of what a client does here."
       ;; logical rectangles the drawers work in are scaled here, in the one
       ;; place that knows both units, and clipped because a rectangle may sit
       ;; partly off the canvas and a negative width is a protocol error.
-      (let ((damage (surface-damage (canvas-drawn canvas)
-                                    (let ((shown (overlay-committed overlay)))
-                                      (if shown (canvas-drawn shown) t))))
-            (scale (canvas-scale canvas)))
+      (let* ((shown (overlay-committed overlay))
+             (damage (surface-damage (canvas-drawn canvas)
+                                     (if shown (canvas-drawn shown) t)))
+             (scale (canvas-scale canvas)))
         (if (eq damage t)
             (wl:wl-surface.damage-buffer surface 0 0
                                          (canvas-width canvas)
@@ -915,7 +1117,19 @@ Forgetting our reference is the whole of what a client does here."
                                  (* scale (c:rect-bottom r)))))
                 (when (and (< x right) (< y bottom))
                   (wl:wl-surface.damage-buffer surface x y
-                                               (- right x) (- bottom y)))))))
+                                               (- right x) (- bottom y))))))
+        ;; Damage is a declaration, and this is the check that it matches what
+        ;; was actually painted: a drawer that under-records leaves stale pixels
+        ;; on screen, and nothing else in the program can see that without
+        ;; reading the pixels back.
+        (let ((fault (surface-paint-fault canvas shown damage)))
+          (when fault
+            (setf *paint-faults*
+                  (subseq (cons (cons (overlay-name overlay) fault) *paint-faults*)
+                          0 (min 16 (1+ (length *paint-faults*)))))
+            (note-once (cons :damage-fault (overlay-kind overlay))
+                       "overlay ~a: damage leaves ~d painted rect~:p undamaged: ~s"
+                       (overlay-name overlay) (length fault) fault))))
       ;; Before the commit, because the callback is a question about *this*
       ;; frame: wl_surface.frame is a request on the pending surface state and
       ;; asking after the commit asks about the next one.

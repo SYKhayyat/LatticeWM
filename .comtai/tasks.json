@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "next_id": 42,
+  "next_id": 47,
   "tasks": [
     {
       "id": 1,
@@ -599,6 +599,67 @@
       },
       "created": "2026-12-20T16:45:07.868723697Z",
       "updated": "2026-12-20T17:20:17.886869209Z"
+    },
+    {
+      "id": 42,
+      "title": "bare-metal measurement 1: canvas display list + (screen-state) text snapshot",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/surface.lisp"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-21T16:31:49.056833927Z",
+      "updated": "2026-12-21T17:17:22.582879519Z"
+    },
+    {
+      "id": 43,
+      "title": "bare-metal measurement 2: damage-coverage invariant on commit",
+      "state": "done",
+      "branch": "main",
+      "location": {
+        "file": "src/runtime/surface.lisp"
+      },
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-21T16:31:49.106987912Z",
+      "updated": "2026-12-21T17:17:22.612999419Z"
+    },
+    {
+      "id": 44,
+      "title": "bare-metal measurement 3: live frame journal + invariants",
+      "state": "todo",
+      "branch": "main",
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-21T16:31:49.193739339Z",
+      "updated": "2026-12-21T16:31:49.193739339Z"
+    },
+    {
+      "id": 45,
+      "title": "bare-metal measurement 4: uinput driver + scripted session",
+      "state": "todo",
+      "branch": "main",
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-21T16:31:49.239217349Z",
+      "updated": "2026-12-21T16:31:49.239217349Z"
+    },
+    {
+      "id": 46,
+      "title": "bare-metal measurement 5: VT wrapper + nested runner",
+      "state": "todo",
+      "branch": "main",
+      "origin": {
+        "kind": "manual"
+      },
+      "created": "2026-12-21T16:31:49.280933430Z",
+      "updated": "2026-12-21T16:31:49.280933430Z"
     }
   ],
   "last_commit": "b0d2ccd9b45140734b0e464659e0d0c7f40b014a"

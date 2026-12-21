@@ -318,3 +318,171 @@ pool and closes it -- so DESTROY-CANVAS must treat -1 as ordinary rather than
 closing it and swallowing an EBADF per overlay resize."
   (let ((canvas (r::%make-canvas :size 0 :data (sb-sys:int-sap 0) :fd -1)))
     (finishes (r:destroy-canvas canvas))))
+
+;;; ------------------------------------------------- what a canvas says it holds
+
+(test a-canvas-remembers-the-strings-it-was-drawn-from
+  "The canvas op log is the text grid the pixels came from, readable without a
+screenshot.  Two rows drawn at different Y come back as two lines, top first."
+  (with-canvases ((canvas 160 48))
+    (let ((p:*policy* (policy)))
+      (r:canvas-fill canvas #xff000000)
+      (r:canvas-text canvas 8 4 "one" #xffffffff)
+      (r:canvas-text canvas 8 24 "two" #xffffffff)
+      (is (equal '("one" "two") (r::canvas-text-lines canvas))))))
+
+(test a-fill-takes-away-the-text-it-covers
+  "What covers a character on the screen takes it out of the record too, so
+the text snapshot agrees with the pixels about staleness."
+  (with-canvases ((canvas 160 32))
+    (let* ((p:*policy* (policy))
+           (cell (r:text-width "m")))
+      (r:canvas-fill canvas #xff000000)
+      (r:canvas-text canvas 8 4 "abcde" #xffffffff)
+      ;; an opaque fill over the middle two cells only
+      (r:canvas-fill canvas #xff000000
+                     (c:make-rect (+ 8 cell) 4 (* 2 cell) 16))
+      (is (equal '("a  de") (r::canvas-text-lines canvas))
+          "b and c are gone, and the survivors keep their columns"))))
+
+(test erasing-a-partial-frame-clears-its-log-with-its-pixels
+  "An incremental drawer's next frame into the same buffer erases what the
+canvas held; the log must lose the same rectangles the pixels do."
+  (with-canvases ((canvas 120 32))
+    (let* ((p:*policy* (policy))
+           (overlay (make-instance 'r:overlay :kind :test)))
+      (setf (r::overlay-canvas overlay) canvas)
+      (r:canvas-text canvas 8 4 "stale" #xffffffff)
+      (r:overlay-drew overlay (list (c:make-rect 0 0 120 32)))
+      (r::canvas-erase canvas)
+      (is (null (r::canvas-text-lines canvas))
+          "the text is gone from the log")
+      (is (zerop (pixel-at canvas 8 4))
+          "and the pixels are zeroed by the same erase"))))
+
+;;; ------------------------------------------------------ the damage invariant
+
+(test a-damage-union-covers-what-it-covers
+  "RECT-SUBTRACT-LIST splits a rectangle into the slabs a cut leaves, without
+overlap and without losing any area."
+  (let* ((target (c:make-rect 0 0 10 10))
+         (cut (c:make-rect 3 3 4 4))
+         (pieces (r::rect-subtract-list target cut)))
+    (is (= (- (* 10 10) (* 4 4))
+           (reduce #'+ pieces :key (lambda (piece)
+                                     (* (c:rect-w piece) (c:rect-h piece)))))
+        "the pieces keep every pixel the cut did not take")
+    (is (not (some (lambda (piece) (c:rect-intersect piece cut)) pieces))
+        "and none of them overlaps the cut")
+    (is (r::rects-cover-p (cons cut pieces) target))
+    (is (not (r::rects-cover-p pieces target))
+        "the cut itself stays uncovered")))
+
+(test damage-that-leaves-painted-rects-out-is-reported
+  "What OVERLAY-COMMIT sends the compositor is a declaration; this is the check
+that it covers what the op log says the buffer and the shown buffer hold."
+  (with-canvases ((canvas 80 40) (shown 80 40))
+    (r:canvas-fill canvas #xff000000 (c:make-rect 0 0 20 20))
+    (r:canvas-fill shown #xff000000 (c:make-rect 40 10 10 10))
+    (is (null (r::surface-paint-fault canvas shown t))
+        "whole-surface damage cannot leave anything out")
+    (is (null (r::surface-paint-fault
+               canvas shown
+               (list (c:make-rect 0 0 20 20) (c:make-rect 40 10 10 10))))
+        "both buffers' painted rects covered")
+    (let ((fault (r::surface-paint-fault canvas shown
+                                         (list (c:make-rect 0 0 10 20)))))
+      (is (= 2 (length fault))
+          "the uncovered part of the new buffer and the shown rect both report")
+      (is (find-if (lambda (rect) (= 0 (c:rect-x rect))) fault))
+      (is (find-if (lambda (rect) (= 40 (c:rect-x rect))) fault)))))
+
+;;; ------------------------------------------------------------- screen state
+
+(test screen-state-describes-outputs-surfaces-and-paint-faults
+  "SCREEN-STATE is the whole visible session as one readable plist: outputs,
+cursor, every shell surface with the lines its buffer holds, and the damage
+faults the commit check has collected — no compositor, no image."
+  (with-canvases ((canvas 320 24))
+    (multiple-value-bind (world left right) (two-output-world :w 320 :h 200)
+      (declare (ignore right))
+      (let* ((p:*policy* (policy))
+             (r:*world* world)
+             (p:*seat* nil)
+             (r:*server* nil)
+             (r::*paint-faults* '())
+             (overlay (r:overlay-for :echo left)))
+        (setf (c:world-cursor world) '(0 (2 . 1)))
+        (r:canvas-fill canvas #xff000000)
+        (r:canvas-text canvas 8 4 "status here" #xffffffff)
+        (setf (r::overlay-visible-p overlay) t
+              (r::overlay-committed overlay) canvas
+              (r::overlay-rect overlay) (c:make-rect 0 176 320 24))
+        (unwind-protect
+             (let* ((state (r:screen-state))
+                    (outputs (getf state :outputs))
+                    (surfaces (getf state :surfaces))
+                    (echo (find :echo surfaces :key (lambda (row) (getf row :kind)))))
+               (is (eql 1 (getf state :version)))
+               (is (stringp (getf state :policy)))
+               (is (equal '(0 (2 . 1)) (getf state :cursor)))
+               (is (= 2 (length outputs)))
+               (is (equal '("left" "right")
+                          (mapcar (lambda (row) (getf row :name)) outputs)))
+               (is (equal (list :x 0 :y 0 :w 320 :h 200)
+                          (getf (first outputs) :rect)))
+               (is-true echo "the echo overlay is reported")
+               (is (eq t (getf echo :visible)))
+               (is (equal '("status here") (getf echo :lines))
+                   "its text is the string it was drawn from")
+               (is (equal (list :x 0 :y 176 :w 320 :h 24) (getf echo :rect)))
+               (is (null (getf state :paint-faults))))
+          (setf (r::overlay-visible-p overlay) nil
+                (r::overlay-committed overlay) nil)
+          (remhash (cons :echo left) r::*overlays*))))))
+
+(test a-window-row-says-its-geometry-disposition-and-output
+  "The window half of SCREEN-STATE is the replay row plus focus and output, so
+a layout bug is a diff rather than a description."
+  (multiple-value-bind (world left right) (two-output-world :w 320 :h 200)
+    (declare (ignore right))
+    (let* ((p:*policy* (policy))
+           (r:*world* world)
+           (p:*seat* nil)
+           (r:*server* nil)
+           (window (win "foot")))
+      (setf (c:window-title window) "a shell"
+            (c:window-rect window) (c:make-rect 0 0 160 100))
+      (let ((row (r::screen-window-row window)))
+        (is (string= "foot" (getf row :app-id)))
+        (is (string= "a shell" (getf row :title)))
+        (is (equal (list :x 0 :y 0 :w 160 :h 100) (getf row :rect)))
+        (is (equal "left" (getf row :output)))))))
+
+(test screen-text-draws-windows-and-overlay-text-at-their-positions
+  "SCREEN-TEXT is the screen as coarse ASCII: a labelled box for each window,
+and the overlay's own text cells where its buffer put them."
+  (with-canvases ((canvas 320 16))
+    (multiple-value-bind (world left right) (two-output-world :w 320 :h 200)
+      (declare (ignore right))
+      (let* ((p:*policy* (policy))
+             (r:*world* world)
+             (p:*seat* nil)
+             (r:*server* nil)
+             (overlay (r:overlay-for :echo left)))
+        (setf (c:world-cursor world) '(0 (2 . 1)))
+        (setf (r::overlay-visible-p overlay) t
+              (r::overlay-committed overlay) canvas
+              (r::overlay-rect overlay) (c:make-rect 0 184 320 16))
+        (r:canvas-fill canvas #xff000000)
+        (r:canvas-text canvas 8 0 "hi there" #xffffffff)
+        (unwind-protect
+             (let ((lines (r:screen-text left)))
+               (is (search "output=left" (first lines)))
+               (is (some (lambda (line) (search "hi there" line)) lines)
+                   "the overlay text appears on some grid line")
+               (is (> (length lines) 5)
+                   "a header and a grid of rows"))
+          (setf (r::overlay-visible-p overlay) nil
+                (r::overlay-committed overlay) nil)
+          (remhash (cons :echo left) r::*overlays*))))))

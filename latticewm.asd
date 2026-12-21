@@ -356,6 +356,10 @@ system, an infinite zoomable plane of cells, is a proof of."
        ;; themselves.
        (:file "vocabulary" :depends-on ("config"))
        (:file "state" :depends-on ("server" "minibuffer" "sequence" "history" "verbs" "tags"))
+       ;; Measurement without a screenshot: the whole visible session as one
+       ;; plist, and the program's own surfaces as text, read from the canvas
+       ;; op log in surface.lisp.  After state, whose replay rows it reuses.
+       (:file "screen" :depends-on ("server" "surface" "state" "outputs"))
        (:file "main" :depends-on ("server" "minibuffer" "help" "config" "welcome" "emit" "sequence" "swank" "input" "session" "ipc" "verbs" "state" "profiles"))
        ;; #124: the command line, which calls back into MAIN for the one
        ;; branch that runs the window manager and needs nothing else from it.

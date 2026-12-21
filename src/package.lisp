@@ -745,6 +745,9 @@ keybindings, the command registry, and the session loop.")
    #:canvas-text #:picture-fit #:argb
    #:ensure-overlay #:overlay-commit #:overlay-hide #:overlay-rect
    #:overlay-drew #:canvas-drawn #:surface-damage
+   ;; Measurement without a screenshot: what the session says it is showing,
+   ;; and what its own surfaces have painted (runtime/screen.lisp).
+   #:screen-state #:screen-text
    #:text-width #:text-height
    #:server-compositor #:server-shm
    #:*help-visible* #:help-entries #:binding-description #:truncate-text

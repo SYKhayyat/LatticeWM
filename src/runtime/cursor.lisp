@@ -106,8 +106,28 @@ correct."
                           (when (and focusedp p:*empty-pane-hint*
                                      (> (c:rect-w box) 220)
                                      (> (c:rect-h box) 90))
-                            (let* ((lines (hint-lines))
+                            (let* ((raw (hint-lines))
                                    (line-height (+ 8 (text-height :scale 1)))
+                                   ;; THE HINT HAS TO FIT INSIDE THE BOX IT IS
+                                   ;; DRAWN IN.  The guard above asked only
+                                   ;; whether the box was wide enough for a
+                                   ;; hint, not whether the hint was narrower
+                                   ;; than the box, so a long key list ran out
+                                   ;; of both sides and outside the rectangle
+                                   ;; OVERLAY-DREW records -- and the next
+                                   ;; frame, erasing exactly that rectangle,
+                                   ;; left the overflowing pixels on screen as a
+                                   ;; stale label.  The damage check in
+                                   ;; OVERLAY-COMMIT caught it on the first
+                                   ;; real compositor run.
+                                   (cell (max 1 (text-width "m" :scale 1)))
+                                   (room (max 1 (floor (- (c:rect-w box) 8)
+                                                       cell)))
+                                   (lines (mapcar (lambda (text)
+                                                    (if (<= (length text) room)
+                                                        text
+                                                        (p:truncate-text text room)))
+                                                  raw))
                                    (top (+ (c:rect-y box)
                                            (floor (- (c:rect-h box)
                                                      (* line-height (length lines)))

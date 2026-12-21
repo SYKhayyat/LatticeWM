@@ -26,7 +26,26 @@ be able to do before anyone else can depend on it.
 
 ## Unreleased
 
-Nothing yet.
+Measurement without a screenshot.  Every pixel the window manager paints on
+its own surfaces goes through `canvas-fill`, `canvas-blit` or `canvas-text`,
+and each canvas now keeps the list of what it painted (clipped per character
+cell when a fill or erase covers it).  `(screen-state)` returns the whole
+visible session as one plist -- outputs, cursor, every managed window's
+rectangle and disposition, and every shell surface with the text lines its
+committed buffer holds -- and `(screen-text)` prints an output as coarse ASCII
+with windows as labelled boxes and overlays over them.  Both are readable over
+the control socket, comparable in tests, and need neither a compositor
+readback nor a person describing pixels.  `doc/BARE-METAL-TESTING.org` now
+leads the bare-metal method with them.
+
+`overlay-commit` now checks its own damage against that log: what it declares
+to the compositor must cover every rectangle the new and shown buffers hold,
+and a shortfall is logged once per overlay kind and listed in
+`(screen-state)`'s `:paint-faults`.  The first real run found one: the empty
+pane's key hint was centred inside its box without being narrowed to fit, so a
+long key list overflowed both sides past the rectangle `overlay-drew`
+recorded, and the next frame's erase left the overflow pixels on screen.  The
+hint is now truncated to the box.
 
 ## 0.3.0
 

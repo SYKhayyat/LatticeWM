@@ -10,16 +10,21 @@ document is how to run the next sessions.
 
 * The method
 
-One rule makes it work: *Claude acts, the person reports what they see.*
+One rule makes it work: *Claude acts, the person reports what they see — and
+for anything the WM painted itself, the program answers first.*
 
 1. Claude runs one command through the control socket
    (=./latticewm --eval '(form)'=).
 2. Claude says what *should* happen, in one or two lines.
-3. The person answers in a few words: "yes", "nothing", "black", "lines",
-   "lost", or how it felt.
-4. Claude compares that with the model (window rects, the cursor, fullscreen
-   flags, the saved tree), and then either moves on or digs.
-5. A mismatch that is clearly a bug is filed as an issue straight away, with
+3. Claude asks the program what its own surfaces hold (=SCREEN-STATE=, below)
+   before asking the person: an overlay left behind, a status line that lost a
+   word or a label in the wrong place is already in the text snapshot, and needs
+   no eyes.
+4. The person answers what only eyes can: "yes", "nothing", "black", "lost",
+   how it felt, or anything about a client's own pixels.
+5. Claude compares that with the model (window rects, the cursor, fullscreen
+   flags, the saved tree) and the text snapshot, then either moves on or digs.
+6. A mismatch that is clearly a bug is filed as an issue straight away, with
    the evidence.  A mismatch that is still unclear is written down and
    reproduced later.
 
@@ -67,9 +72,49 @@ Recovery forms Claude can run over the socket:
   fullscreen (#162).
 - =(latticewm/policy::run-command "zoom-reset")=: any command, by name.
 
+** Seeing without a screenshot
+
+The window manager's own surfaces are drawn from text and rectangles through
+four functions (=canvas-fill=, =canvas-rect=, =canvas-blit=, =canvas-text=),
+and each canvas now keeps the list of what it painted.  Two forms read that:
+
+- =(latticewm/runtime:screen-state)=: the whole visible session as one plist —
+  policy class, cursor, every output, every managed window with rectangle,
+  disposition, focus and output, and every shell surface (echo, cursor box,
+  help, map, preview, extensions') with its rectangle and the *text lines* its
+  committed buffer currently holds, plus any =:paint-faults= (see below).
+- =(latticewm/runtime:screen-text)=: the current output as ASCII — a labelled
+  box per window, overlays' fills and text at their own positions.  A coarse
+  picture that prints, pastes and diffs.
+
+Use them over the socket.  The printer clamps length, so ask for the whole form:
+
+#+begin_example
+./latticewm --eval '(let ((*print-length* nil) (*print-level* nil)) (screen-state))'
+./latticewm --eval '(screen-text)'
+#+end_example
+
+Take one before and one after a step and diff them; that is the measurement.
+An overlay still in =:surfaces= with =:visible t= after it was closed, a status
+line whose =:lines= lost a segment, or a window whose =:rect= disagrees with
+what you asked for are all visible here without the person saying a word.
+
+What it cannot see: what a client drew inside its own buffer, and whether the
+compositor really put our pixels where we asked.  Those still need a person or
+a readback probe reported as numbers.
+
+THE DAMAGE CHECK RUNS ON EVERY COMMIT.  When an overlay commits, what it
+declares damaged to the compositor is compared with what the op log says the
+new and shown buffers actually hold (=surface-paint-fault= in
+runtime/surface.lisp).  A drawer that under-records leaves stale pixels on
+screen and nothing else could see it.  Faults appear in =:paint-faults= and in
+the log at =:warn= (once per overlay kind).
+
 ** Evidence to capture for every finding
 
-- The model:
+- =SCREEN-STATE= at the moment of the finding, and the one from before the
+  step, if there was one.
+- The model (a subset of SCREEN-STATE, still handy alone):
   : (mapcar (lambda (w) (list (latticewm/core:window-title w)
   :                           (latticewm/core:window-rect w)
   :                           (latticewm/core:window-fullscreen-p w)))
