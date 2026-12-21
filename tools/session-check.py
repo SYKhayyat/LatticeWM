@@ -282,11 +282,12 @@ def run_session(args):
         # Split: the layout changes, and the model still holds.  On a desktop
         # that owns Super+d (show desktop) the vertical split key stands in.
         before_state = session.state()
-        session.tap("super+s" if args.avoid_host_shortcuts else "super+d")
+        split_chord = "super+s" if args.avoid_host_shortcuts else "super+d"
+        session.tap(split_chord)
         after_split = session.state()
-        session.check("Super+d changes the screen",
+        session.check("%s changes the screen" % split_chord,
                       after_split != before_state)
-        session.invariants_and_damage_clean("after Super+d")
+        session.invariants_and_damage_clean("after %s" % split_chord)
 
         # Spawn a terminal if the session has one; a missing terminal is not a
         # failure of the window manager.
@@ -309,8 +310,9 @@ def run_session(args):
 
         # Focus moves through the panes.
         before_cursor = cursor(session.state())
-        session.tap("super+k" if args.avoid_host_shortcuts else "super+l")
-        session.check("Super+l moves the cursor (or stays on one pane)",
+        focus_chord = "super+k" if args.avoid_host_shortcuts else "super+l"
+        session.tap(focus_chord)
+        session.check("%s leaves a cursor somewhere" % focus_chord,
                       cursor(session.state()) is not None,
                       before_cursor)
         session.invariants_and_damage_clean("after focus moves")

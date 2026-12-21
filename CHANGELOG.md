@@ -54,7 +54,9 @@ check damage coverage too.  `tools/uinput-drive.py` passes the legacy
 `UI_SET_EVBIT`/`UI_SET_KEYBIT` ints by value through libc's ioctl (a python
 fcntl buffer pointer was refused with EINVAL); `session-check` has
 `--avoid-host-shortcuts` for a session nested in a desktop that reserves some
-of the same Meta chords, and its first chord is a focus gate.
+of the same Meta chords, and its first chord is a focus gate.  `lattice-nested`
+gives each nested run its own `XDG_STATE_HOME` beside its logs, so a nested
+test can no longer save its trial layout over the real session's state.
 
 A flight recorder for the live session.  `(journal)` returns a bounded ring of
 what happened, newest first: one entry per command (source, cursor before and

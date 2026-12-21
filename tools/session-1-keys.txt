@@ -10,6 +10,12 @@
 # and compare with what Session 1 says should have happened.  Spawn keys only
 # work when the program they name is installed; a session that does nothing on
 # Super+O and Super+B is the script asking for something absent, not a failure.
+#
+# BARE METAL ONLY.  This script sends Meta+1/2, Meta+D, Meta+L and the arrow
+# chords; a desktop that reserves them (KDE: task manager, show desktop, lock
+# screen, quick tile) will take them before any nested session sees them.  For
+# a nested session use tools/session-check.py --avoid-host-shortcuts, which
+# skips/substitutes those chords.
 
 sleep 1.5
 

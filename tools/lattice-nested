@@ -33,6 +33,14 @@ mkdir -p "$logs"
 stamp=$(date +%F-%H%M%S)
 cd "$REPO" || exit 1
 
+# A NESTED TEST MUST NOT TOUCH THE REAL SESSION'S STATE.  STATE.LISP, THE
+# SCRATCHPAD CLAIMS AND THE LOG LIVE UNDER XDG_STATE_HOME, and a nested run
+# with --no-restore used to save its empty trial layout over the layout a real
+# session had saved.  Give each nested run a state directory of its own beside
+# its logs; the real ~/.local/state/latticewm is then untouched.
+export XDG_STATE_HOME=${LATTICEWM_NESTED_STATE_HOME:-$logs/nested-state-$stamp}
+mkdir -p "$XDG_STATE_HOME"
+
 export WLR_BACKENDS=wayland
 # A nested output is a window, not a scanout: pixman avoids needing a GL device
 # on a host that may not hand one out.  Override with WLR_RENDERER=gl if wanted.
