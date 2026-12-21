@@ -236,9 +236,21 @@ def run_session(args):
                       len(windows(base)) == 0, len(windows(base)))
 
         # Help overlay: open, read the text, dismiss, gone.
+        #
+        # THIS FIRST CHORD IS ALSO THE FOCUS GATE.  uinput goes to whatever has
+        # keyboard focus on the seat; when the session under test is nested in
+        # a desktop and its window does not have focus, every chord after this
+        # would land in the desktop instead -- Super+1/2 on a KDE virtual
+        # desktop, Super+q on a focused window.  Super+/ is harmless in both
+        # places, so if it does not open HELP here, stop before anything that
+        # could touch the host.
         session.tap("super+slash", 0.6)
         opened = session.wait(lambda: surface(session.state(), ":HELP"), 2.0)
         session.check("Super+/ shows the help overlay", bool(opened))
+        if not opened:
+            print("  stop  keys did not reach the session under test (its "
+                  "window is not focused); aborting before more chords")
+            return 3
         if opened:
             joined = " ".join(getf(opened, ":LINES") or [])
             session.check("the help overlay has key bindings in it",
@@ -323,6 +335,41 @@ def run_session(args):
     return 0 if session.failures == 0 else 1
 
 
+def run_no_keys(display):
+    """Checks that need no keyboard: screen-state, screen-text and the probe."""
+    session = Session(display, None)
+    base = session.state()
+    session.check("screen-state answers with version 1",
+                  getf(base, ":VERSION") == 1)
+    session.check("it names the policy class",
+                  isinstance(getf(base, ":POLICY"), str))
+    session.check("at least one output is reported",
+                  bool(getf(base, ":OUTPUTS")))
+    echo = surface(base, ":ECHO")
+    session.check("the echo area is visible", bool(echo))
+    if echo:
+        session.check("the status line has text",
+                      any(getf(echo, ":LINES") or []))
+    session.invariants_and_damage_clean("initial state")
+    lines = session.text()
+    session.check("screen-text prints a header",
+                  isinstance(lines, list) and lines and "output=" in lines[0])
+    session.check("screen-text prints a grid of rows", len(lines) > 5,
+                  len(lines))
+    probe = evaluate(
+        "(let ((*print-length* nil) (*print-level* nil)) (screen-probe))",
+        display)
+    surfaces = getf(probe, ":SURFACES") or []
+    bad = [getf(row, ":KIND") for row in surfaces
+           if getf(row, ":LOG-MATCHES-P") is False]
+    session.check("every probed surface's pixels match its op log",
+                  not bad, bad)
+    session.check("the probe found at least one surface", bool(surfaces))
+    print("\n%d checks, %s" % (session.checks,
+                               "PASS" if session.failures == 0 else "FAIL"))
+    return 0 if session.failures == 0 else 1
+
+
 def selftest():
     sample = '''(:VERSION 1 :POLICY "LATTICE-POLICY"
  :CURSOR (0 (4 . 4)) :OUTPUTS ((:NAME "WL-1" :RECT (:X 0 :Y 0 :W 1280 :H 720)))
@@ -345,9 +392,13 @@ def main():
         description="Session 1 key steps with screen-state assertions.")
     parser.add_argument("--device-name", default="latticewm-session-check")
     parser.add_argument("--selftest", action="store_true")
+    parser.add_argument("--no-keys", action="store_true",
+                        help="only the checks that need no keyboard")
     args = parser.parse_args()
     if args.selftest:
         return selftest()
+    if args.no_keys:
+        return run_no_keys(find_display())
     return run_session(args)
 
 

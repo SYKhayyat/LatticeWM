@@ -215,7 +215,13 @@ asserts on the answers -- help opens and closes, workspaces switch, splits
 change the screen, a spawned window is placed and focused, every probed surface
 matches its op log, and no live invariant or damage fault appeared.  A step
 whose program is not installed is a skip, not a failure.  =--selftest= checks
-the parser offline.  Permissions are the same as the driver above.
+the parser offline and =--no-keys= runs the checks that need no keyboard.
+
+Its first chord (Super+/) is also a focus gate: uinput goes to whatever holds
+keyboard focus on the seat, so when the session under test is nested in a
+desktop and its window is not focused the other chords would land in the
+desktop.  If help does not open in the session under test, it stops there.
+Permissions are the same as the driver above.
 
 Requires the user to be in the =uinput= group (re-login after adding) or a udev
 rule =KERNEL=="uinput", GROUP="uinput", MODE="0660"=.  Without either it exits 2

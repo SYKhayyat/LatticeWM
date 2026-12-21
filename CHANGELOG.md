@@ -46,7 +46,9 @@ replay the log onto a blank buffer and compare checksums (T, NIL, or
 `:UNSUPPORTED` for a blit).  `(screen-diff before after)` names what changed
 between two `screen-state` snapshots.  `tools/session-check.py` runs the
 Session 1 key steps through the virtual keyboard with `screen-state`,
-`screen-text`, `screen-probe` and `journal` assertions between them;
+`screen-text`, `screen-probe` and `journal` assertions between them (its first
+chord is a focus gate that stops before any other key can land in the host
+desktop; `--no-keys` runs the model-only checks);
 `tools/sequences.lisp` gained a `:damage-fault` rule so random command sequences
 check damage coverage too.
 
