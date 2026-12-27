@@ -663,7 +663,7 @@ the command people reach for after ten minutes of resizing."
       ;; equalized.  A stack (tabs) or another container that shows one child
       ;; at a time cannot be equalized — EQUALIZE-CONTAINER answers NIL for
       ;; it — and the nearest enclosing split is then an ancestor above it.
-      (loop for depth from (1- (length path)) downto 1
+      (loop for depth from (length path) downto 1
             for parent = (c:resolve-path root (subseq path 0 (1- depth)))
             when parent
               thereis (p:equalize-container policy parent)))))
@@ -728,7 +728,7 @@ NEXT-WORKSPACE, which is this command aimed at the root."
           (when (plusp n)
             (let ((index (mod (+ (or (c:container-selection container) 0) step)
                               n)))
-              (if (eq container (workspace-stack))
+              (if (eq container (c:world-workspaces *world*))
                   ;; The root's alternatives are *workspaces*, so switching one
                   ;; is a workspace switch and must move the output too -- the
                   ;; same one-writer path SHOW-WORKSPACE uses, with the trade
@@ -754,7 +754,7 @@ alternatives stop being alternatives and all become visible at once."
   (with-relayout
     (multiple-value-bind (container prefix) (enclosing-alternatives)
       (when container
-        (if (eq container (workspace-stack))
+        (if (eq container (c:world-workspaces *world*))
             ;; The root's alternatives are *workspaces*, not tabs: dissolving
             ;; them into a split would remove the workspace layer from the
             ;; session and lay every workspace out side by side.
