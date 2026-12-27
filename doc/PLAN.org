@@ -1046,6 +1046,12 @@ and the ~compact~ family — the last on merit rather than budget, since
 [[file:DESIGN.org::#d6][D6]] made the lattice infinite and there is no scarcity to
 compact *for*.
 
+*Two of those came back.* Ephemeral jump labels are ~lattice/labels.lisp~ — letter
+badges over the occupied cells and a key grab that expires and always releases —
+and pan animation is ~lattice/policy.lisp~, a glide timed by the animation model
+as the ~:pan~ transition with ~*pan-animation*~ to turn it off. Bonds and the
+~compact~ family remain cut.
+
 #+CLAIM: (find-command "name-cell")
 #+CLAIM: (find-command "goto-name")
 

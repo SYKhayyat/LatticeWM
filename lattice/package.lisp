@@ -42,6 +42,10 @@ motion runs straight through the cell boundary as though it were not there.")
    #:viewport #:viewport-origin #:viewport-cols #:viewport-rows
    #:viewport-cells #:viewport-contains-p #:ensure-visible
    #:zoom-index #:set-zoom #:zoom-origin #:cell-rects #:cell-tracks
+   ;; the camera's glide: DESIGN's open question, pan animation
+   #:*pan-animation* #:*pan-flight* #:*pan-timer-name* #:pan-origin
+   #:pan-viewport #:pan-cell-between #:pan-flight-advance #:pan-flight-tick
+   #:pan-flight-stop
    ;; the policy
    #:lattice-mixin #:lattice-policy #:lattice-policy-class
    #:*zoom-mode* #:*zoom-ladder* #:*cell-width* #:*cell-height* #:*cell-gap*
@@ -67,6 +71,15 @@ motion runs straight through the cell boundary as though it were not there.")
    ;; L13/L14: the hold modifier, and what releasing it restores.
    #:*hold-view* #:hold-view-active-p #:hold-overlay-active-p
    #:hold-view-begin #:hold-view-end #:hold-view-dismiss
+   ;; L16: DESIGN D1's ephemeral jump labels -- a letter badge per occupied
+   ;; cell, and a key grab that expires and always releases.
+   #:*jump-label-alphabet* #:*jump-label-timeout* #:*jump-label-background*
+   #:*jump-label-foreground* #:*jump-label-scale* #:*jump-label-timer-name*
+   #:*jump-label-watch-interval* #:*jump-labels* #:*jump-label-keymaps*
+   #:*jump-label-started* #:jump-labels-active-p #:jump-label-cells
+   #:jump-label-strings #:jump-label-keymap #:jump-labels-grabbed-p
+   #:jump-labels-end #:jump-labels-expire #:jump-labels-begin
+   #:jump-label-go #:draw-jump-labels #:draw-jump-labels-on
    ;; #30: the map is a picture with addresses on it, so a click on one is a
    ;; request to go there.
    #:map-cell-at #:map-area #:goto-pointer

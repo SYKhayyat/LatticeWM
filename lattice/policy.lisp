@@ -168,14 +168,152 @@ overlay.  This is the cheapest useful form of the third.
 0.7 it starts to look like a toy.")
 
 ;;; ==================================================================
+;;; THE CAMERA, ANIMATED — panning as a short glide
+;;; ==================================================================
+;;;
+;;; DESIGN's open question `pan animation' is the one kind of motion this
+;;; program *may* animate.  Zoom is answered by the protocol: there is no
+;;; scaling primitive, so an animated zoom would resize every window every
+;;; frame.  A pan only moves windows -- set_position -- and moving a window is
+;;; cheap, so the camera can glide from one origin to another over a fraction
+;;; of a second instead of arriving between one frame and the next.
+;;;
+;;; THE MODEL IS AT THE DESTINATION AT ONCE; ONLY THE DRAWING IS BEHIND.  The
+;;; viewport's recorded origin is set to the target the moment a pan is asked
+;;; for, and every reader of the viewport -- ensure-visible, the zoom anchor,
+;;; plane-state, an undo -- sees the destination exactly as it did before this
+;;; existed.  What glides is PAN-ORIGIN, the cell the plane is *drawn* from
+;;; while the transition is in flight, and CELL-TRACKS lays out from it.  A
+;;; pan that were recorded half-way would make every question about the
+;;; viewport depend on which frame it was asked in.
+;;;
+;;; AND IT IS TIMED BY THE ANIMATION TABLE, not by a number of its own: the
+;;; transition is :PAN, so `M-x animation pan ease-in 0.3' gives panning its
+;;; own timing, *ANIMATION-DURATION* is the shipped one, and a duration of
+;;; zero -- or *PAN-ANIMATION* NIL -- arrives at once and starts no clock.
+
+(p:define-option *pan-animation* t
+  "Whether the camera glides to where it is panned instead of jumping there.
+
+Timing is the animation table's :PAN transition (see *ANIMATION-DURATION* and
+*ANIMATION-CURVE*), which `M-x animation pan ...' times on its own.  NIL moves
+the camera at once.
+
+What does not animate, and why: zoom, because every step is a relayout of
+every window and there is no scaling primitive to animate with; and a pointer
+drag, because the plane follows the hand and must not lag it.")
+
+(defparameter *pan-timer-name* :lattice/pan
+  "The frame timer an animated pan owns.  One name, so a second pan replaces
+the first rather than starting a second clock.")
+
+(defvar *pan-flight* nil
+  "The pan in flight, or NIL.
+
+A plist: the :GRID and its :VIEWPORT, the :FROM and :TO origins, the :ORIGIN
+the plane is being drawn from this frame, and the :STARTED instant.")
+
+(defun pan-cell-between (from to progress)
+  "The cell PROGRESS of the way from FROM to TO, rounded to whole cells.
+
+Whole cells because there is no such thing as a half-cell: a window either
+fits a cell or it does not, so an animated pan steps through the cells between
+the two origins rather than sliding the plane by pixels.  They are the same
+cells the plane will be at when the glide lands, so no frame reflows anything."
+  (cell (+ (cell-x from) (round (* progress (- (cell-x to) (cell-x from)))))
+        (+ (cell-y from) (round (* progress (- (cell-y to) (cell-y from)))))))
+
+(defun pan-origin (grid)
+  "The cell GRID's viewport is drawn from right now.
+
+The viewport's recorded origin, except while a pan is in flight over it and
+not yet arrived -- then the cell the glide has got to.  Asking this rather than
+VIEWPORT-ORIGIN is what makes the pan visible: the layout, the map and the
+overlays all lay out from the cell the plane is *shown* from.
+
+A flight whose destination is no longer the viewport's origin is not this
+viewport's pan any more -- something else moved the camera since -- and is
+ignored; the watchdog in PAN-FLIGHT-ADVANCE takes it down on the next frame."
+  (let ((flight *pan-flight*)
+        (viewport (grid-viewport grid)))
+    (if (and flight
+             (eq (getf flight :grid) grid)
+             (eq (getf flight :viewport) viewport)
+             (cell-equal (getf flight :to) (viewport-origin viewport)))
+        (getf flight :origin)
+        (viewport-origin viewport))))
+
+(defun pan-flight-stop ()
+  "End the pan in flight, wherever it is, and take its frame timer off.
+
+Answers T when there was a flight to stop.  The viewport keeps the origin it
+already has: this is `stop drawing the glide', not `go back'."
+  (when *pan-flight*
+    (setf *pan-flight* nil)
+    (r:remove-timer *pan-timer-name*)
+    (r:mark-dirty)
+    t))
+
+(defun pan-flight-advance (elapsed)
+  "Move the pan in flight to where ELAPSED seconds leaves it.
+
+Answers T when it has arrived, in which case there is no longer a pan in
+flight.  ELAPSED is a parameter rather than read from a clock here for the
+same reason the animation model splits the shape from the clock: `a tenth of a
+second into a pan of four cells' is arithmetic, and arithmetic is checkable."
+  (let ((flight *pan-flight*))
+    (when flight
+      (if (p:animation-finished-p :pan elapsed)
+          (progn (pan-flight-stop) t)
+          (progn
+            (setf (getf flight :origin)
+                  (pan-cell-between (getf flight :from) (getf flight :to)
+                                    (p:animation-progress :pan elapsed)))
+            (r:mark-dirty)
+            nil)))))
+
+(defun pan-flight-tick ()
+  "The frame timer's half of an animated pan: advance it in real time."
+  (let ((flight *pan-flight*))
+    (when flight
+      (pan-flight-advance
+       (/ (float (- (get-internal-real-time) (getf flight :started)) 1.0)
+          (float internal-time-units-per-second 1.0))))))
+
+(defun pan-viewport (grid to)
+  "Send GRID's viewport to the origin TO, gliding when *PAN-ANIMATION* is on.
+
+The viewport's recorded origin is set at once, so the model is at TO before
+this returns; the glide is only in where the plane is drawn from until the
+frame clock has caught up.  A duration of zero in the :PAN transition -- or
+*PAN-ANIMATION* NIL -- arrives at once and starts no clock.  Answers TO."
+  (let* ((viewport (grid-viewport grid))
+         (from (pan-origin grid)))
+    (unless (cell-equal from to)
+      (setf (viewport-origin viewport) to)
+      (if (and *pan-animation* (plusp (second (p:animation-for :pan))))
+          (progn
+            (setf *pan-flight*
+                  (list :grid grid :viewport viewport :from from :to to
+                        :origin from :started (get-internal-real-time)))
+            (r:add-timer *pan-timer-name* r:+frame-interval+ #'pan-flight-tick)
+            (r:mark-dirty))
+          (pan-flight-stop)))
+    (viewport-origin viewport)))
+
+;;; ==================================================================
 ;;; LAYOUT
 ;;; ==================================================================
 
-(defun cell-tracks (grid rect axis)
+(defun cell-tracks (grid rect axis &key (origin nil origin-p))
   "The screen rectangles of the visible tracks along AXIS inside RECT.
 
 :HORIZONTAL gives one rectangle per visible column, :VERTICAL one per visible
 row, each spanning RECT on the other axis.  CELL-RECTS crosses the two.
+
+ORIGIN is the cell the plane is drawn from; when it is not given that is
+PAN-ORIGIN, which is the viewport's own origin except in the middle of an
+animated pan (see *PAN-ANIMATION*).
 
 THE ONE PLACE THAT KNOWS HOW BIG A CELL IS.  It was two, and the second one was
 wrong in a way only :FIXED could see: MAP-MODE-P divided the output width by the
@@ -186,9 +324,8 @@ callers ask this now, so a third zoom mode is one clause here rather than a
 clause here and a division somewhere else."
   (let* ((viewport (grid-viewport grid))
          (horizontal (eq axis :horizontal))
-         (origin (if horizontal
-                     (cell-x (viewport-origin viewport))
-                     (cell-y (viewport-origin viewport))))
+         (drawn (if origin-p origin (pan-origin grid)))
+         (origin (if horizontal (cell-x drawn) (cell-y drawn)))
          (count (if horizontal (viewport-cols viewport) (viewport-rows viewport)))
          (weights (loop for i from 0 below count
                         collect (if horizontal
@@ -233,12 +370,16 @@ is a window drawn on top of somebody else's desktop.  This can only happen under
 nothing is ever dropped."
   (declare (ignorable policy))
   (let* ((viewport (if viewport-p viewport (grid-viewport grid)))
-         (ox (cell-x (viewport-origin viewport)))
-         (oy (cell-y (viewport-origin viewport)))
+         ;; A viewport handed in -- the peek's, mostly -- is drawn from its own
+         ;; origin; the grid's own viewport is drawn from wherever an animated
+         ;; pan has the plane right now.
+         (drawn (if viewport-p (viewport-origin viewport) (pan-origin grid)))
+         (ox (cell-x drawn))
+         (oy (cell-y drawn))
          (cols (viewport-cols viewport))
          (rows (viewport-rows viewport))
-         (columns (cell-tracks grid rect :horizontal))
-         (bands (cell-tracks grid rect :vertical)))
+         (columns (cell-tracks grid rect :horizontal :origin drawn))
+         (bands (cell-tracks grid rect :vertical :origin drawn)))
     (loop for row from 0 below rows
           append (loop for col from 0 below cols
                        for column = (nth col columns)
@@ -638,7 +779,7 @@ by exactly one column."
                       (t oy))))
     (unless (and (= new-x ox) (= new-y oy))
       (leave-fullscreen-for-viewport-change)
-      (setf (viewport-origin viewport) (cell new-x new-y)))))
+      (pan-viewport grid (cell new-x new-y)))))
 
 (defun zoom-index (viewport)
   "Where the viewport currently sits on the ladder, or the nearest rung."
@@ -913,6 +1054,9 @@ predict is a zoom you stop using."
          (rows (cdr step))
          (anchor (or focus (viewport-origin viewport))))
     (leave-fullscreen-for-viewport-change)
+    ;; A zoom moves the camera and changes how much of it there is at once, and
+    ;; is never animated; a pan still in flight belongs to the old view.
+    (pan-flight-stop)
     (setf (viewport-cols viewport) cols
           (viewport-rows viewport) rows
           (viewport-origin viewport) (zoom-origin anchor cols rows))

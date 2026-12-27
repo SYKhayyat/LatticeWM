@@ -52,6 +52,23 @@
   (let ((to (p:find-motion-target policy root path direction)))
     (and to (at root to))))
 
+(defmacro with-lattice-world ((&rest bindings) &body body)
+  "A live world with the lattice enabled, and no compositor.
+
+Commands are safe to call: MARK-DIRTY no-ops without a server, so a verb
+changes the model and stops, which is exactly the half under test.
+
+Defined here with the other fixtures rather than beside the workspace tests
+that first needed it: a test is expanded when this file is loaded, and a
+macro defined further down the file is not yet a macro when it is."
+  `(let* ((r:*world* (c:make-world))
+          (world r:*world*)
+          (p:*policy* (make-instance 'p:conventional-policy))
+          ,@bindings)
+     (declare (ignorable world))
+     (l:enable :keys nil)
+     ,@body))
+
 ;;; ============================================================ the plane
 
 (test a-grid-answers-the-container-protocol
@@ -148,6 +165,115 @@
     (l:ensure-visible grid (l:cell 3 0))
     (is (equal (l:cell 1 0) (l:viewport-origin (l:grid-viewport grid)))
         "one cell past the edge shifts the view by exactly one column")))
+
+;;; ============================================== animated panning (L15)
+;;;
+;;; DESIGN's open question: panning is the one motion this program can
+;;; animate, because it is set_position only and resizes no window.  The
+;;; model is at the destination at once; what glides is the cell the plane is
+;;; *drawn* from, and the whole of the glide is arithmetic on seconds.
+
+(test a-pan-glides-through-the-cells-between-and-lands-on-its-destination
+  (unwind-protect
+       (progn
+         (setf (p:animation-for :pan) '(:linear 0.4))
+         (with-lattice-world ((l:*pan-animation* t))
+           (let* ((grid (l:current-grid))
+                  (viewport (l:grid-viewport grid))
+                  (rect (c:make-rect 0 0 800 600)))
+             (setf (l:viewport-cols viewport) 2
+                   (l:viewport-rows viewport) 2
+                   (l:viewport-origin viewport) (l:cell 0 0))
+             (is (l:cell-equal (l:cell 4 0) (l:pan :right 4))
+                 "the command answers with the destination")
+             (is (l:cell-equal (l:cell 4 0) (l:viewport-origin viewport))
+                 "the model is at the destination at once, as it always was")
+             (is (l:cell-equal (l:cell 0 0) (l:pan-origin grid))
+                 "and the drawing starts from where the plane was")
+             (is-true (gethash l:*pan-timer-name* r::*timers*)
+                      "the frame timer is on while the glide is in flight")
+             (is-false (l:pan-flight-advance 0.1)
+                       "a quarter of the way is not arrived")
+             (is (l:cell-equal (l:cell 1 0) (l:pan-origin grid))
+                 "a quarter of a four-cell pan is one cell on")
+             (is-false (l:pan-flight-advance 0.2))
+             (is (l:cell-equal (l:cell 2 0) (l:pan-origin grid)))
+             (is (l:cell-equal (l:cell 2 0)
+                               (caar (l:cell-rects p:*policy* grid rect)))
+                 "and the layout lays out from the cell the glide is at")
+             (is-true (l:pan-flight-advance 0.4)
+                      "four tenths is the whole of the :PAN transition")
+             (is (null l:*pan-flight*) "and the flight is over")
+             (is (null (gethash l:*pan-timer-name* r::*timers*))
+                 "the frame timer is off again -- a clock that ticks forever
+is a laptop fan")
+             (is (l:cell-equal (l:cell 4 0) (l:pan-origin grid))
+                 "the plane is drawn from the recorded origin again"))))
+    (l:pan-flight-stop)
+    (p:animation-forget :pan)))
+
+(test with-pan-animation-off-the-camera-arrives-at-once
+  "The option that turns the transition off: the plane is at the destination
+immediately and no frame timer is started."
+  (with-lattice-world ((l:*pan-animation* nil))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid)))
+      (setf (l:viewport-cols viewport) 2
+            (l:viewport-rows viewport) 2
+            (l:viewport-origin viewport) (l:cell 0 0))
+      (l:pan :right 2)
+      (is (l:cell-equal (l:cell 2 0) (l:pan-origin grid))
+          "the plane is drawn from the destination the moment it is asked for")
+      (is (null l:*pan-flight*))
+      (is (null (gethash l:*pan-timer-name* r::*timers*))))))
+
+(test a-pan-takes-its-timing-from-the-animation-table
+  "A pan is the :PAN transition, so its duration is the table's -- which
+already has a shipped answer -- and a duration of zero is `there already'."
+  (unwind-protect
+       (progn
+         (is (equal (list p:*animation-curve* p:*animation-duration*)
+                    (p:animation-for :pan))
+             "unconfigured, :PAN uses the shipped curve and duration")
+         (with-lattice-world ((l:*pan-animation* t))
+           (let* ((grid (l:current-grid))
+                  (viewport (l:grid-viewport grid)))
+             (setf (l:viewport-cols viewport) 2
+                   (l:viewport-rows viewport) 2
+                   (l:viewport-origin viewport) (l:cell 0 0))
+             (l:pan :right 1)
+             (is-true (gethash l:*pan-timer-name* r::*timers*)
+                      "the shipped default is a real, animated pan")
+             (l:pan-flight-stop)
+             (setf (p:animation-for :pan) '(:linear 0))
+             (setf (l:viewport-origin viewport) (l:cell 0 0))
+             (l:pan :right 1)
+             (is (null l:*pan-flight*)
+                 "zero duration starts no flight")
+             (is (l:cell-equal (l:cell 1 0) (l:pan-origin grid))))))
+    (l:pan-flight-stop)
+    (p:animation-forget :pan)))
+
+(test zooming-cuts-a-pan-in-flight-short
+  "Zoom is not animated and takes the camera at once: a glide still running
+must not keep drawing the plane from the old view."
+  (unwind-protect
+       (progn
+         (setf (p:animation-for :pan) '(:linear 10.0))
+         (with-lattice-world ((l:*pan-animation* t))
+           (let* ((grid (l:current-grid))
+                  (viewport (l:grid-viewport grid)))
+             (setf (l:viewport-cols viewport) 1
+                   (l:viewport-rows viewport) 1
+                   (l:viewport-origin viewport) (l:cell 0 0))
+             (l:goto-cell (l:cell 3 0))
+             (is-true l:*pan-flight* "goto panned and the pan is gliding")
+             (l:set-zoom grid 0 :focus (l:cell 3 0))
+             (is (null l:*pan-flight*) "zooming ended the glide")
+             (is (null (gethash l:*pan-timer-name* r::*timers*)))
+             (is (l:cell-equal (l:cell 3 0) (l:pan-origin grid))))))
+    (l:pan-flight-stop)
+    (p:animation-forget :pan)))
 
 ;;; ============================================================== layout
 
@@ -1741,18 +1867,7 @@ workspace behind it")))
 ;;; that grow the workspace list each built one by hand.  Nothing failed.  You
 ;;; simply arrived on workspace 7 and found that zoom did nothing.
 
-(defmacro with-lattice-world ((&rest bindings) &body body)
-  "A live world with the lattice enabled, and no compositor.
-
-Commands are safe to call: MARK-DIRTY no-ops without a server, so a verb
-changes the model and stops, which is exactly the half under test."
-  `(let* ((r:*world* (c:make-world))
-          (world r:*world*)
-          (p:*policy* (make-instance 'p:conventional-policy))
-          ,@bindings)
-     (declare (ignorable world))
-     (l:enable :keys nil)
-     ,@body))
+;;; WITH-LATTICE-WORLD lives with the other fixtures at the top of this file.
 
 (test every-workspace-born-after-enable-is-a-plane-too
   (with-lattice-world ()
@@ -4450,3 +4565,224 @@ property the moved pane still carries from the last layout")
                  (c:prop (c:world-node-at world) :lattice/address))
           "which is the whole defect: the property still says the old cell
 until the next layout pass"))))
+
+;;; ============================================ ephemeral jump labels (L16)
+;;;
+;;; DESIGN D1's second addressing layer: a letter badge per occupied cell, a
+;;; key press to jump there, and labels that exist only until the next key.
+;;; The grab is the risk: while the labels are up every printable key is the
+;;; window manager's, so every way out has to release it.  These tests press
+;;; keys through the same captured-key path the compositor drives, and check
+;;; that the grab ends -- by a label, by a stranger key, by the command again,
+;;; and by the watchdog -- every time.
+
+(test jump-labels-are-one-or-two-letters-and-one-per-occupied-visible-cell
+  "One badge per occupied cell in the viewport, in reading order, each a
+distinct one- or two-letter label; empty cells and cells off screen get none."
+  (is (= 26 (length (remove-duplicates (l:jump-label-strings 26) :test #'string=)))
+      "twenty-six cells get twenty-six different single letters")
+  (is (every (lambda (label) (= 1 (length label))) (l:jump-label-strings 26)))
+  (let ((two (l:jump-label-strings 30)))
+    (is (= 30 (length (remove-duplicates two :test #'string=))))
+    (is (every (lambda (label) (= 2 (length label))) two)
+        "past the alphabet every label is two letters -- never a mixture, or a
+single letter would be a prefix of a two-letter label"))
+  (let ((many (l:jump-label-strings 48)))
+    (is (= 48 (length (remove-duplicates many :test #'string=)))
+        "the biggest ladder rung still gets a distinct label each")
+    (is (every (lambda (label) (<= 1 (length label) 2)) many)))
+  (with-lattice-world ((l:*pan-animation* nil) (r::*prompt* nil))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid)))
+      (setf (l:viewport-cols viewport) 3
+            (l:viewport-rows viewport) 2
+            (l:viewport-origin viewport) (l:cell 0 0))
+      (dolist (address (list (l:cell 0 0) (l:cell 1 0) (l:cell 2 0)
+                             (l:cell 0 1) (l:cell 9 9)))
+        (setf (c:child-at grid address) (leaf (l:cell-string address))))
+      (let ((labels (l:jump-labels-begin)))
+        (is (= 4 (length labels))
+            "four occupied cells on screen, and the fifth off screen")
+        (is (= 4 (length (remove-duplicates (mapcar #'car labels) :test #'string=))))
+        (is (equal (list (l:cell 0 1) (l:cell 0 0) (l:cell 1 0) (l:cell 2 0))
+                   (mapcar #'cdr labels))
+            "handed out in the viewport's reading order: left to right, top to
+bottom, and +Y is up")
+        (l:jump-labels-end)))))
+
+(test a-label-press-jumps-to-its-cell-and-takes-the-labels-down
+  "The captured key is looked up in the label keymap, the cursor lands in the
+cell the badge named, and the grab is over."
+  (with-lattice-world ((l:*pan-animation* nil) (r::*prompt* nil))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid)))
+      (setf (l:viewport-cols viewport) 3
+            (l:viewport-rows viewport) 1
+            (l:viewport-origin viewport) (l:cell 0 0))
+      (dolist (x '(0 1 2))
+        (setf (c:child-at grid (l:cell x 0)) (leaf "w")))
+      (let ((labels (l:jump-labels-begin)))
+        (is-true (l:jump-labels-active-p))
+        (is-true (l:jump-labels-grabbed-p) "the pending keymap is the grab")
+        (is-true (r::capture-armed-now-p)
+                 "and the capture bindings are armed for it")
+        (is-true (gethash l:*jump-label-timer-name* r::*timers*)
+                 "with the watchdog on")
+        (let* ((label (car (rassoc (l:cell 2 0) labels :test #'l:cell-equal)))
+               (key (p:kbd label)))
+          (is-true label)
+          (r::handle-captured-key (car key) (cdr key))
+          (is (l:cell-equal (l:cell 2 0) (l:cursor-cell world))
+              "the letter took the cursor to the cell it labelled")
+          (is-false (l:jump-labels-active-p) "the labels are gone")
+          (is-false (l:jump-labels-grabbed-p) "the grab is released")
+          (is (null p:*pending-keymap*))
+          (is (null (gethash l:*jump-label-timer-name* r::*timers*))
+              "and the watchdog is off"))))))
+
+(test a-two-letter-label-takes-two-keys-and-the-first-alone-jumps-nowhere
+  "Past the alphabet the labels are two letters: the first enters the submap
+and moves nothing, the second completes the jump."
+  (with-lattice-world ((l:*pan-animation* nil) (r::*prompt* nil))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid))
+           (here (l:cursor-cell world)))
+      (setf (l:viewport-cols viewport) 6
+            (l:viewport-rows viewport) 5
+            (l:viewport-origin viewport) (l:cell 0 0))
+      (dotimes (y 5)
+        (dotimes (x 6)
+          (setf (c:child-at grid (l:cell x y)) (leaf "w"))))
+      (let* ((labels (l:jump-labels-begin))
+             (last (car (last labels))))
+        (is (= 30 (length labels)))
+        (is (= 2 (length (car last))))
+        (is-false (p:keys-suspended-p) "the keys are not suspended")
+        (is-false (r::reading-p) "and no prompt is reading")
+        (is-false p:*help-visible* "and no overlay is up")
+        (let ((first (p:kbd (subseq (car last) 0 1)))
+              (second (p:kbd (subseq (car last) 1 2))))
+          (r::handle-captured-key (car first) (cdr first))
+          (is (l:cell-equal here (l:cursor-cell world))
+              "the first letter alone moved nothing")
+          (is-true (l:jump-labels-active-p) "and the labels are still up")
+          (is-true (l:jump-labels-grabbed-p) "and still grabbed")
+          (r::handle-captured-key (car second) (cdr second))
+          (is (l:cell-equal (cdr last) (l:cursor-cell world))
+              "the second letter completed the jump")
+          (is-false (l:jump-labels-active-p))
+          (is (null p:*pending-keymap*)))))))
+
+(test a-key-that-is-not-a-label-takes-the-grab-down
+  "A stranger key does not jump anywhere, and does not leave the grab stuck:
+the runtime's submap handler consumes it and the watchdog releases the rest."
+  (with-lattice-world ((l:*pan-animation* nil) (r::*prompt* nil))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid)))
+      (setf (l:viewport-cols viewport) 2
+            (l:viewport-rows viewport) 1
+            (l:viewport-origin viewport) (l:cell 0 0))
+      (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+            (c:child-at grid (l:cell 1 0)) (leaf "b"))
+      (let ((labels (l:jump-labels-begin))
+            (here (l:cursor-cell world)))
+        (is (= 2 (length labels)))
+        (is-false (member "z" (mapcar #'car labels) :test #'string=))
+        (is-false (p:keys-suspended-p) "the keys are not suspended")
+        (is-false (r::reading-p) "and no prompt is reading")
+        (is-false p:*help-visible* "and no overlay is up")
+        (r::handle-captured-key (char-code #\z) '())
+        (is (l:cell-equal here (l:cursor-cell world))
+            "a key that is no label jumps nowhere")
+        (is (null p:*pending-keymap*)
+            "the runtime consumed the pending keymap")
+        (is-true (l:jump-labels-expire)
+                 "and the watchdog ends the labels nobody is listening to")
+        (is-false (l:jump-labels-active-p))
+        (is (null (gethash l:*jump-label-timer-name* r::*timers*)))))))
+
+(test jump-labels-expire-on-their-own-so-the-grab-can-never-stick
+  "Time alone ends the grab: past the timeout the watchdog puts the labels
+away, releases the keymap and takes its timer off."
+  (with-lattice-world ((l:*pan-animation* nil) (l:*jump-label-timeout* 60.0) (r::*prompt* nil))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid)))
+      (setf (l:viewport-cols viewport) 1
+            (l:viewport-rows viewport) 1
+            (l:viewport-origin viewport) (l:cell 0 0))
+      (setf (c:child-at grid (l:cell 0 0)) (leaf "a"))
+      (l:jump-labels-begin)
+      (is-true (l:jump-labels-active-p))
+      (is-false (l:jump-labels-expire)
+                "well inside the timeout the watchdog leaves the grab alone")
+      (is-true (l:jump-labels-active-p))
+      (let ((l:*jump-label-timeout* 0.0))
+        (is-true (l:jump-labels-expire)
+                 "and with the time up it ends the grab")
+        (is-false (l:jump-labels-active-p))
+        (is-false (l:jump-labels-grabbed-p))
+        (is (null p:*pending-keymap*))
+        (is (null (gethash l:*jump-label-timer-name* r::*timers*)))
+        (is-false (l:jump-labels-expire)
+                  "with nothing up the watchdog is a no-op")))))
+
+(test running-the-jump-labels-command-again-puts-them-away
+  "One command, used as a toggle: pressing it while the labels are up puts
+them down and releases the grab."
+  (with-lattice-world ((l:*pan-animation* nil) (r::*prompt* nil))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid)))
+      (setf (l:viewport-cols viewport) 1
+            (l:viewport-rows viewport) 1
+            (l:viewport-origin viewport) (l:cell 0 0))
+      (setf (c:child-at grid (l:cell 0 0)) (leaf "a"))
+      (is-true (l:jump-labels))
+      (is-true (l:jump-labels-active-p))
+      (is-true (l:jump-labels))
+      (is-false (l:jump-labels-active-p))
+      (is (null p:*pending-keymap*))
+      (is (null (gethash l:*jump-label-timer-name* r::*timers*)))
+      (is-false (l:jump-labels-end)
+                "with nothing up, ending the labels is a no-op"))))
+
+(test a-plane-with-nothing-occupied-has-no-labels-to-show
+  "The labels name occupied cells, so an empty plane gets none: the command
+answers NIL and starts no grab."
+  (let* ((grid (grid-of))
+         (world (c:make-world :root grid)))
+    (declare (ignore world))
+    (is (null (l:jump-label-cells grid))
+        "an empty plane has no occupied cell in view")))
+
+(test the-jump-label-badges-are-drawn-by-the-lattice-hooks
+  (with-lattice-world ()
+    (is-true (member 'l:draw-jump-labels (gethash :draw-overlays p:*hooks*))
+             "the badges are one of the overlays the lattice installs on enable")))
+
+(test a-prompt-reads-the-keys-so-the-labels-do-not-grab-under-one
+  "A prompt already owns the keyboard: the runtime routes a captured key to the
+prompt first, so a label grab armed underneath one could never receive a key.
+The command declines while a prompt is reading, and the watchdog ends labels a
+prompt later opens -- the grab cannot be made to stick that way either."
+  (with-lattice-world ((l:*pan-animation* nil) (r::*prompt* nil))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid)))
+      (setf (l:viewport-cols viewport) 1
+            (l:viewport-rows viewport) 1
+            (l:viewport-origin viewport) (l:cell 0 0))
+      (setf (c:child-at grid (l:cell 0 0)) (leaf "a"))
+      (let ((r::*prompt* "M-x "))
+        (is (null (l:jump-labels-begin))
+            "no grab while a prompt is reading")
+        (is-false (l:jump-labels-active-p))
+        (is (null p:*pending-keymap*))
+        (is (null (gethash l:*jump-label-timer-name* r::*timers*))))
+      (is-true (l:jump-labels-begin) "with the prompt gone the labels come up")
+      (let ((r::*prompt* "M-x "))
+        (is-true (l:jump-labels-expire)
+                 "a prompt opening takes the keyboard, and the watchdog lets the
+grab go")
+        (is-false (l:jump-labels-active-p))
+        (is (null p:*pending-keymap*))
+        (is (null (gethash l:*jump-label-timer-name* r::*timers*)))))))
+

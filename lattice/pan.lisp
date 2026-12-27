@@ -51,6 +51,10 @@ the hand actually travelled across the picture."
 (defun drag-pan-begin (policy grid output x y)
   "Start pulling GRID around from (X, Y) on OUTPUT."
   (let ((viewport (grid-viewport grid)))
+    ;; A drag follows the hand frame for frame and must not lag it, so any pan
+    ;; still gliding is cut short and the drag starts from where the plane is
+    ;; recorded to be.
+    (pan-flight-stop)
     (multiple-value-bind (pitch-x pitch-y) (cell-pitch policy grid output)
       (setf *drag-pan* (list :grid grid :viewport viewport :x x :y y
                              :origin (viewport-origin viewport)
@@ -83,6 +87,7 @@ the hand actually travelled across the picture."
       (unless (and (= (cell-x target) (cell-x (viewport-origin viewport)))
                    (= (cell-y target) (cell-y (viewport-origin viewport))))
         (leave-fullscreen-for-viewport-change)
+        (pan-flight-stop)
         (setf (viewport-origin viewport) target)
         (r:mark-dirty))
       target)))

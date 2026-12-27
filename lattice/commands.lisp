@@ -87,6 +87,7 @@ is why zoom is not animated — it would relayout every window every frame."
     (let ((viewport (grid-viewport grid))
           (focus (current-cell)))
       (leave-fullscreen-for-viewport-change)
+      (pan-flight-stop)
       (setf (viewport-cols viewport) (max 1 cols)
             (viewport-rows viewport) (max 1 rows))
       (when focus
@@ -105,6 +106,7 @@ is why zoom is not animated — it would relayout every window every frame."
               (max-y (reduce #'max cells :key #'cell-y))
               (viewport (grid-viewport grid)))
           (leave-fullscreen-for-viewport-change)
+          (pan-flight-stop)
           (setf (viewport-cols viewport) (1+ (- max-x min-x))
                 (viewport-rows viewport) (1+ (- max-y min-y))
                 (viewport-origin viewport) (cell min-x min-y)))))))
@@ -120,7 +122,7 @@ is why zoom is not animated — it would relayout every window every frame."
 amount stays visible; a different part of the plane is under it.
 
 Panning is cheap — it is set_position only, no resize — which is why panning
-could be animated later and zooming could not."
+is the motion this program animates (see *PAN-ANIMATION*) and zooming is not."
   (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-grid (grid)
     (let* ((viewport (grid-viewport grid))
@@ -129,9 +131,9 @@ could be animated later and zooming could not."
            (dy (if (c:direction-vertical-p direction)
                    (* cells (- (c:direction-sign direction))) 0)))
       (leave-fullscreen-for-viewport-change)
-      (setf (viewport-origin viewport)
-            (cell (+ (cell-x (viewport-origin viewport)) dx)
-                  (+ (cell-y (viewport-origin viewport)) dy))))))
+      (pan-viewport grid
+                    (cell (+ (cell-x (viewport-origin viewport)) dx)
+                          (+ (cell-y (viewport-origin viewport)) dy))))))
 
 (r:defcommand pan-to-cursor ()
   "Bring the viewport back to wherever the cursor is.
@@ -2110,7 +2112,7 @@ object rather than replacing it."
   "True while the lattice is composed over the current policy."
   (typep (p:current-policy) 'lattice-mixin))
 (defparameter *lattice-hooks*
-  '((:draw-overlays draw-coordinate-overlay draw-map draw-preview)
+  '((:draw-overlays draw-coordinate-overlay draw-map draw-preview draw-jump-labels)
     (:pointer-moved drag-pan-tracking)
     (:pointer-released drag-pan-released)
     (:layout-restored rewrap-after-restore))
