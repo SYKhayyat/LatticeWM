@@ -968,6 +968,18 @@ New since 0.2.0: 68 entries below, closing #10 through #151.
   their scales and their names move together and the cursor follows its own
   pane. Unit tests cover the row-local and plane-wide shifts and the tracks.
 
+- **Glued cell groups travel together (DESIGN D16).** Cells can be glued with
+  `glue-cells (x1 y1 x2 y2)`, `glue-cell (direction)` or `glue-cell-with (name)`,
+  and taken out with `unglue-cell` or `unglue-all-cells`. Glued cells keep their
+  own coordinates, split trees and borders — a bond is not a merge — and the
+  group displaces as a unit under INSERT-CELLS, INSERT-COLUMN and INSERT-ROW:
+  a member outside the shifted row or column moves with its partner. Bonds are
+  part of a cell's arrangement, so they are saved in the state file, copied with
+  the tree and restored by undo; transforms carry a bond with the cells it
+  joins. Removing a cell or sweeping a hole leaves a glued cell alone, so a
+  bond is never broken behind the user's back. Unit tests cover gluing,
+  ungluing, shift-as-a-unit, serialisation, undo and the flip transform.
+
 - **The per-relayout costs the lattice paid on every keystroke are smaller.**
   A grid sorted every offscreen cell on every relayout to answer
   `container-addresses`, and the answer only changes when a cell appears,

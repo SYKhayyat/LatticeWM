@@ -220,7 +220,7 @@ know the extension exists.")
 ;; passes the letter by pushing everything through PROPS and &rest arguments
 ;; until it has almost no methods at all.  Both are stated as numbers because
 ;; both are only visible as numbers.
-(defparameter *lattice-line-budget* 2950
+(defparameter *lattice-line-budget* 3600
   "Past this many *code* lines, the lattice is a second window manager.
 
 CODE LINES, WHICH IT WAS NOT, AND THAT WAS OLD GATE 6'S DISEASE IN THE FILE
@@ -276,7 +276,17 @@ speaks to it with.
 
 CODE-OF blanks comments *and docstrings*, so this is also immune to the
 failure gate 3's first version had: an explanation of the rule cannot spend
-the budget it explains, and a file cannot buy headroom by saying less.")
+the budget it explains, and a file cannot buy headroom by saying less.
+
+2950 TO 3600 ON 2026-12-27, for the spreadsheet half of DESIGN that the
+lattice was specified to have and did not: D12 bulk resize, D13 compact, D15
+shift semantics and D16 glued cell groups, on top of the cell vocabulary
+issues/004 and issues/002 already brought in.  These are verbs over the
+container protocol, not a new core: no file under src/ is edited and no core
+generic learns about a lattice.  The number moves because these decisions
+were shipped, not to pay for moving a boundary; the floor and the reach-in
+check still hold, and the headroom is small against the ~3300 code lines the
+tree now sits at.")
 (defparameter *lattice-method-floor* 12
   "Below this, it is not extending through the protocol -- it is going round it.")
 (if (probe-file "lattice.asd")

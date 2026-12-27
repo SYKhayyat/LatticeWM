@@ -1163,6 +1163,8 @@ fire.  A check would only hide a transform that was not one."
         (columns (make-hash-table))
         (rows (make-hash-table))
         (names (make-hash-table :test #'equal))
+        (bonds (mapcar (lambda (group) (mapcar address-fn group))
+                       (grid-bonds grid)))
         (old '()))
     (maphash (lambda (address node)
                (push address old)
@@ -1195,6 +1197,7 @@ fire.  A check would only hide a transform that was not one."
     (maphash (lambda (name address)
                (setf (gethash name (grid-names grid)) address))
              names)
+    (setf (grid-bonds grid) (normalize-bonds bonds))
     (clrhash (grid-col-widths grid))
     (maphash (lambda (index width)
                (setf (gethash index (grid-col-widths grid)) width))
@@ -1467,6 +1470,10 @@ set-grid-cell write, so the epoch and the derived order are invalidated."
     (maphash (lambda (name address)
                (setf (gethash name names) (funcall destination address)))
              (grid-names grid))
+    (setf (grid-bonds grid)
+          (normalize-bonds
+           (mapcar (lambda (group) (mapcar destination group))
+                   (grid-bonds grid))))
     (dolist (address old-cells) (forget-grid-cell grid address))
     (dolist (entry new-cells) (set-grid-cell grid (car entry) (cdr entry)))
     (clrhash (grid-cell-scales grid))
@@ -1580,7 +1587,7 @@ column or row, so a width moves to the column the content moved to."
 (r:defcommand insert-cells (direction &optional (count 1))
   "Insert COUNT empty cells at the cursor, shifting cells in DIRECTION.
 
-DESIGN D15's row-local default: "insert cells, shift right" slides the cells
+DESIGN D15's row-local default: insert cells, shift right, which slides the cells
 at and beyond the cursor along its row (or column, for :up and :down) by
 COUNT, through fixed column widths, so a window that lands in a differently
 sized column takes that column's width.  The inserted coordinates become
@@ -1601,17 +1608,19 @@ and INSERT-COLUMN / INSERT-ROW are the explicit plane-wide pair."
                 (sign (if (> delta 0) 1 -1))
                 (hx (cell-x here))
                 (hy (cell-y here))
-                (movers (loop for address in (grid-addresses grid)
-                              when (if horizontal
-                                       (and (= (cell-y address) hy)
-                                            (if (> delta 0)
-                                                (>= (cell-x address) hx)
-                                                (<= (cell-x address) hx)))
-                                       (and (= (cell-x address) hx)
-                                            (if (> delta 0)
-                                                (>= (cell-y address) hy)
-                                                (<= (cell-y address) hy))))
-                                collect address)))
+                (movers (expand-bonded-movers
+                         grid
+                         (loop for address in (grid-addresses grid)
+                               when (if horizontal
+                                        (and (= (cell-y address) hy)
+                                             (if (> delta 0)
+                                                 (>= (cell-x address) hx)
+                                                 (<= (cell-x address) hx)))
+                                        (and (= (cell-x address) hx)
+                                             (if (> delta 0)
+                                                 (>= (cell-y address) hy)
+                                                 (<= (cell-y address) hy))))
+                                 collect address))))
            (let ((moves (shift-moves
                          movers
                          (lambda (address)
@@ -1634,7 +1643,7 @@ and INSERT-COLUMN / INSERT-ROW are the explicit plane-wide pair."
 (r:defcommand insert-column (&optional (count 1) (direction :right))
   "Insert COUNT columns at the cursor's column, moving the plane's columns.
 
-DESIGN D15's plane-wide "insert column": every cell in the columns at or to
+DESIGN D15's plane-wide insert column: every cell in the columns at or to
 the DIRECTION side of the cursor moves by COUNT, and the column widths move
 with them, so each column keeps its width — the difference from INSERT-CELLS,
 which leaves the widths in place and slides content through them.  A column
@@ -1651,11 +1660,13 @@ has no height of its own; row heights are untouched."
         (t
          (let* ((delta (* count (c:direction-sign direction)))
                 (hx (cell-x here))
-                (movers (loop for address in (grid-addresses grid)
-                              when (if (> delta 0)
-                                       (>= (cell-x address) hx)
-                                       (<= (cell-x address) hx))
-                                collect address))
+                (movers (expand-bonded-movers
+                         grid
+                         (loop for address in (grid-addresses grid)
+                               when (if (> delta 0)
+                                        (>= (cell-x address) hx)
+                                        (<= (cell-x address) hx))
+                                 collect address)))
                 (moves (shift-moves
                         movers
                         (lambda (address)
@@ -1686,11 +1697,13 @@ widths are untouched."
         (t
          (let* ((delta (* count (- (c:direction-sign direction))))
                 (hy (cell-y here))
-                (movers (loop for address in (grid-addresses grid)
-                              when (if (> delta 0)
-                                       (>= (cell-y address) hy)
-                                       (<= (cell-y address) hy))
-                                collect address))
+                (movers (expand-bonded-movers
+                         grid
+                         (loop for address in (grid-addresses grid)
+                               when (if (> delta 0)
+                                        (>= (cell-y address) hy)
+                                        (<= (cell-y address) hy))
+                                 collect address)))
                 (moves (shift-moves
                         movers
                         (lambda (address)
@@ -1702,6 +1715,93 @@ widths are untouched."
              (after-transform standing)
              (r:notify "inserted ~d row~:p ~a" count direction)
              (hash-table-count moves))))))))
+
+;;; ==================================================================
+;;; GLUE — DESIGN D16: glued cells travel together, they do not merge
+;;; ==================================================================
+
+(defun glue-pair (grid a b)
+  "Glue A and B in GRID when both are cells, answering the new group or NIL."
+  (cond
+    ((cell-equal a b)
+     (r:notify "a cell cannot be glued to itself") nil)
+    ((null (cell-subtree grid a))
+     (r:notify "there is no cell at ~a" (cell-string a)) nil)
+    ((null (cell-subtree grid b))
+     (r:notify "there is no cell at ~a" (cell-string b)) nil)
+    (t
+     (let ((group (add-bond grid (list a b))))
+       (when group
+         (r:notify "glued ~a, ~a" (cell-string a) (cell-string b)))
+       group))))
+
+(r:defcommand glue-cells (x1 y1 x2 y2)
+  "Glue the cells at X1, Y1 and X2, Y2 together so they travel as one.
+
+DESIGN D16: glued cells keep their own coordinates, their own split trees and
+their own borders — they are not fused into one larger cell.  What glue means
+is that a bonded group displaces as a unit under INSERT-CELLS, INSERT-COLUMN
+and INSERT-ROW.  Gluing cells that are already glued joins their groups."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :number :number :number :number)
+  (with-grid (grid)
+    (glue-pair grid (cell x1 y1) (cell x2 y2))))
+
+(r:defcommand glue-cell (direction)
+  "Glue the current cell to its neighbour in DIRECTION.
+
+The direction form of GLUE-CELLS, mirroring COMBINE-CELLS's neighbour: the
+cells stay where they are and keep their own borders; they simply travel
+together under a shift."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :direction)
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (when here
+        (glue-pair grid here (cell-step here direction))))))
+
+(r:defcommand glue-cell-with (name)
+  "Glue the current cell to the cell named NAME.
+
+The named form of GLUE-CELL, for a cell you gave a durable name with
+NAME-CELL and have since walked away from.  Refuses a name this plane's table
+does not know."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :name)
+  (with-grid (grid)
+    (let ((here (current-cell))
+          (other (gethash name (grid-names grid))))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((null other) (r:notify "no cell is named ~a" name))
+        (t (glue-pair grid here other))))))
+
+(r:defcommand unglue-cell ()
+  "Take the current cell out of its glued group.
+
+The rest of the group stays glued together; a group that falls to one cell
+dissolves, because a bond needs at least two ends."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((unbond-address grid here)
+         (r:notify "unglued ~a" (cell-string here))
+         t)
+        (t (r:notify "cell ~a is not glued" (cell-string here)))))))
+
+(r:defcommand unglue-all-cells ()
+  "Remove every glue bond on the plane, leaving every cell where it is."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (with-grid (grid)
+    (let ((count (length (grid-bonds grid))))
+      (if (zerop count)
+          (r:notify "no cells are glued")
+          (progn
+            (setf (grid-bonds grid) nil)
+            (r:notify "unglued ~d group~:p" count)
+            count)))))
 
 ;;; ==================================================================
 ;;; SPREADSHEET GEOMETRY — D8 and D12
