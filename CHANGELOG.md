@@ -329,6 +329,16 @@ passthrough containers, and addresses lattice grid cells by the cell cons
 its badges, so the letter is a dark glyph on a light box instead of white
 on white (#233).
 
+`eval-expression` keeps its last three answers: each form's value becomes
+`$`, the answer before it moves to `$$` and the one before that to `$$$`.
+A form that signals leaves the ring untouched.  The `cell` column of the
+session recorder in `tools/hardware-check.lisp` now asks
+`lattice:cursor-cell` for the cell the cursor is in instead of reading the
+`:lattice/address` property off the node.  That property is written by the
+layout pass, and `:focus-changed` fires from the cursor move before the
+pass, so during a move the column reported the cell the pane came from —
+cell (0 . 0) while the cursor was at (-4 . 0).
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each

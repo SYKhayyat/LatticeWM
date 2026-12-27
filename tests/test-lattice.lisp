@@ -3878,3 +3878,59 @@ layer has to survive the cell being empty."
              "an empty cell with a name on it is labelled")
     (is (equal "mail" (l:cell-label grid (l:cell 0 0)))
         "and what it says is the name, not the coordinate")))
+
+;;; ================================================ THE RECORDER'S CELL
+;;;
+;;; PLAN log7's open item: "The cell column in the recorder is unreliable
+;;; during move: it reported cell (0 . 0) while the cursor was at (-4 . 0)."
+;;; It was not the hook reading before the layout settles.  The recorder was
+;;; reading the :LATTICE/ADDRESS property, which the layout pass writes
+;;; (TAG-CELL, from LAYOUT-CHILDREN), while :FOCUS-CHANGED fires from the
+;;; cursor move itself -- so a pane that had just been moved still carried the
+;;; address of the cell it came from.  The recorder asks the cursor now.
+
+(defun hardware-check-cell-function ()
+  "Define and return the recorder's cell column, read out of its own file.
+
+tools/hardware-check.lisp is a file a user LOADS, so loading it here would
+attach its hooks, replace ON-KEY and add a key to the keymap.  Its cell
+column is one function with no side effects; taking that definition out of
+the file asks the recorder's own code without any of the rest."
+  (let* ((path (merge-pathnames "tools/hardware-check.lisp"
+                                (asdf:system-source-directory "latticewm")))
+         (name "CURSOR-CELL-ADDRESS")
+         (found nil))
+    (with-open-file (in path :external-format :utf-8)
+      (let ((*package* (find-package '#:latticewm/user))
+            (*read-eval* nil))
+        (loop for form = (read in nil in)
+              until (eq form in)
+              when (and (consp form)
+                        (eq (first form) 'cl:defun)
+                        (string= (symbol-name (second form)) name))
+                do (setf found (eval form)))))
+    (or found (error "tools/hardware-check.lisp defines no ~a" name))))
+
+(test the-recorders-cell-column-names-the-cell-the-cursor-is-in
+  (with-lattice-world ()
+    (let* ((grid (l:current-grid))
+           (recorder (hardware-check-cell-function)))
+      (setf (c:child-at grid (l:cell 0 0)) (leaf "mover"))
+      (l:goto 0 0)
+      ;; One layout pass tags the pane with the cell it was laid out in.
+      (p:layout-children p:*policy* grid (c:make-rect 0 0 800 600))
+      (is (equal (l:cell 0 0)
+                 (c:prop (c:world-node-at world) :lattice/address))
+          "the pane is tagged with the cell the layout put it in")
+      ;; Move the focused pane four cells left, as MOVE-TO-CELL does.  The
+      ;; :focus-changed hook fires inside JUMP-CURSOR, before any relayout.
+      (l:move-to-cell -4 0)
+      (is (l:cell-equal (l:cell -4 0) (l:cursor-cell world))
+          "the cursor is now in cell (-4 . 0)")
+      (is (equal (l:cell -4 0) (funcall recorder))
+          "the recorder answers the cell the cursor is in, not the stale
+property the moved pane still carries from the last layout")
+      (is (equal (l:cell 0 0)
+                 (c:prop (c:world-node-at world) :lattice/address))
+          "which is the whole defect: the property still says the old cell
+until the next layout pass"))))
