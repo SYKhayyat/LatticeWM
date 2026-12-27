@@ -539,7 +539,8 @@ moment ends up invisible at exactly this moment."
    (finish-output *error-output*))
   nil)
 
-(defun start (&key (swank-port :default) (ipc :default) (config t) (restore t))
+(defun start (&key (swank-port :default) (ipc :default) (config t) (restore t)
+                  (save t))
   "Connect to river and run.  Returns T on a clean exit and NIL on a failure
 to start.  This is the whole program.
 
@@ -550,7 +551,8 @@ Order matters and each step is deliberate:
      there — and a hung window manager freezes the desktop, since river waits
      for our manage sequence before processing input.
   2. The emergency save is registered next, so that a fatal condition from
-     any point after this still writes the layout out.
+     any point after this still writes the layout out — when the session is
+     allowed to save at all (see SAVE).
   3. Defaults, then the user's configuration, so the configuration wins.
   4. *Then* the two servers, because both are configurable and both used to
      start before the file that configures them.  See below.
@@ -569,7 +571,19 @@ a hard-coded value with a docstring.
 The reason SWANK used to be first was to have a REPL if startup failed.  That
 still holds — LOAD-CONFIG catches and logs, so a bad configuration file cannot
 prevent this line being reached, and everything that can fail without a REPL to
-debug it (connecting, binding, the first manage sequence) is still after it."
+debug it (connecting, binding, the first manage sequence) is still after it.
+
+SAVE IS SEPARATE FROM RESTORE.  :RESTORE says whether the session starts from
+the saved layout; :SAVE says whether it may write that layout while it runs or
+on the way out.  MAIN turns both off for --no-restore, because a session that
+started from an empty layout and then saved its trial one over the file it had
+just refused to read destroyed exactly what the flag was there to keep (#202).
+The variable is set process-wide before the emergency thunk is registered, so
+the emergency save — the one that used to write the empty layout out on a
+failure during startup — obeys it too, wherever the failure happens."
+  (setf *layout-saving-enabled* save)
+  (unless save
+    (logmsg :info "not writing the saved layout for this session"))
   (install-debugger-hook)
   ;; Before anything connects: from here until the event loop takes the socket,
   ;; no thread owns it and every other thread must queue rather than marshal.
@@ -694,7 +708,8 @@ Registered with P:ADD-EMERGENCY-THUNK, so the debugger hook runs it just before
 SB-EXT:EXIT.  Everything here has to survive being called at an arbitrary
 moment with arbitrary state, which is why it is three guarded calls and not the
 ordinary shutdown."
-  (ignore-errors (save-state))
+  (when *layout-saving-enabled*
+    (ignore-errors (save-state)))
   (ignore-errors (run-hooks :shutdown))
   nil)
 

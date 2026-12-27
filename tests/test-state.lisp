@@ -220,6 +220,54 @@ replaced by `.corrupt' while making room for it."
     (is (probe-file (make-pathname :type "lisp.v99" :defaults path)))
     (is (not (probe-file (make-pathname :type "lisp.corrupt" :defaults path))))))
 
+;;; ---------------------------------- the save a flag refused (#202)
+
+(test a-session-that-may-not-save-leaves-the-saved-layout-alone
+  "THE BUG IN ONE CHECK (#202): --no-restore started from an empty layout and
+its exits wrote that trial layout over the saved one.  With layout saving
+disabled, the debounced save, the shutdown save and the emergency save all
+leave a file that was already there byte for byte alone."
+  (with-state-file (scratch)
+    (let* ((home (uiop:pathname-directory-pathname scratch))
+           (old (uiop:getenv "XDG_STATE_HOME")))
+      (unwind-protect
+           (progn
+             (sb-posix:setenv "XDG_STATE_HOME" (namestring home) 1)
+             (let ((layout (r:state-file))
+                   (r::*layout-saving-enabled* nil)
+                   (r::*world* (fresh-world))
+                   (r::*shutdown-run* nil)
+                   ;; No hooks and no log: this checks which SAVES were
+                   ;; skipped, not what a test image's shutdown hooks do.
+                   (p:*hooks* (make-hash-table :test #'eq))
+                   (p:*log-file* nil))
+               (ensure-directories-exist layout)
+               (write-text layout "the layout the user kept")
+               (setf (c:prop r::*world* :needs-save) t)
+               (r::save-state-if-needed :force t)
+               (is (equal "the layout the user kept" (read-text layout))
+                   "the event loop's debounced save wrote nothing")
+               (setf (c:prop r::*world* :needs-save) nil)
+               (r:save-state-soon)
+               (is (null (c:prop r::*world* :needs-save))
+                   "nothing is left marked as owing a save")
+               (r::run-shutdown-once)
+               (is (equal "the layout the user kept" (read-text layout))
+                   "the shutdown save wrote nothing")
+               (r::emergency-shutdown)
+               (is (equal "the layout the user kept" (read-text layout))
+                   "the emergency save wrote nothing")
+               ;; And the gate is the flag, not a broken save: with saving
+               ;; allowed the same call replaces the file.
+               (let ((r::*layout-saving-enabled* t))
+                 (setf (c:prop r::*world* :needs-save) t)
+                 (r::save-state-if-needed :force t)
+                 (is (not (equal "the layout the user kept" (read-text layout)))
+                     "with saving enabled the same call writes the layout"))))
+        (if old
+            (sb-posix:setenv "XDG_STATE_HOME" old 1)
+            (sb-posix:unsetenv "XDG_STATE_HOME"))))))
+
 ;;; ---------------------------------- a float whose place is an offset (#151)
 
 (defun state-server-holding (windows)
