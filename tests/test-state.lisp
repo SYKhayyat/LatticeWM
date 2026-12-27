@@ -498,3 +498,48 @@ installing the tree and let the outer guard swallow the rest."
             "the safety net still puts the cursor workspace on an output")
         (is-true (c:prop world :needs-save)
                  "and the layout is marked for saving")))))
+
+(test a-root-anchored-float-round-trips-through-the-state-file
+  "FLOAT-ANCHOR-PATH writes :ROOT for a float anchored to the root node, because
+the root's empty path is indistinguishable from NIL.  RESTORE-FLOAT-ANCHORS
+passed that keyword straight to RESOLVE-PATH, which tries to walk it as a list
+of addresses, signals, and is swallowed by the surrounding GUARDED at that
+entry — leaving the float unanchored and abandoning every anchor after it."
+  (with-state-file (path)
+    (let* ((world (fresh-world))
+           (root (c:world-root world))
+           (workspace (c:child-at root 0))
+           (root-pip (a-floating-pip world "rootpip" root
+                                     (c:make-rect 20 10 240 160)))
+           (pane-pip (a-floating-pip world "panepip" workspace
+                                     (c:make-rect 14 9 200 150))))
+      (let ((r::*world* world)
+            (r:*server* (state-server-holding (list root-pip pane-pip))))
+        (r:save-state path))
+      (let* ((form (r::read-state-form path))
+             (row (find "rootpip" (getf form :windows) :key #'first :test #'equal)))
+        (is-true row "the root-anchored float is in the file")
+        (is (eq :root (getf (rest row) :anchor-path))
+            "and its anchor is written as the :ROOT sentinel"))
+      (let* ((new-world (fresh-world))
+             (again-root (win "rootpip"))
+             (again-pane (win "panepip"))
+             (r::*world* new-world)
+             (r:*server* (state-server-holding (list again-root again-pane))))
+        (setf (c:window-identifier again-root) "rootpip"
+              (c:window-identifier again-pane) "panepip")
+        (is-true (r:load-state path) "the layout came back")
+        (let ((root-float (c:float-of-window new-world again-root))
+              (pane-float (c:float-of-window new-world again-pane))
+              (new-root (c:world-root new-world)))
+          (is-true root-float "the root-anchored float came back as a float")
+          (is (eq new-root (c:float-anchor root-float))
+              "still anchored to the root node")
+          (is (equal (list 20 10 240 160)
+                     (let ((rect (c:float-rect root-float)))
+                       (list (c:rect-x rect) (c:rect-y rect)
+                             (c:rect-w rect) (c:rect-h rect))))
+              "with its offset rectangle intact, not reset to the default")
+          (is-true pane-float "the second float came back as a float")
+          (is (eq (c:child-at new-root 0) (c:float-anchor pane-float))
+              "and the anchor restoration did not stop at the first entry"))))))

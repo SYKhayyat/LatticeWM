@@ -123,6 +123,12 @@ the weight is now transferred from the correct adjacent sibling into the pane
 you are resizing, and growing into an edge with no sibling on that side is a
 no-op.
 
+A float anchored to the root node is saved with the `:ROOT` sentinel and now
+restores as root-anchored again.  The restore path used to hand that keyword to
+`resolve-path` as though it were a path list, which signalled and was swallowed
+at that entry, leaving the float unanchored, its offset rectangle read as
+screen coordinates, and every later anchored float in the file unanchored too.
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each
