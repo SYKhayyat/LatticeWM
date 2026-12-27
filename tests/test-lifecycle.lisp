@@ -2289,3 +2289,13 @@ away -- and the next manage sequence had no way to retry it."
     (is (null r::*unplaced*) "the next pass drains it")
     (is (member window (c:node-windows (c:world-root world)))
         "and the window is finally in the tree")))
+
+(test window-rules-reference-names-every-accepted-key
+  "The *window-rules* reference enumerated every override key but the two
+that open a window snapped or pinned, though +WINDOW-RULE-KEYS+ and
+ON-WINDOW-OPEN honour both -- so a reader would take them for typos (#257).
+The option text is what --list-options and the generated documents print."
+  (let ((documentation (p:option-documentation :window-rules)))
+    (dolist (key p::+window-rule-keys+)
+      (is-true (search (string-downcase (format nil "~s" key)) documentation)
+               "the option's reference lists ~s" key))))

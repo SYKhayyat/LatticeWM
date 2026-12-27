@@ -354,7 +354,7 @@ read."
   :documentation "A declared session, with completion over the manifests."
   :candidates (all-session-names))
 
-(r:defcommand load-session-command (name)
+(r:defcommand (load-session-command "load-session") (name)
   "Build the arrangement declared in session NAME."
   (:no-key "Reachable by name through M-x; no default keybinding.")
   (:interactive :session-name)

@@ -166,7 +166,7 @@ firefox-*, \"*YouTube*\" means *contains YouTube*, \"*terminal$\" means
 *ends with terminal*.  A pattern with no anchor may match anywhere.
 
 OVERRIDE keys are the ones in +WINDOW-RULE-KEYS+ — :float, :workspace,
-:path, :focus, :fullscreen, :minimize, :border-color, :border-width,
+:path, :focus, :fullscreen, :minimize, :snap, :pin, :border-color, :border-width,
 :decoration, :capabilities, :tags and :label — plus :priority, which is not
 an override at all: it orders the rules, higher first, with the list order
 breaking ties.  Rules with no :priority are 0 and stay in list order, so the

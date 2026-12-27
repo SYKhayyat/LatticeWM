@@ -167,3 +167,62 @@ takes it back off the list."
         (is-false (probe-file (r:temporary-state-path file))
                   "with no temporary left behind")
         (ignore-errors (delete-file file))))))
+
+;;; ------------------------------------------------------- documentation
+
+(defun readme-forms ()
+  "Every Lisp form in the README's first source block."
+  (let* ((text (t*:read-project-file "extensions/keyboard-macros/README.org"))
+         (start (search "#+begin_src lisp" text))
+         (end (and start (search "#+end_src" text :start2 start))))
+    (when end
+      (let ((pos (+ start (length "#+begin_src lisp")))
+            (forms '())
+            (*package* (find-package '#:latticewm/user))
+            (*read-eval* nil))
+        (loop
+          (multiple-value-bind (form next)
+              (read-from-string text nil :eof :start pos :end end)
+            (when (eq form :eof) (return))
+            (push form forms)
+            (setf pos next)))
+        (nreverse forms)))))
+
+(test the-readme-bindings-parse-and-reach-their-commands
+  "The README's Using-it block used key specs with a space and targets with
+an extra list around the command name, so neither parsed nor could run.
+The documented bindings must load and name registered commands (#251)."
+  (let ((p:*keymap* (p:make-keymap :name "readme-test"))
+        (forms (readme-forms)))
+    (is-true forms "the README has its example block")
+    (dolist (form forms)
+      (when (member (first form) '(define-key let))
+        (is (not (eq :failed
+                     (handler-case (progn (eval form) :bound)
+                       (error (condition)
+                         (declare (ignore condition))
+                         :failed))))
+            "the documented binding ~s can be evaluated" form)))
+    (let ((submap (p:lookup-key p:*keymap* (p:kbd "Super+x"))))
+      (is-true (typep submap 'p:keymap) "Super+x is a chord prefix")
+      (is (equal '("start-macro") (p:lookup-key submap (p:kbd "("))))
+      (is (equal '("stop-macro") (p:lookup-key submap (p:kbd ")"))))
+      (is (equal '("play-macro") (p:lookup-key submap (p:kbd "p"))))
+      (dolist (name '("start-macro" "stop-macro" "play-macro"))
+        (is-true (p:find-command name)
+                 "~a is the command the documented key names" name)))))
+
+(test the-package-docstring-shows-key-specs-that-parse
+  "The package docstring copied the same invalid Super+x examples as the
+README; every key spec it shows must parse (#251)."
+  (let ((doc (documentation (find-package '#:keyboard-macros) t)))
+    (is-true doc "the package has its docstring")
+    (is-false (search "Super+x (" doc)
+              "no key spec with a space between two keys")
+    (dolist (spec '("(" ")" "p" "Super+x"))
+      (is (not (eq :failed
+                   (handler-case (progn (p:parse-key spec) :ok)
+                     (error (condition)
+                       (declare (ignore condition))
+                       :failed))))
+          "the docstring's key spec ~s parses" spec))))

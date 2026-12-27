@@ -2,6 +2,7 @@
 
 (defpackage #:auto-respawn
   (:use #:cl)
+  (:nicknames "ar")
   (:local-nicknames (#:c #:latticewm/core)
                     (#:p #:latticewm/policy)
                     (#:r #:latticewm/runtime))

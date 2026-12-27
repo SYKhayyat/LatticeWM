@@ -1183,3 +1183,22 @@ because a claim you cannot see is a claim you cannot undo."
       (is (null r::*scratchpad-claims*))
       (is (stringp (r:list-scratchpad-claims))
           "with nothing left, it says so rather than an empty page"))))
+
+;;; ------------------------------------------------- the README's command names
+
+(test readme-m-x-names-resolve-to-commands
+  "The README's floating-window paragraph named M-x raise-window, which is a
+function but not a command (the command is raise-float), and its with-window
+recipe named with-window and close-window, while the registry has with and
+close (#253, #254).  Every M-x name a reader is told to type must be one the
+prompt can find."
+  (let ((readme (read-project-file "README.org")))
+    (is-false (search "=M-x raise-window=" readme))
+    (is-true (search "=M-x raise-float=" readme))
+    (is-false (search "=M-x with-window=" readme))
+    (is-true (search "=M-x with=" readme))
+    (is-false (search "choose =close-window=" readme))
+    (is-true (search "choose =close=" readme))
+    (dolist (name '("raise-float" "lower-float" "with" "close"))
+      (is-true (p:find-command name)
+               "M-x ~a is a command the prompt can find" name))))

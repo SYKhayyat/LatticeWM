@@ -26,6 +26,21 @@ be able to do before anyone else can depend on it.
 
 ## Unreleased
 
+Documentation-versus-code fixes, with three small code changes that make the
+documented behaviour true.  The auto-respawn package now answers to
+the nickname `ar` the README promises (#248), and declared-sessions registers
+its load command under `load-session` rather than the internal
+`load-session-command` name the README does not mention (#249).  `idle-lock`
+sorts `*idle-steps*` by threshold in `tick`, so the ascending firing order its
+README and docstring promise holds for an unsorted list too (#250).  The
+keyboard-macros README, package docstring and system description show valid
+`Super+x` submap bindings and targets with the command name at the right
+level (#251).  The README now names `raise-float` (#253), `with` and `close`
+(#254) for its M-x examples, and transient-rules' README names the registered
+`clear-transient-rules` command (#255).  The `*window-rules*` reference and
+the documents generated from it list `:snap` and `:pin` alongside the other
+already-implemented override keys (#257).
+
 Four IPC, completion and configuration fixes.  Argument prompts whose
 `:candidates` form returned a function (`:output`, `:app-id`,
 `:scratchpad-with-claim`, launcher's `:launcher-entry` and tabs' `:live-app-id`)
