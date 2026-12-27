@@ -281,6 +281,39 @@ idempotently, and DISABLE no longer discards the user's extra sources (#170)."
     (is (= 1 (length l:*extra-sources*)) "and they are still there")
     (l:disable)))
 
+(test disabled-sources-are-disabled-for-entries-and-launch
+  "SOURCE-ENABLED-P used to be asked only by CANDIDATES (#262): ENTRIES,
+ENTRY-BY-TITLE and LAUNCH still read desktop files and scanned $PATH even when
+those sources were bound to NIL, so a switched-off source could supply the
+record LAUNCH ran."
+  (with-launcher
+    (let* ((desktop-dir (t*:fresh-temporary-directory "lp-disabled-desktop"))
+           (path-dir (t*:fresh-temporary-directory "lp-disabled-path"))
+           (l:*desktop-directories* (list desktop-dir))
+           (l:*path-directories* (list path-dir))
+           (l:*enable-desktop-source* nil)
+           (l:*enable-path-source* nil)
+           (spawned '())
+           (l:*spawn-function* (lambda (argv) (push argv spawned))))
+      (a-desktop-file desktop-dir "firefox" :exec "firefox")
+      (write-a-program path-dir "secretprog")
+      (l:define-action "notes" "a note" (lambda () :noted))
+      (let ((titles (mapcar (lambda (record) (getf record :title))
+                            (l:entries))))
+        (is-true (find "notes" titles :test #'string=)
+                 "an enabled source still contributes")
+        (is-false (find "firefox" titles :test #'string=)
+                  "a disabled desktop source contributes nothing to ENTRIES")
+        (is-false (find "secretprog" titles :test #'string=)
+                  "a disabled path source contributes nothing to ENTRIES"))
+      (is-false (l:entry-by-title "firefox"))
+      (is-false (l:entry-by-title "secretprog"))
+      (is-false (l:launch "firefox")
+                "LAUNCH does not run a record from a disabled desktop source")
+      (is-false (l:launch "secretprog")
+                "LAUNCH does not run a record from a disabled path source")
+      (is (null spawned) "nothing was spawned from the disabled sources"))))
+
 (test the-launcher-entry-candidates-are-a-list-not-a-function
   "THE REGRESSION TEST FOR the candidate-function arity family in the launcher.
 

@@ -204,13 +204,17 @@ because it is one function and nothing else in the file ranks anything."
   "The shape every source returns."
   (list :title title :subtitle subtitle :source source :action action))
 
-(defun candidates (&optional pattern)
-  "Every record, ranked against PATTERN, from every source.
+(defun collect-records ()
+  "Every record from every enabled source, unranked.
 
 A source that signals is skipped rather than fatal: the launcher is how you
 start programs, and one unreadable directory must not make that impossible.
 The failure goes to the log, which is where a broken source is debuggable --
-without it the source silently contributes nothing and looks like it works."
+without it the source silently contributes nothing and looks like it works.
+
+THE ONE PLACE SOURCES ARE WALKED, so that CANDIDATES, ENTRIES and everything
+built on ENTRIES (ENTRY-BY-TITLE, LAUNCH and the argument type's completions)
+all agree about which sources are switched on (#262)."
   (let ((records '()))
     (dolist (source (sources))
       (when (source-enabled-p source)
@@ -221,10 +225,14 @@ without it the source silently contributes nothing and looks like it works."
                                 nil))
                             '()))
           (push record records))))
-    (let ((ranked (rank-records records (or pattern ""))))
-      (if (and *limit* (> (length ranked) *limit*))
-          (subseq ranked 0 *limit*)
-          ranked))))
+    (nreverse records)))
+
+(defun candidates (&optional pattern)
+  "Every record, ranked against PATTERN, from every source."
+  (let ((ranked (rank-records (collect-records) (or pattern ""))))
+    (if (and *limit* (> (length ranked) *limit*))
+        (subseq ranked 0 *limit*)
+        ranked)))
 
 (defun source-enabled-p (source)
   "Whether SOURCE (a (NAME . FUNCTION) pair) should be consulted."
@@ -243,14 +251,12 @@ the same question and get the same record."
       (first (rank-records (entries) title))))
 
 (defun entries ()
-  "Every record from every source, unranked."
-  (let ((records '()))
-    (dolist (source (sources))
-      (dolist (record (or (handler-case (funcall (cdr source))
-                            (error () nil))
-                          '()))
-        (push record records)))
-    (nreverse records)))
+  "Every record from every enabled source, unranked.
+
+Applies the same SOURCE-ENABLED-P filter as CANDIDATES, through the same
+COLLECT-RECORDS walk: a source switched off for speed or isolation must not
+supply the record LAUNCH runs through ENTRY-BY-TITLE (#262)."
+  (collect-records))
 
 (defun run-entry (record)
   "Run the action RECORD carries, reporting a failure instead of signalling.
