@@ -169,7 +169,7 @@ exclusive, and the difference is the whole of the predicate."
       (is (equal '(0 0 0 0) (r:layer-reserved-edges output))))))
 
 (test only-exclusive-focus-takes-the-keyboard-from-the-window-manager
-  (let ((seat (make-instance 'r::seat)))
+  (let ((seat (make-instance 'r::seat :proxy nil)))
     (is (null (r:layer-shell-holds-keyboard-p seat))
         "nothing has taken it yet")
     (setf (r:seat-layer-focus seat) :non-exclusive)
@@ -186,7 +186,7 @@ exclusive, and the difference is the whole of the predicate."
   "A session with no layer-shell global is a valid session: the layout gets
 the whole output, and attaching is a no-op rather than an error."
   (let ((output (an-output))
-        (seat (make-instance 'r::seat))
+        (seat (make-instance 'r::seat :proxy nil))
         (r::*server* nil))
     (is (null (r::attach-layer-shell-output output)))
     (is (null (c:prop output :layer-shell)))
