@@ -2349,7 +2349,13 @@ ordinary close path rather than ignoring it and leaving it alive in no place."
         "and the vacated pane collapsed to an empty leaf in place")))
 
 
-;;; ------------------------------------- #246: restoring shows the home workspace
+;;; ------------------------------------- #246/#263: restoring shows the home workspace
+
+(defvar *restore-workspace-changes* nil
+  "Workspace indices reported to :WORKSPACE-CHANGED by the restore tests.")
+
+(defun note-restore-workspace-change (index)
+  (push index *restore-workspace-changes*))
 
 (test restoring-a-minimized-window-shows-its-home-workspace
   "ON-RESTORE moves the cursor to the window's home slot, and a cursor move
@@ -2379,6 +2385,36 @@ window and the keyboard focus were on a workspace no output displayed."
     (is (equal '(0) (c:world-cursor world)))
     (is (eq window (r:current-window))
         "and the restored window is the one on screen")))
+
+(test restoring-announces-the-workspace-switch-it-makes
+  "RESTORE-WINDOW changes the output's displayed workspace, and before #263 it
+did that by calling SHOW-WORKSPACE-ON directly with no :workspace-changed
+announcement, so extensions following the documented hook kept showing the
+workspace that was left."
+  (let* ((window (win "w"))
+         (world (c:make-world
+                 :root (c:make-stack (list (c:make-leaf window)
+                                           (c:make-leaf))
+                                     0)))
+         (output (make-instance 'c:output :name "one"
+                                :rect (c:make-rect 0 0 1000 800)))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*hooks* (make-hash-table :test #'eq))
+         (p:*echo-message* nil)
+         (*restore-workspace-changes* nil))
+    (setf (c:world-outputs world) (list output)
+          (c:prop output :workspace) 0
+          (c:world-cursor world) '(0))
+    (p:add-hook :workspace-changed 'note-restore-workspace-change)
+    (r:minimize-window window)
+    (r:workspace 2)
+    (setf *restore-workspace-changes* nil)
+    (r:restore-last)
+    (is (= 0 (c:prop output :workspace)))
+    (is (equal '(0) *restore-workspace-changes*)
+        "the restored switch is announced with the workspace index it landed on")))
 
 (test restoring-all-windows-shows-the-workspace-they-came-back-to
   (let* ((window (win "w"))

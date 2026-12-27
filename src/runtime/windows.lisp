@@ -605,9 +605,15 @@ placed and there is nothing to bring back."
               (leaf (c:leaf-holding root window))
               (path (and leaf (c:node-path-to root leaf))))
          (when (and path (integerp (first path)))
-           (let ((stack (c:world-workspaces *world*)))
-             (when stack (setf (c:container-selection stack) (first path))))
-           (show-workspace-on output (first path))))
+           (let* ((index (first path))
+                  (stack (c:world-workspaces *world*))
+                  ;; A workspace switch has one announcement, and a restore that
+                  ;; changes the display was the path that skipped it (#263).
+                  (switched (and output
+                                 (not (eql (c:prop output :workspace) index)))))
+             (when stack (setf (c:container-selection stack) index))
+             (show-workspace-on output index)
+             (when switched (run-hooks :workspace-changed index)))))
        (mark-dirty)
        (request-manage)
        window))))
