@@ -39,8 +39,22 @@ up front is a bad trade for four extra lines of table.")
 (defun install-default-keymap (&optional (keymap *keymap*))
   "Bind the shipped keymap.  Every binding is generated, not enumerated.
 
-Called before the user's configuration file, so that anything the file binds
-wins."
+Safe to call again: it takes back the generated bindings it installed last
+time (leaving any the user rebound, and everything the user or an extension
+bound), then regenerates them from the current *MODIFIER*.  START and
+RELOAD-CONFIG call it after the configuration file so that a config-file
+`(setf *modifier* :alt)` moves the default keymap with it (#252)."
+  (let ((previous (gethash keymap *default-bindings*))
+        (custom (gethash keymap *custom-bindings*)))
+    (when previous
+      (maphash (lambda (key target)
+                 (when (and (not (and custom (gethash key custom)))
+                            (equal (gethash key (keymap-entries keymap)) target))
+                   (remhash key (keymap-entries keymap))))
+               previous)))
+  (let ((*default-keymap-install*
+          (cons keymap (make-hash-table :test #'equal))))
+    (setf (gethash keymap *default-bindings*) (cdr *default-keymap-install*))
   (let ((mod (modifier-string))
         (shift (modifier-string :shift))
         (ctrl (modifier-string :ctrl))
@@ -149,4 +163,4 @@ wins."
     (define-key keymap (format nil "~ac" shift) '("reload-config"))
     (define-key keymap (format nil "~ar" shift) '("restart-wm"))
     (define-key keymap (format nil "~aescape" shift) '("quit"))
-    keymap))
+    keymap)))

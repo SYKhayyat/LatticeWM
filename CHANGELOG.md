@@ -39,7 +39,15 @@ level (#251).  The README now names `raise-float` (#253), `with` and `close`
 (#254) for its M-x examples, and transient-rules' README names the registered
 `clear-transient-rules` command (#255).  The `*window-rules*` reference and
 the documents generated from it list `:snap` and `:pin` alongside the other
-already-implemented override keys (#257).
+already-implemented override keys (#257).  The transient-rules README now
+says that `disable` disarms waiting rules rather than claiming they survive
+across disable/enable (#256).
+
+Setting `*modifier*` in `init.lisp` now moves the default keymap: the generated
+defaults are regenerated after the configuration file is loaded, on
+`reload-config`, and for `--list-keys`, and the old generated bindings are
+taken off the previous modifier.  Bindings the user or an extension made are
+never removed or overridden by the defaults (#252).
 
 Five core-tree and layout fixes.  Inserting a workspace with `new-workspace`
 in the middle of the stack now shifts every output's `:workspace` prop and

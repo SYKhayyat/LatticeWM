@@ -126,3 +126,42 @@ away from the first second, and there is no key to press for that."
                    :key (lambda (row) (first row)))))
     (is-true row "the option is in the table a config file writes to")
     (is (null (third row)) "and off by default")))
+(test changing-the-modifier-moves-the-generated-defaults
+  "Issue #252: the default bindings are generated from *MODIFIER*, so setting
+it in init.lisp (or live, before a reload) and regenerating must put them on
+the new modifier and leave none behind on the old one."
+  (let ((p:*modifier* :super)
+        (keymap (p:make-keymap :name "modifier-move"))
+        (p::*warn-on-rebinding* nil))
+    (p:install-default-keymap keymap)
+    (is (equal '("terminal") (p:lookup-key keymap (p:kbd "Super+Return")))
+        "the shipped default is on Super")
+    (let ((p:*modifier* :alt))
+      (p:install-default-keymap keymap)
+      (is (equal '("terminal") (p:lookup-key keymap (p:kbd "Alt+Return")))
+          "a config-file modifier moves the default keymap")
+      (is (equal '("split" :horizontal)
+                 (p:lookup-key keymap (p:kbd "Alt+d")))
+          "and the whole generated map with it")
+      (is (null (p:lookup-key keymap (p:kbd "Super+Return")))
+          "nothing is left behind on the old modifier")
+      (is (null (p:lookup-key keymap (p:kbd "Super+d")))
+          "including the rest of the old grid"))))
+
+(test user-bindings-still-win-when-the-modifier-changes
+  "The generated defaults never take a key the user bound themselves, and a
+reinstall for a new *MODIFIER* does not delete the user's own bindings."
+  (let ((p:*modifier* :super)
+        (keymap (p:make-keymap :name "modifier-user"))
+        (p::*warn-on-rebinding* nil))
+    (p:install-default-keymap keymap)
+    (p:define-key keymap "Super+q" '("my-close"))
+    (p:define-key keymap "Alt+s" '("my-split"))
+    (let ((p:*modifier* :alt))
+      (p:install-default-keymap keymap)
+      (is (equal '("my-close") (p:lookup-key keymap (p:kbd "Super+q")))
+          "the user's own binding on the old modifier is kept, not swept away")
+      (is (equal '("my-split") (p:lookup-key keymap (p:kbd "Alt+s")))
+          "the user's own binding on the new modifier beats the default")
+      (is (equal '("terminal") (p:lookup-key keymap (p:kbd "Alt+Return")))
+          "and the unclaimed defaults still move"))))
