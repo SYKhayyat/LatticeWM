@@ -2112,7 +2112,7 @@ object rather than replacing it."
   "True while the lattice is composed over the current policy."
   (typep (p:current-policy) 'lattice-mixin))
 (defparameter *lattice-hooks*
-  '((:draw-overlays draw-coordinate-overlay draw-map draw-preview)
+  '((:draw-overlays draw-coordinate-overlay draw-map draw-preview draw-jump-labels)
     (:pointer-moved drag-pan-tracking)
     (:pointer-released drag-pan-released)
     (:layout-restored rewrap-after-restore))

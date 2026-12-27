@@ -59,7 +59,10 @@ edits nothing under src/."
      ;; after pan: the preview claims a press the same way, through the seam
      ;; pan.lisp declares.
      (:file "preview")
-     (:file "overlay")))))
+     (:file "overlay")
+     ;; after overlay: the ephemeral jump labels are a badge drawn on the same
+     ;; cells, from the same CELL-RECTS, and share its overlay machinery.
+     (:file "labels")))))
 
 (defsystem "lattice/tests"
   :description "Tests for the lattice, and for its interoperation with splits."

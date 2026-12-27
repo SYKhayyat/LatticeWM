@@ -220,7 +220,7 @@ know the extension exists.")
 ;; passes the letter by pushing everything through PROPS and &rest arguments
 ;; until it has almost no methods at all.  Both are stated as numbers because
 ;; both are only visible as numbers.
-(defparameter *lattice-line-budget* 3600
+(defparameter *lattice-line-budget* 3900
   "Past this many *code* lines, the lattice is a second window manager.
 
 CODE LINES, WHICH IT WAS NOT, AND THAT WAS OLD GATE 6'S DISEASE IN THE FILE
@@ -286,7 +286,17 @@ container protocol, not a new core: no file under src/ is edited and no core
 generic learns about a lattice.  The number moves because these decisions
 were shipped, not to pay for moving a boundary; the floor and the reach-in
 check still hold, and the headroom is small against the 3460 code lines the
-combined tree now sits at.")
+combined tree now sits at.
+
+3600 TO 3900 FOR PAN ANIMATION AND EPHEMERAL JUMP LABELS (L15, L16).  Two
+designed things the cut list named: panning glides between origins through the
+animation model's ~:pan~ transition (~lattice/policy.lisp~), and DESIGN D1's
+second addressing layer puts a letter badge on every occupied cell under a key
+grab that expires and always releases (~lattice/labels.lisp~).  No new
+container and no core concept: the badges are an overlay like the coordinate
+overlay, and the glide is where the existing layout is drawn from.  The floor
+and the reach-in check still hold; this raise is for two views of the plane
+that were specified and never built, not for moving a boundary.")
 (defparameter *lattice-method-floor* 12
   "Below this, it is not extending through the protocol -- it is going round it.")
 (if (probe-file "lattice.asd")

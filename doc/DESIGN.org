@@ -1347,7 +1347,11 @@ how often they are used:
 1. *Relative motion* — arrows / ~hjkl~. The overwhelming majority of real navigation.
 2. *Ephemeral labels* — avy / ace-window style: press the jump key, every occupied
    cell gets a 1–2 letter overlay, press it, you are there. /Marked tentative/ — build
-   it once the minimap exists and see whether it earns its keep.
+   it once the minimap exists and see whether it earns its keep. /Built since:
+   ~lattice/labels.lisp~ — the command ~jump-labels~ puts a badge on every occupied
+   visible cell and grabs the keyboard; a label's letter jumps there, any other key
+   or the watchdog (~*jump-label-timeout*~) puts the labels away. The grab always
+   releases./
 3. *Durable names on cells* — ~code~, ~mail~, ~scratch~. This is the layer humans
    actually remember. Names, not numbers.
 4. *Signed ~(x, y)~ coordinates* — displayed everywhere, directly typeable as a jump
@@ -2032,9 +2036,13 @@ through now.
 - [ ] *Zoom anchor* — when the zoom level changes, how is the new viewport origin
       chosen? Proposed: origin = focused cell − ~floor((N−1)/2), floor((M−1)/2)~, i.e.
       the focused cell lands centre-ish, biased top-left, always visible, deterministic.
-- [ ] *Pan animation* — /zoom animation is already answered by the protocol: no./
-      Animating /panning/ remains cheap and is still open. Retained so it is not
-      re-proposed as a fresh idea.
+- [x] *Pan animation* — /zoom animation is already answered by the protocol: no./
+      Animating /panning/ remains cheap. /Built since: ~lattice/policy.lisp~ glides
+      the camera through the cells between two origins, timed by the animation
+      model as the ~:pan~ transition; ~*pan-animation*~ NIL (or a zero duration)
+      turns it off. What glides is where the plane is *drawn* from — the viewport's
+      recorded origin is at the destination at once. Zoom and pointer drags never
+      animate./
 - [ ] *Workspaces* — infinitely many lattices. How are they addressed, and how does
       that compose with the ~(x, y)~ address of a cell? *Note this is now partly a core
       question* — the conventional layer needs workspaces too, and whatever it chooses
