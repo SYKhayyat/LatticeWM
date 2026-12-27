@@ -276,3 +276,22 @@ disabled, DISABLE snaps back if active, and enabling twice is safe."
                                   thereis (= ko::*badge-ink*
                                              (canvas-pixel canvas px py))))
               "the letter was actually inked in that colour on the box"))))))
+
+(test shift-letter-marks-the-window-and-keeps-the-overview-armed
+  "Issue #305: a captured Shift+letter arrives as the unshifted keysym with
+:shift set.  The PULL binding must match that, not an uppercase keysym."
+  (with-overview
+    (let ((w1 (make-window "editor")))
+      (put-window-at 1 w1)
+      (setf ko::*windows-function* (lambda () (list w1)))
+      (ko:enter-overview)
+      (setf p:*pending-keymap* (ko:overview-keymap))
+      (let ((p:*keys-suspended* nil)
+            (p:*help-visible* nil)
+            (r::*prompt* nil))
+        (r::handle-captured-key (char-code #\a) '(:shift))
+        (is (= 1 (length ko::*marked*))
+            "Shift+A marked the window assigned A")
+        (is (eq w1 (first ko::*marked*)))
+        (is-true p:*pending-keymap*
+                 "and the overview stays armed for the next pick")))))
