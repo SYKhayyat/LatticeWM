@@ -24,7 +24,10 @@
   (:local-nicknames (#:c #:latticewm/core)
                     (#:p #:latticewm/policy)
                     (#:r #:latticewm/runtime)
-                    (#:w #:latticewm/wire))
+                    (#:w #:latticewm/wire)
+                    ;; The generated protocol requests, so a test can stub the
+                    ;; few wire calls OVERLAY-COMMIT makes without a compositor.
+                    (#:wl #:xyz.shunter.wayflan.client))
   (:export #:run-all #:model #:geometry #:tree #:motion #:lifecycle #:surface
            #:container #:hooks #:minibuffer #:ipc #:state #:tags #:verbs #:wire
            #:devices

@@ -146,3 +146,84 @@ came through."
 (test the-runtime-installed-the-command-observer
   (is (eq 'r::journal-note-command p:*command-observed-function*))
   (is (fboundp 'r::journal-note-command)))
+
+(defun call-commit-without-compositor (overlay)
+  "Commit OVERLAY with the wl_surface requests it would send stubbed out.
+
+The requests are the compositor's half of a commit; the timing and journal
+bookkeeping around them is ordinary Lisp and runs for real.  The wire
+functions are restored even when the commit signals."
+  (let ((wire '(wl:wl-surface.attach
+                wl:wl-surface.damage-buffer
+                wl:wl-surface.commit
+                r::overlay-request-frame))
+        (saved '()))
+    (unwind-protect
+         (progn
+           (dolist (name wire)
+             (push (cons name (symbol-function name)) saved)
+             (setf (symbol-function name)
+                   (lambda (&rest arguments)
+                     (declare (ignore arguments))
+                     nil)))
+           (r::overlay-commit overlay))
+      (dolist (pair saved)
+        (setf (symbol-function (car pair)) (cdr pair))))))
+
+(test an-overlay-entry-measures-from-its-drawing-not-from-its-commit
+  "The journal's :OVERLAY :MS used to start inside OVERLAY-COMMIT, after the
+drawer had already done its work: a help screen that had just spent 136 ms
+putting text into its canvas was recorded as 0.0 ms.  ENSURE-OVERLAY stamps the
+start when it hands out the canvas and OVERLAY-COMMIT records from that stamp.
+
+The whole helper chain runs here -- ENSURE-OVERLAY (against a fake server and
+a preloaded canvas pool, so no compositor is needed), the drawer's work
+simulated by back-dating the stamp, then OVERLAY-COMMIT -- so reverting either
+half of the fix fails this test."
+  (let ((r::*journal* '())
+        (r::*journal-seq* 0))
+    (with-canvases ((first-canvas 8 8) (second-canvas 8 8))
+      (let* ((overlay (make-instance 'r:overlay :kind :test :name "help"))
+             (server (make-instance 'r:server)))
+        (setf (r::server-compositor server) :test-compositor
+              (r::server-shm server) :test-shm
+              (r::server-manager server) :test-manager
+              (r::overlay-surface overlay) :test-surface
+              (r::overlay-canvases overlay) (list first-canvas second-canvas))
+        (let ((r:*server* server)
+              (before (get-internal-real-time)))
+          (let ((canvas (r::ensure-overlay overlay 8 8)))
+            (is (eq canvas first-canvas)
+                "ensure-overlay hands out a canvas from the pool")
+            (is (and (r::overlay-draw-started overlay)
+                     (>= (r::overlay-draw-started overlay) before))
+                "ensure-overlay stamps the frame's start on the way in"))
+          ;; The drawer's work: pretend it spent a quarter second painting.
+          (setf (r::overlay-draw-started overlay)
+                (- (get-internal-real-time)
+                   (round internal-time-units-per-second 4)))
+          (call-commit-without-compositor overlay)
+          (let ((entry (first (r:journal))))
+            (is (eq :overlay (getf entry :kind)))
+            (is (string= "help" (getf entry :label)))
+            (is (>= (getf entry :ms) 200)
+                "the :overlay :ms covers drawing from the ensure-overlay ~
+                 stamp, not only the commit at its end"))
+          (is (null (r::overlay-draw-started overlay))
+              "a commit consumes the draw stamp")
+          ;; The next frame has not drawn yet; it must not be charged for the
+          ;; frame before it.
+          (call-commit-without-compositor overlay)
+          (is (< (getf (first (r:journal)) :ms) 50)
+              "a commit with no draw stamp falls back to the commit time"))))))
+
+(test hiding-an-overlay-drops-its-draw-stamp
+  "A frame that ended in a hide must not be charged to the next one."
+  (let ((overlay (make-instance 'r:overlay :kind :test :name "hidden")))
+    (setf (r::overlay-draw-started overlay)
+          (- (get-internal-real-time)
+             (round internal-time-units-per-second 4)))
+    (r:overlay-hide overlay)
+    (is (null (r::overlay-draw-started overlay))
+        "a hide clears the draw stamp so the next frame cannot be charged ~
+         for time since it")))
