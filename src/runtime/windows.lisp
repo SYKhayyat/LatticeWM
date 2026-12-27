@@ -218,11 +218,26 @@ legal."
       ;; (#142).  One window, one place.
       (when (and (c:window-live-p window) (not (window-placed-p window)))
         (declare-window-capabilities policy window)
-        (let ((path (guarded "on-window-open"
-                      (p:on-window-open policy *world* window))))
+        (let* ((output (current-output))
+               (path (guarded "on-window-open"
+                       (p:on-window-open policy *world* window))))
           (when (and (null path) (c:window-floating-p window))
             (float-window-now policy window
                               :focus (and (c:prop window :focus-on-open t) t)))
+          ;; A WINDOW RULE'S :WORKSPACE / :PATH MOVES THE CURSOR TO THE PLACE
+          ;; THE WINDOW LANDED (#302).  ON-WINDOW-OPEN's JUMP-CURSOR changes the
+          ;; stack's selection, not the output's :WORKSPACE, so the rule could
+          ;; give the keyboard to a window on a workspace no screen displayed.
+          ;; Show it through the one writer, exactly as RESTORE-WINDOW does.
+          (when (and path (c:prop window :focus-on-open)
+                     (integerp (first path)))
+            (let* ((index (first path))
+                   (stack (c:world-workspaces *world*))
+                   (switched (and output
+                                  (not (eql (c:prop output :workspace) index)))))
+              (when stack (setf (c:container-selection stack) index))
+              (when output (show-workspace-on output index))
+              (when switched (run-hooks :workspace-changed index))))
           (if (window-placed-p window)
               (progn
                 (remhash window *placement-attempts*)

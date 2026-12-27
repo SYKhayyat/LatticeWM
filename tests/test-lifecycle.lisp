@@ -376,6 +376,35 @@ screen (and usually took the keyboard) instead of going to the scratchpad."
     (is (null (c:leaf-holding (c:world-root world) window))
         "it is not in the tiling tree")))
 
+(test a-rule-workspace-switches-the-screen-with-the-keyboard
+  "#302: ON-WINDOW-OPEN's JUMP-CURSOR moves the cursor to the rule's workspace
+but does not change the output's :WORKSPACE, so the new window and the keyboard
+focus sat on a workspace no screen displayed."
+  (let* ((world (fresh-world))
+         (output (make-instance 'c:output :name "one"
+                                :rect (c:make-rect 0 0 1000 800)))
+         (window (win "firefox"))
+         (r:*world* world)
+         (r:*server* (make-instance 'r::server))
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*focus-new-windows* t)
+         (p:*window-rules* '(((:app-id "firefox") :workspace 2)))
+         (p:*echo-message* nil)
+         (p:*log-level* nil)
+         (r::*unplaced* (list window))
+         (r::*placement-attempts* (make-hash-table :test #'eq)))
+    (setf (c:world-outputs world) (list output)
+          (c:prop output :workspace) 0
+          (c:world-cursor world) '(0 0))
+    (r::place-unplaced-windows)
+    (is (eql 1 (first (c:world-cursor world)))
+        "the cursor followed the rule to workspace two")
+    (is (= 1 (c:prop output :workspace))
+        "and the screen switched with it rather than hiding the focus")
+    (is (eq window (c:world-window-at world (c:world-cursor world)))
+        "so the new window is both visible and focused")))
+
 (test parent-app-id-rule-floats-dialogs-of-an-app
   (let* ((world (fresh-world)) (pol (policy))
          (parent (win "gimp"))
