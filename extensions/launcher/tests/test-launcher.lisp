@@ -391,6 +391,29 @@ user replaces them with methods instead of redefining the module's functions."
     (is (equal '("help") (p:lookup-key p:*keymap* (p:kbd "Super+r")))
         "and disabling leaves the user's own binding alone")))
 
+(test disable-leaves-a-key-the-user-rebound-after-enable-alone
+  "#280: DISABLE only removes the binding ENABLE installed. A key the user
+rebound to something else after ENABLE keeps the user's binding."
+  (let* ((p:*keymap* (p:make-keymap :name "launcher-rebind-test"))
+         (p:*warn-on-rebinding* nil)
+         (l::*enabled* nil)
+         (l::*bound-key* nil)
+         (l:*actions* '())
+         (l:*extra-sources* '())
+         (l:*key* "Super+r"))
+    (l:enable)
+    (is (equal '("launcher") (p:lookup-key p:*keymap* (p:kbd "Super+r")))
+        "ENABLE bound the key to the launcher")
+    (p:define-key p:*keymap* "Super+r" '("help"))
+    (l:disable)
+    (is (equal '("help") (p:lookup-key p:*keymap* (p:kbd "Super+r")))
+        "DISABLE leaves the user's later binding where it was")
+    (is (null l::*bound-key*)
+        "and forgets the key it no longer owns")
+    (l:disable)
+    (is (equal '("help") (p:lookup-key p:*keymap* (p:kbd "Super+r")))
+        "a second DISABLE still leaves the user's binding alone")))
+
 ;;; ============================================================== frecency
 
 (test frecency-is-off-by-default-and-never-touches-state

@@ -924,9 +924,12 @@ a registry of your own sources because you turned off one prompt would be the
 kind of thing that makes people stop turning things off (#170).  The key
 ENABLE bound is unbound again; a key somebody else owns is not touched."
   (when *bound-key*
-    (p:define-key p:*keymap* *bound-key* nil)
-    (setf *bound-key* nil)
-    (r:rebind-keys))
+    ;; Only take back the binding ENABLE installed.  If the user has since
+    ;; rebound that key to something else, it is theirs now, not ours (#280).
+    (when (equal (p:lookup-key p:*keymap* (p:kbd *bound-key*)) '("launcher"))
+      (p:define-key p:*keymap* *bound-key* nil)
+      (r:rebind-keys))
+    (setf *bound-key* nil))
   (setf *enabled* nil)
   t)
 
