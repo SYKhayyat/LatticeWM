@@ -632,14 +632,22 @@ and on every monitor, and needs to know nothing about pixels."
             for container = (c:resolve-path root (subseq path 0 (1- depth)))
             for address = (nth (1- depth) path)
             when (eq (p:container-axis (policy) container) axis)
-              do (let* ((last (1- (c:container-count container)))
-                        ;; At the far edge there is no neighbour on that side,
-                        ;; so the transfer has to go the other way to mean
-                        ;; anything.
-                        (delta (if (and (eql address last) (plusp sign))
-                                   (- amount)
-                                   (* sign amount))))
-                   (p:resize-container (policy) container address delta))
+              do (let ((policy (policy)))
+                   (if (and (minusp sign) (integerp address))
+                       ;; Growing left or up takes the share from the previous
+                       ;; sibling into the focused child.  RESIZE-CONTAINER's
+                       ;; contract grows ADDRESS from its next sibling, so ask
+                       ;; it to shrink the previous child (its next sibling is
+                       ;; this one) — and at the left/top edge there is no
+                       ;; previous child, so growing that way is a no-op.
+                       (when (plusp address)
+                         (p:resize-container policy container (1- address)
+                                             (- amount)))
+                       ;; Growing right or down grows the focused child itself;
+                       ;; at the last address ADJUST-WEIGHT pairs it with the
+                       ;; previous sibling, which is the only neighbour there.
+                       (p:resize-container policy container address
+                                           (* sign amount))))
                  (return t)))))
 
 (defcommand equalize ()

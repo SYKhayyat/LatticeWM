@@ -646,6 +646,73 @@ nearest containing container that can be equalized -- the split above it."
         (is (equal '(0 2) (list (c:stack-selected tabs) (c:container-count tabs)))
             "the tab stack itself keeps its selection and children")))))
 
+(test resize-grows-the-focused-pane-in-every-direction
+  "RESIZE grows the focused pane DIRECTION.  It used to shrink it for :left and
+:up at any address and for :right/:down at the far edge, because the sign of
+the transfer was written into the focused child's own weight instead of being
+sent to the neighbour the space has to come from."
+  (let* ((world (fresh-world))
+         (outer (c:make-split :horizontal
+                              (list (leaf-with "left") (leaf-with "right"))
+                              '(1 1))))
+    (setf (c:world-root world) (c:make-stack (list outer) 0))
+    (let ((r:*world* world) (p:*policy* (policy)) (p:*seat* nil))
+      ;; The left pane has no neighbour to its left: growing left is a no-op,
+      ;; never a shrink.
+      (setf (c:world-cursor world) '(0 0))
+      (r:resize :left 1/10)
+      (is (equal '(1 1) (c:weights outer))
+          "the left edge has nothing to take from")
+      ;; Growing the left pane to the right takes from its next sibling.
+      (r:resize :right 1/10)
+      (is (equal '(6/5 4/5) (c:weights outer))
+          "the left pane grows right and the right pane gives it the share")
+      ;; Growing the last (right) pane to the right takes from the previous.
+      (setf (c:weights outer) '(1 1)
+            (c:world-cursor world) '(0 1))
+      (r:resize :right 1/10)
+      (is (equal '(4/5 6/5) (c:weights outer))
+          "the far edge grows the focused pane from the previous sibling")
+      ;; Growing the right pane to the left takes from the previous one too.
+      (setf (c:weights outer) '(1 1))
+      (r:resize :left 1/10)
+      (is (equal '(4/5 6/5) (c:weights outer))
+          "growing left takes the share from the previous sibling"))))
+
+(test resize-left-in-an-interior-child-takes-from-the-previous-sibling
+  "The focused child is not always the last one: growing it left must move the
+divider on its left, not its right."
+  (let* ((world (fresh-world))
+         (outer (c:make-split :horizontal
+                              (list (leaf-with "a") (leaf-with "b")
+                                    (leaf-with "c"))
+                              '(1 1 1))))
+    (setf (c:world-root world) (c:make-stack (list outer) 0))
+    (setf (c:world-cursor world) '(0 1))
+    (let ((r:*world* world) (p:*policy* (policy)) (p:*seat* nil))
+      (r:resize :left 1/10)
+      (is (equal '(7/10 13/10 1) (c:weights outer))
+          "only the previous sibling gave weight, and to the focused child"))))
+
+(test resize-vertical-uses-the-same-direction
+  "Up grows the focused pane, down grows it; the axis changes which siblings
+are adjacent, not which way the weight moves."
+  (let* ((world (fresh-world))
+         (outer (c:make-split :vertical
+                              (list (leaf-with "top") (leaf-with "bottom"))
+                              '(1 1))))
+    (setf (c:world-root world) (c:make-stack (list outer) 0))
+    (let ((r:*world* world) (p:*policy* (policy)) (p:*seat* nil))
+      (setf (c:world-cursor world) '(0 0))
+      (r:resize :down 1/10)
+      (is (equal '(6/5 4/5) (c:weights outer))
+          "the top pane grows down into the bottom pane")
+      (setf (c:weights outer) '(1 1)
+            (c:world-cursor world) '(0 1))
+      (r:resize :up 1/10)
+      (is (equal '(4/5 6/5) (c:weights outer))
+          "the bottom pane grows up into the top pane"))))
+
 (test describing-things-puts-them-on-the-help-overlay
   "DESCRIBE-* and APROPOS are how a user reads the corpus the project brags
 about, and they are all one call to the overlay."

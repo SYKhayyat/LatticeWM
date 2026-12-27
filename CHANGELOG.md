@@ -116,6 +116,13 @@ container that can be equalized.  When the pane sat inside a tab stack its
 immediate parent was the stack, which has no weights, so the command was a
 silent no-op instead of evening out the split above the tabs.
 
+`resize` now grows the focused pane in the direction asked for.  `:left` and
+`:up` used to shrink the focused pane (and give the space to its right-hand or
+lower neighbour), and `:right`/`:down` shrank it at the far edge of the split;
+the weight is now transferred from the correct adjacent sibling into the pane
+you are resizing, and growing into an edge with no sibling on that side is a
+no-op.
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each
