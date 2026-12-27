@@ -334,7 +334,14 @@ empty — which is exactly what a sparse lattice needs.
 
 Returns (values NEW-ROOT NEW-PATH-OF-MOVED-SUBTREE)."
   (let ((moving (resolve-path root from))
-        (target (resolve-path root to-container-path)))
+        (target (resolve-path root to-container-path))
+        ;; Capture the source's parent *node* now, before the detach.  Its path
+        ;; is re-derived by identity after reinsertion: an insertion before it
+        ;; renumbers its siblings, so the literal (PARENT-PATH FROM) can name a
+        ;; different node and %SIMPLIFY-UPWARDS would leave the emptied
+        ;; one-child split behind.  TREE-MOVE was fixed for the same renumbering;
+        ;; TREE-TRANSPLANT kept the stale path.
+        (source-parent-node (resolve-path root (parent-path from))))
     (unless (and moving (container-p target))
       (return-from tree-transplant (values root (repair-path root from))))
     (when (node-path-to moving target)
@@ -351,22 +358,24 @@ Returns (values NEW-ROOT NEW-PATH-OF-MOVED-SUBTREE)."
       ;; NODE-PATH-TO reports the root as missing.  That was a real bug and it
       ;; silently dropped a subtree whenever the destination was the root
       ;; container, which for a lattice is every single cell move.
-      (let ((target (and (node-contains-p root target) target))
-            (to-container-path (node-path-to root target)))
-        (cond
-          ((not (container-p target))
-           (setf root (%simplify-upwards root (parent-path from)))
-           (values root (or (node-path-to root moving) (repair-path root from))))
-          (t
-           (let ((occupant (child-at target address)))
-             (cond
-               ;; An empty pane at the destination is a place somebody made
-               ;; for something: fill it rather than pushing it aside.
-               ((empty-pane-p occupant)
-                (setf (child-at target address) moving))
-               (occupant (insert-child target address moving))
-               (t (insert-child target address moving))))
-           (when simplify
-             (setf root (%simplify-upwards root (parent-path from))))
-           (values root (or (node-path-to root moving)
-                            (repair-path root to-container-path)))))))))
+      (flet ((source-parent ()
+               (and source-parent-node (node-path-to root source-parent-node))))
+        (let ((target (and (node-contains-p root target) target))
+              (to-container-path (node-path-to root target)))
+          (cond
+            ((not (container-p target))
+             (setf root (%simplify-upwards root (source-parent)))
+             (values root (or (node-path-to root moving) (repair-path root from))))
+            (t
+             (let ((occupant (child-at target address)))
+               (cond
+                 ;; An empty pane at the destination is a place somebody made
+                 ;; for something: fill it rather than pushing it aside.
+                 ((empty-pane-p occupant)
+                  (setf (child-at target address) moving))
+                 (occupant (insert-child target address moving))
+                 (t (insert-child target address moving))))
+             (when simplify
+               (setf root (%simplify-upwards root (source-parent))))
+             (values root (or (node-path-to root moving)
+                              (repair-path root to-container-path))))))))))

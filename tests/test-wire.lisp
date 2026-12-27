@@ -87,3 +87,21 @@ the same manage sequence send them again."
     (dolist (property '(:dimensions :position :borders :clip))
       (is (eq :none (r::emitted window property))
           "~a is forgotten so the next emit sends it again" property))))
+
+(test a-fullscreen-request-with-no-output-is-retried-not-recorded-as-sent
+  "WHEN-CHANGED records a fullscreen request before its body runs, so with no
+output to send it to the diff table said :FULLSCREEN T while river was never
+told (#208).  When an output returned, the diff compared equal and the request
+was lost.  The property must be forgotten when there was nowhere to send it."
+  (let* ((server (make-instance 'r::server))
+         (r:*server* server)
+         (p:*log-level* nil)
+         (world (c:make-world))
+         (r:*world* world)
+         (window (win "no-output-yet")))
+    (setf (c:window-proxy window) :sentinel
+          (c:window-fullscreen-p window) t)
+    (setf (gethash window (r::server-windows server)) window)
+    (r::emit-window-management-state)
+    (is (eq :none (r::emitted window :fullscreen))
+        "the unsent request is not remembered as sent")))

@@ -233,3 +233,67 @@ next layout."
             "and the leader still draws both screens")
         (is (= 2 (length (r::output-contents p:*policy*)))
             "the follower is not a screen of its own, and the third one is")))))
+
+;;; ------------------------------------------------------- unplugging a member
+;;;
+;;; #212.  DETACH-OUTPUT removed the monitor from WORLD-OUTPUTS and left the
+;;; :SHARE-GROUP list on every member still naming it.  A survivor of a dead
+;;; leader was then classified a follower with no leader to draw the plane,
+;;; and a survivor leader took its union over a rectangle that was gone.
+
+(defun detach-for-test (output)
+  "Call DETACH-OUTPUT for OUTPUT with the smallest server state it needs."
+  (r::detach-output output nil))
+
+(test unplugging-a-shared-leader-re-leads-the-surviving-screen
+  "The leader goes; the member still present is no longer a follower of it."
+  (multiple-value-bind (world left middle right) (three-output-world)
+    (declare (ignore right))
+    (let ((r:*world* world)
+          (r:*server* (make-instance 'r::server))
+          (p:*policy* (policy))
+          (p:*seat* nil)
+          (p:*echo-message* nil)
+          (p:*log-level* nil)
+          (p:*debug-on-error* nil)
+          (r::*unannounced-outputs* '()))
+      (r:share-workspace :right)              ; left leads, middle follows
+      (is (= 2 (length (r::output-contents p:*policy*)))
+          "the pair draws one plane, and the screen that did not join its own")
+      (detach-for-test left)
+      (is (null (c:output-share-group left))
+          "the unplugged output has no group to follow")
+      (is (null (c:output-share-group middle))
+          "a group of one is dissolved, not a follower of a dead leader")
+      (is (null (c:share-follower-p middle))
+          "the surviving screen presents its own screen")
+      (is (null (c:output-share-rect middle)))
+      (is (= 2 (length (r::output-contents p:*policy*)))
+          "the survivor has a layout entry, beside the screen that was alone"))))
+
+(test unplugging-a-shared-follower-shrinks-the-union
+  "A follower goes; the leader's rectangle no longer reaches the dead monitor."
+  (multiple-value-bind (world left middle right) (three-output-world)
+    (let ((r:*world* world)
+          (r:*server* (make-instance 'r::server))
+          (p:*policy* (policy))
+          (p:*seat* nil)
+          (p:*echo-message* nil)
+          (p:*log-level* nil)
+          (p:*debug-on-error* nil)
+          (r::*unannounced-outputs* '()))
+      (r:share-workspace :right)
+      (r:share-workspace :right)
+      (is (c:rect-equal (c:output-share-rect left)
+                        (c:make-rect 0 0 3000 800))
+          "three screens in one union")
+      (detach-for-test right)
+      (is (null (member right (c:output-share-group left)))
+          "the dead output is out of the group")
+      (is (c:rect-equal (c:output-share-rect left)
+                        (c:make-rect 0 0 2000 800))
+          "the union is recomputed from the outputs still plugged in")
+      (is-true (c:share-follower-p middle)
+               "and the other follower is still one")
+      (is (= 1 (length (r::output-contents p:*policy*)))
+          "one plane still"))))

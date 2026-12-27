@@ -146,6 +146,13 @@ the window."
         (remove window (c:world-floats *world*) :key #'c:float-window)
         (c:world-scratchpad *world*)
         (remove window (c:world-scratchpad *world*)))
+  ;; A DEAD FLOAT MUST NOT KEEP THE KEYBOARD.  Leaving its record in a seat's
+  ;; focused-float slot keeps LEAF-FOCUS-STATE answering :CURSOR for the tiled
+  ;; pane that really has the keyboard, makes CURSOR-ON-EMPTY-PANE-P refuse to
+  ;; spawn, and leaves FOCUS-FLOAT reading a record that is no longer in
+  ;; WORLD-FLOATS.  The same question #143 asks after an undo asks it here too
+  ;; (#207).
+  (forget-unplaced-float-focus *world*)
   ;; And out of the tree, through the policy, so that focus repair and the
   ;; collapse rules are the ones the user configured.
   (let* ((root (c:world-root *world*))
@@ -178,6 +185,7 @@ Called from inside a manage sequence, which is where the window-management
 requests this makes — set_capabilities, use_ssd, propose_dimensions — are
 legal."
   (let ((pending (nreverse *unplaced*))
+        (requeued '())
         (policy (p:current-policy)))
     (setf *unplaced* '())
     (dolist (window pending)
@@ -194,9 +202,21 @@ legal."
           (when (and (null path) (c:window-floating-p window))
             (float-window-now policy window
                               :focus (and (c:prop window :focus-on-open t) t)))
-          (run-hooks :window-opened window)
-          (logmsg :info "placed ~s at ~s" window path))))
-    (when pending (mark-dirty))))
+          (if (window-placed-p window)
+              (progn
+                (run-hooks :window-opened window)
+                (logmsg :info "placed ~s at ~s" window path))
+              ;; A POLICY ERROR OR A POLICY THAT LEFT NO PLACE COSTS ONE
+              ;; DELAYED PLACEMENT, NOT THE WINDOW (#209).  The arrival list was
+              ;; already cleared wholesale, so a window still unplaced after the
+              ;; guarded call was stranded: not in the tree, not floating, not
+              ;; put away, and invisible to the next manage sequence.  Put it
+              ;; back for the next pass and ask for one.
+              (push window requeued)))))
+    (when requeued
+      (setf *unplaced* (nreverse requeued)))
+    (when (or pending requeued) (mark-dirty))
+    (when requeued (request-manage))))
 
 (defun declare-window-capabilities (policy window)
   "Tell river which window-menu buttons to draw, and who decorates.
@@ -298,12 +318,16 @@ T while a float has the keyboard (#143).  Returns WORLD."
 
 The seatless entry is not a mistake: the accessor defaults SEAT to NIL, and a
 program with no seat table at all -- a unit test, a replay -- writes there.  A
-sweep that walked only the table would leave that one stale."
+sweep that walked only the table would leave that one stale.
+
+The enumeration is WORLD-FOCUSED-FLOATS rather than the cursor table: a seat
+that took a float but has no cursor entry in WORLD-CURSORS was not swept, so
+the dead record stayed in its focused-float slot."
   (let ((seats (list nil)))
-    (maphash (lambda (seat cursor)
-               (declare (ignore cursor))
+    (maphash (lambda (seat float)
+               (declare (ignore float))
                (pushnew seat seats))
-             (c:world-cursors world))
+             (c::world-focused-floats world))
     seats))
 
 (defun float-anchor-paths (root floats)
@@ -452,12 +476,10 @@ is what you want if you use floating as a way of *moving* windows around.")
 
 (defun unfloat-window (window)
   "Put a floating window back into the tree — where it came from, or at the cursor."
-  (let ((float (c:float-of-window *world* window)))
-    (when (eq float (c:world-focused-float *world* p:*seat*))
-      (setf (c:world-focused-float *world* p:*seat*) nil)))
   (setf (c:world-floats *world*)
         (remove window (c:world-floats *world*) :key #'c:float-window)
         (c:window-floating-p window) nil)
+  (forget-unplaced-float-focus *world*)
   (let* ((policy (p:current-policy))
          (leaf (c:make-leaf window))
          (home (and *unfloat-returns-home* (c:prop window :float-home-path)))
@@ -553,6 +575,18 @@ placed and there is nothing to bring back."
           (not (member window (c:world-scratchpad *world*))))
      window)
     ((member window (c:node-windows (c:world-root *world*))) window)
+    ;; A RESTORED FLOAT MUST NOT ACQUIRE A TREE LEAF (#213).  A minimized float
+    ;; is still on WORLD-FLOATS and still WINDOW-FLOATING-P; calling the policy's
+    ;; ON-RESTORE unconditionally put the same window into the tree as well, so
+    ;; the emitter placed it twice and the two placements fought over one river
+    ;; node.  It already has a place: put it back on screen as the float it was.
+    ((c:window-floating-p window)
+     (setf (c:world-scratchpad *world*)
+           (remove window (c:world-scratchpad *world*))
+           (c:window-minimized-p window) nil)
+     (mark-dirty)
+     (request-manage)
+     window)
     (t
      (guarded "on-restore" (p:on-restore (p:current-policy) *world* window))
      (mark-dirty)

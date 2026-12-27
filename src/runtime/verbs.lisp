@@ -632,14 +632,22 @@ and on every monitor, and needs to know nothing about pixels."
             for container = (c:resolve-path root (subseq path 0 (1- depth)))
             for address = (nth (1- depth) path)
             when (eq (p:container-axis (policy) container) axis)
-              do (let* ((last (1- (c:container-count container)))
-                        ;; At the far edge there is no neighbour on that side,
-                        ;; so the transfer has to go the other way to mean
-                        ;; anything.
-                        (delta (if (and (eql address last) (plusp sign))
-                                   (- amount)
-                                   (* sign amount))))
-                   (p:resize-container (policy) container address delta))
+              do (let ((policy (policy)))
+                   (if (and (minusp sign) (integerp address))
+                       ;; Growing left or up takes the share from the previous
+                       ;; sibling into the focused child.  RESIZE-CONTAINER's
+                       ;; contract grows ADDRESS from its next sibling, so ask
+                       ;; it to shrink the previous child (its next sibling is
+                       ;; this one) — and at the left/top edge there is no
+                       ;; previous child, so growing that way is a no-op.
+                       (when (plusp address)
+                         (p:resize-container policy container (1- address)
+                                             (- amount)))
+                       ;; Growing right or down grows the focused child itself;
+                       ;; at the last address ADJUST-WEIGHT pairs it with the
+                       ;; previous sibling, which is the only neighbour there.
+                       (p:resize-container policy container address
+                                           (* sign amount))))
                  (return t)))))
 
 (defcommand equalize ()
@@ -650,8 +658,14 @@ the command people reach for after ten minutes of resizing."
   (with-relayout
     (let* ((root (c:world-root *world*))
            (path (current-path))
-           (parent (c:resolve-path root (c:parent-path path))))
-      (p:equalize-container (policy) parent))))
+           (policy (policy)))
+      ;; Walk up from the leaf's parent to the nearest container that can be
+      ;; equalized.  A stack (tabs) or another container that shows one child
+      ;; at a time cannot be equalized — EQUALIZE-CONTAINER answers NIL for
+      ;; it — and the nearest enclosing split is then an ancestor above it.
+      (loop for depth from (length path) downto 1
+            for parent = (c:resolve-path root (subseq path 0 (1- depth)))
+            thereis (and parent (p:equalize-container policy parent))))))
 
 (defcommand equalize-all ()
   "Give every pane in the whole workspace an equal share."
@@ -711,11 +725,21 @@ NEXT-WORKSPACE, which is this command aimed at the root."
       (when container
         (let ((n (c:container-count container)))
           (when (plusp n)
-            (setf (c:container-selection container)
-                  (mod (+ (or (c:container-selection container) 0) step) n))
-            (p:jump-cursor (policy) *world*
-                           (c:repair-path (c:world-root *world*) prefix))
-            t))))))
+            (let ((index (mod (+ (or (c:container-selection container) 0) step)
+                              n)))
+              (if (eq container (c:world-workspaces *world*))
+                  ;; The root's alternatives are *workspaces*, so switching one
+                  ;; is a workspace switch and must move the output too -- the
+                  ;; same one-writer path SHOW-WORKSPACE uses, with the trade
+                  ;; and the workspace-changed hook.
+                  (progn (show-workspace container index) t)
+                  ;; A nested tab stack is visible within the workspace the
+                  ;; output already displays; only its selection changes.
+                  (progn
+                    (setf (c:container-selection container) index)
+                    (p:jump-cursor (policy) *world*
+                                   (c:repair-path (c:world-root *world*) prefix))
+                    t)))))))))
 
 (defcommand tab-previous ()
   "Show the previous tab of the nearest enclosing stack."
@@ -729,16 +753,22 @@ alternatives stop being alternatives and all become visible at once."
   (with-relayout
     (multiple-value-bind (container prefix) (enclosing-alternatives)
       (when container
-        (let* ((children (loop for address in (c:container-addresses container)
-                               for child = (c:child-at container address)
-                               when child collect child))
-               (split (c:make-split :horizontal children)))
-          (when children
-            (setf (c:world-root *world*)
-                  (c:tree-replace-at (c:world-root *world*) prefix split))
-            (p:jump-cursor (policy) *world*
-                           (c:repair-path (c:world-root *world*) (current-path)))
-            t))))))
+        (if (eq container (c:world-workspaces *world*))
+            ;; The root's alternatives are *workspaces*, not tabs: dissolving
+            ;; them into a split would remove the workspace layer from the
+            ;; session and lay every workspace out side by side.
+            (notify "no tabs here")
+            (let* ((children (loop for address in (c:container-addresses container)
+                                   for child = (c:child-at container address)
+                                   when child collect child))
+                   (split (c:make-split :horizontal children)))
+              (when children
+                (setf (c:world-root *world*)
+                      (c:tree-replace-at (c:world-root *world*) prefix split))
+                (p:jump-cursor (policy) *world*
+                               (c:repair-path (c:world-root *world*)
+                                              (current-path)))
+                t)))))))
 
 ;;; =========================================================== workspaces
 
@@ -756,7 +786,7 @@ with the fourth.  See P:MAKE-WORKSPACE."
   (or (guarded "make-workspace" (p:make-workspace (policy) *world* index))
       (c:make-leaf)))
 
-(defun show-workspace (stack index)
+(defun show-workspace (stack index &key (output (current-output)) place)
   "Put workspace INDEX on the screen and stand the cursor in it.
 
 THE OUTPUT AND THE STACK ARE TWO DIFFERENT FACTS AND BOTH HAVE TO MOVE.  The
@@ -784,14 +814,19 @@ AND YOU ARRIVE WHERE YOU LEFT OFF.  This jumped to (LIST INDEX), which
 descends to the workspace's *first* leaf — so every visit to a workspace put
 you at its top left, whatever you had been doing there.  P:REMEMBERED-PLACE
 answers with the place if there is one and with the workspace itself if there
-is not, which is what this line meant both times."
-  (let ((output (current-output)))
-    (show-workspace-on output index)
-    (setf (c:container-selection stack) index)
-    (p:jump-cursor (policy) *world* (p:remembered-place *world* index))
-    (run-hooks :workspace-changed index)
-    (notify "~a ~d" (p:world-role-name *world* stack) (1+ index))
-    index))
+is not, which is what this line meant both times.
+
+PLACE, when given, is where the cursor lands instead of the remembered place:
+SEND-TO-WORKSPACE with :FOLLOW has already moved the pane and knows the path
+it landed on, and must stand the cursor there while still showing the target
+workspace on the output.  OUTPUT is the screen to show it on, captured before
+the tree changed under the caller."
+  (show-workspace-on output index)
+  (setf (c:container-selection stack) index)
+  (p:jump-cursor (policy) *world* (or place (p:remembered-place *world* index)))
+  (run-hooks :workspace-changed index)
+  (notify "~a ~d" (p:world-role-name *world* stack) (1+ index))
+  index)
 
 (defun grow-workspaces-to (stack index)
   "Make sure workspace INDEX exists, creating every workspace up to it.
@@ -1000,7 +1035,11 @@ fire :FOCUS-CHANGED once per window and leave the user standing three
 workspaces away from where they were."
   (with-relayout
     (let ((stack (workspace-stack))
-          (index (max 0 (1- number))))
+          (index (max 0 (1- number)))
+          ;; Which screen to show the target on when following: asked before
+          ;; the move, because the move may collapse the workspace the cursor
+          ;; was standing in.
+          (output (and follow (current-output))))
       (when (and stack (> (length from) 1))
         (let* ((workspace (grow-workspaces-to stack index))
                ;; The path is rebuilt from the *node* rather than written as
@@ -1021,8 +1060,10 @@ workspaces away from where they were."
             (setf (c:world-root *world*) root)
             (cond
               (follow
-               (setf (c:container-selection stack) index)
-               (p:jump-cursor (policy) *world* landed))
+               ;; Going with the pane is a workspace switch: the output has
+               ;; to display the target and trade with anyone already showing
+               ;; it, and the cursor lands on the pane just moved.
+               (show-workspace stack index :output output :place landed))
               (t
                (p:repair-cursor (policy) *world* from)
                (notify "sent to ~a ~d" (p:world-role-name *world* stack) (1+ index))))

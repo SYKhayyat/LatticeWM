@@ -198,3 +198,18 @@ mentioned it."
       (let ((rect (r::read-rect (getf row :float-rect))))
         (is-true rect "with the rectangle it had, not 0,0")
         (is (= 768 (c:rect-w rect)) "the width it had")))))
+
+(test restoring-a-minimized-float-does-not-put-it-back-in-the-tree
+  "A float that was put away comes back a float, not both a float and a tile
+(#213).  The shipped ON-RESTORE ignored WINDOW-FLOATING-P and built a leaf, so
+the emitter placed the same window twice -- as a tile and as a float -- and the
+two placements fought over one river node."
+  (with-window-world (world window)
+    (r:float-away-from-tree (policy) window)
+    (r:minimize-window window)
+    (r:restore-window window)
+    (is (equal '(:floating) (c:window-state world window)))
+    (is (null (c:leaf-holding (c:world-root world) window))
+        "the restored float has no leaf in the tree")
+    (is (zerop (count window (c:node-windows (c:world-root world))))
+        "and appears nowhere in the tree")))

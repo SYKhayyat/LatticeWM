@@ -109,3 +109,108 @@ it has to say so -- and it says it with the name of the other member."
   (is-true (p:find-command "share-workspace"))
   (is-true (p:find-command "unshare-workspace"))
   (is-true (p:find-command "focus-output")))
+
+;;; ------------------------------------------------- announcing a new monitor
+;;;
+;;; #210 and #211.  An output object is made with a placeholder 1920x1080
+;;; rectangle, and the facts that make it usable -- its name, its size, its
+;;; position -- arrive in separate events that race the manage sequence that
+;;; would announce it.  These drive ANNOUNCE-NEW-OUTPUTS, the real path the
+;;; manage sequence calls, with no compositor.
+
+(defvar *announced-outputs-for-test* '()
+  "Outputs handed to :OUTPUT-ADDED by the announcement checks.")
+
+(defun record-output-added-for-test (output)
+  (push output *announced-outputs-for-test*))
+
+(test a-monitor-is-not-announced-on-the-placeholder-rectangle
+  "The class default rect is 1920x1080, so a positive-size test was always
+true and the hook could fire between the name and :DIMENSIONS with the
+placeholder size at the default origin.  Only what river reported counts."
+  (let* ((world (c:make-world))
+         (output (make-instance 'c:output :name "HDMI-A-1"))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*echo-message* nil)
+         (p:*log-level* nil)
+         (r::*unannounced-outputs* (list (cons output 0)))
+         (r::*session-starting* t)
+         (r::*wm-thread* nil)
+         (r::*wm-thread-queue* '())
+         (*announced-outputs-for-test* '()))
+    (setf (c:world-outputs world) (list output))
+    (p:add-hook :output-added 'record-output-added-for-test)
+    (unwind-protect
+         (progn
+           (r::announce-new-outputs)
+           (is (null *announced-outputs-for-test*)
+               "the default 1920x1080 is not a size river reported")
+           (r::note-output-dimensions output 2560 1440)
+           (is (null *announced-outputs-for-test*)
+               "nor is the default origin a position river reported")
+           (r::note-output-position output 1920 0)
+           (setf r::*unannounced-outputs* (list (cons output 0)))
+           (r::announce-new-outputs)
+           (is (equal (list output) *announced-outputs-for-test*)
+               "once both events arrived the hook fired")
+           (is (= 2560 (c:rect-w (c:output-rect output)))
+               "and it was handed the real size, not the placeholder")
+           (is (= 1920 (c:rect-x (c:output-rect output)))
+               "and the real origin"))
+      (p:remove-hook :output-added 'record-output-added-for-test))))
+
+(test an-unknowable-output-asks-for-another-manage-sequence
+  "Re-queuing an output is only a retry if something asks for the next manage
+sequence.  On an idle desktop nothing else does, so the attempt count never
+reached the cap and the warning was never logged."
+  (let* ((world (c:make-world))
+         (output (make-instance 'c:output))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*log-level* nil)
+         (r::*unannounced-outputs* (list (cons output 0)))
+         (r::*session-starting* t)
+         (r::*wm-thread* nil)
+         (r::*wm-thread-queue* '()))
+    (setf (c:world-outputs world) (list output))
+    (r::announce-new-outputs)
+    (is (= 1 (cdr (assoc output r::*unannounced-outputs*)))
+        "the output is still waiting, one attempt further on")
+    (is (= 1 (length r::*wm-thread-queue*))
+        "and the next attempt was scheduled by asking for a manage sequence")))
+
+;;; ---------------------------------------- crossing keeps the stack in step
+
+(test crossing-to-another-screen-selects-that-workspace
+  "The cursor is one place in one model, and that place names a workspace as its
+first address.  The workspace stack's SELECTED slot is a second copy of the same
+fact, and walking off the edge of one monitor used to move the cursor and leave
+the copy naming the workspace that was left behind -- so the echo line gave the
+wrong number and the next/new-workspace verbs stepped from the old one."
+  (with-two-screens
+    (setf (c:world-root r:*world*)
+          (c:make-stack (list (c:make-split :horizontal (list (leaf-with "a")))
+                              (c:make-split :horizontal (list (leaf-with "b"))))
+                        0)
+          (c:world-cursor r:*world*) '(0 0)
+          p:*motion-crosses-outputs* t)
+    (r:focus :right)
+    (is (equal '(1 0) (c:world-cursor r:*world*))
+        "walking off the right edge arrived on the other screen's workspace")
+    (is (= 1 (c:container-selection (c:world-workspaces r:*world*)))
+        "and the workspace stack's selection followed the cursor")))
+
+(test focus-output-selects-the-workspace-it-lands-on
+  "FOCUS-OUTPUT jumps to the workspace the other screen is displaying, and it
+used to move the cursor without updating the workspace stack's selection."
+  (with-two-screens
+    (setf (c:world-root r:*world*)
+          (c:make-stack (list (c:make-split :horizontal (list (leaf-with "a")))
+                              (c:make-split :horizontal (list (leaf-with "b"))))
+                        0)
+          (c:world-cursor r:*world*) '(0 0))
+    (r:focus-output :right)
+    (is (equal '(1 0) (c:world-cursor r:*world*)))
+    (is (= 1 (c:container-selection (c:world-workspaces r:*world*)))
+        "the stack selection is the workspace the cursor now occupies")))

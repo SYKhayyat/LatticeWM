@@ -574,3 +574,19 @@ lists over every leaf in the world to produce an integer."
 matters about it")
     (is (= 0 (c:node-window-count (c:make-leaf)))
         "an empty pane holds none, and a leaf is not a container")))
+
+(test transplant-before-the-source-parent-collapses-the-emptied-split
+  "TREE-TRANSPLANT removes with :SIMPLIFY NIL and simplifies the source parent
+after reinsertion, but it used the literal (PARENT-PATH FROM).  When the
+insertion lands before the source parent that path now names a different node,
+so the empty one-child split the move left behind survives in the tree."
+  (let ((root (c:make-split
+               :horizontal
+               (list (leaf-with "x")
+                     (c:make-split :horizontal (list (leaf-with "l1")
+                                                     (leaf-with "l2")))))))
+    (multiple-value-bind (new-root path) (c:tree-transplant root '(1 0) '() 0)
+      (is (equal '(:h (:leaf "l1") (:leaf "x") (:leaf "l2")) (shape new-root))
+          "the drained split above the moved leaf collapsed away")
+      (is (equal "l1" (app-at new-root path))
+          "and the returned path still names the moved leaf"))))
