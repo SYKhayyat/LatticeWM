@@ -1091,9 +1091,18 @@ def run_form(display, form, timeout=20):
 
 
 def ext_form(name, action):
+    """A form the reader can read before the extension's package exists (#275).
+
+    The whole string is read before any of it is evaluated, so it must never
+    name the extension's package (MASTER-STACK:ENABLE); find-symbol resolves
+    the symbol when the form runs, after load-extension has made the package.
+    """
+    package = name.upper()
+    symbol = "ENABLE" if action == "enable" else "DISABLE"
+    lookup = '(funcall (find-symbol "%s" "%s"))' % (symbol, package)
     if action == "enable":
-        return '(progn (latticewm/user::load-extension "%s") (%s:enable))' % (name, name)
-    return '(%s:disable)' % name
+        return '(progn (latticewm/user::load-extension "%s") %s)' % (name, lookup)
+    return lookup
 
 
 def automate_session3(report, group, active, deadline, dwell):
@@ -1545,6 +1554,19 @@ def selftest():
     assert outcome == "interrupted", "SIGINT inside a session must end it"
     assert INTERRUPTED["seen"], "SIGINT must be remembered so main stops the run"
     INTERRUPTED["seen"] = False
+
+    # Issue #275: enable/disable forms never name a package at read time.
+    form = ext_form("master-stack", "enable")
+    assert '(latticewm/user::load-extension "master-stack")' in form
+    assert '(find-symbol "ENABLE" "MASTER-STACK")' in form
+    assert "master-stack:" not in form, "the reader must not need the package"
+    assert form.index("load-extension") < form.index("find-symbol")
+    assert "master-stack:" not in ext_form("master-stack", "disable")
+    assert '(find-symbol "DISABLE" "MASTER-STACK")' in ext_form("master-stack", "disable")
+    for name, _ in EXTENSIONS:
+        for action in ("enable", "disable"):
+            assert ("%s:" % name) not in ext_form(name, action), \
+                "%s %s form names the package before it exists" % (name, action)
 
     report.close()
     text = path.read_text(encoding="utf-8")

@@ -118,6 +118,17 @@ runs: tool reuse, safety, prompts, results file and the Session 3 wording.")
     (is (search "remaining questions and sessions skipped" script)
         "the interview and the remaining sessions are skipped")))
 
+(test extension-forms-are-readable-before-the-package-exists-275
+  (let ((script (bare-metal-script)))
+    (is (null (search "%s:enable" script))
+        "the enable form never names the extension's package at read time")
+    (is (null (search "%s:disable" script))
+        "the disable form never names the extension's package at read time")
+    (is (search "(find-symbol \"%s\"" script)
+        "the package's symbol is found when the form runs")
+    (is (search "load-extension \"%s\") %s" script)
+        "load-extension is evaluated before the symbol lookup")))
+
 (test the-guided-run-selftest-passes
   (let ((python (find-if (lambda (name)
                            (eql 0 (ignore-errors
