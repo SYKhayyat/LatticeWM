@@ -485,9 +485,22 @@ because this runs on every manage sequence and there are ninety-eight of them."
   (let* ((seat (primary-seat))
          (bindings-seat (and seat (seat-bindings-seat seat))))
     (when bindings-seat
-      (when *pending-keymap*
-        (best-effort "ensure_next_key_eaten"
-          (w:bindings-seat-ensure-next-key-eaten bindings-seat)))
+      ;; #303: THE EATEN-KEY REQUEST MUST NOT OUTLIVE THE SUBMAP.  Asking
+      ;; river to deliver the next unbound key is a standing request until
+      ;; either a key arrives or it is cancelled; a chord whose pending
+      ;; keymap went away with no key pressed (jump-label expiry, a second
+      ;; press of the command) would otherwise leave that request armed and
+      ;; eat the next ordinary keystroke.  Remember that we asked, and
+      ;; cancel it on the first manage sequence with nothing pending.
+      (if *pending-keymap*
+          (progn
+            (best-effort "ensure_next_key_eaten"
+              (w:bindings-seat-ensure-next-key-eaten bindings-seat))
+            (setf (c:prop seat :ensure-next-key-eaten) t))
+          (when (c:prop seat :ensure-next-key-eaten)
+            (best-effort "cancel_ensure_next_key_eaten"
+              (w:bindings-seat-cancel-ensure-next-key-eaten bindings-seat))
+            (setf (c:prop seat :ensure-next-key-eaten) nil)))
       (let ((wanted (capture-armed-now-p)))
         (ensure-capture-bindings seat)
         (unless (eq wanted (c:prop seat :capture-armed))

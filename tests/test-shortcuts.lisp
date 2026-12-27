@@ -178,3 +178,54 @@ of the command's documentation is what the report shows."
           "the first line, not the first paragraph")))
   (is (string= "" (r:shortcut-first-line nil))
       "a command that was never found has no line rather than signalling"))
+
+(test leaving-a-submap-cancels-the-eaten-key-request
+  "Issue #303: an ensure_next_key_eaten request must be cancelled when the
+pending keymap goes away without a key press, or the next ordinary keystroke
+is eaten by the compositor."
+  (let* ((server (make-instance 'r::server :display nil))
+         (seat (make-instance 'r::seat :proxy nil))
+         (ensured 0)
+         (cancelled 0)
+         (saved '()))
+    (setf (r::server-seats server) (list seat)
+          (r::server-default-seat server) seat
+          (r::seat-bindings-seat seat) :fake-bindings-seat
+          (r::server-bindings server) :fake-bindings)
+    (setf p:*log-level* nil
+          p:*policy* (policy)
+          p:*help-visible* nil
+          r::*prompt* nil
+          p:*pending-keymap* (p:make-keymap :name "chord"))
+    (labels ((stub (name replacement)
+               (push (cons name (symbol-function name)) saved)
+               (setf (symbol-function name) replacement)))
+      (unwind-protect
+           (progn
+             (stub 'w:bindings-get-xkb-binding
+                   (lambda (&rest arguments)
+                     (declare (ignore arguments))
+                     nil))
+             (stub 'w:bindings-seat-ensure-next-key-eaten
+                   (lambda (bindings-seat)
+                     (declare (ignore bindings-seat))
+                     (incf ensured)
+                     nil))
+             (stub 'w:bindings-seat-cancel-ensure-next-key-eaten
+                   (lambda (bindings-seat)
+                     (declare (ignore bindings-seat))
+                     (incf cancelled)
+                     nil))
+             (let ((r:*server* server)
+                   (r:*world* (c:make-world)))
+               (r::arm-capture)
+               (is (plusp ensured) "the pending submap asked for its next key")
+               (setf p:*pending-keymap* nil)
+               (r::arm-capture)
+               (is (= 1 cancelled)
+                   "and leaving the submap without a key cancelled the request")
+               (r::arm-capture)
+               (is (= 1 cancelled)
+                   "the cancel is sent once, not on every later sequence")))
+        (dolist (pair saved)
+          (setf (symbol-function (car pair)) (cdr pair)))))))
