@@ -216,7 +216,7 @@ read."
                   '())
             (error () '())))
     (setf *frecency-loaded* t)
-    *frecency-table*)
+    *frecency-table*))
 
 (defun frecency-table ()
   "The usage counts, read from disk at most once."
