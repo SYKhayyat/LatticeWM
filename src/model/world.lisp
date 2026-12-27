@@ -426,6 +426,7 @@ the cursor rests on an empty pane — and NIL is the honest answer there, not a
 reason to leave focus on the last window."
   (let ((float (world-focused-float world seat)))
     (if (and float (window-live-p (float-window float))
+             (not (window-minimized-p (float-window float)))
              (member float (world-floats world)))
         (float-window float)
         (world-window-at world (world-cursor world seat)))))

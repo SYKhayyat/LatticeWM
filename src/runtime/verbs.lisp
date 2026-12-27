@@ -1665,7 +1665,10 @@ leaves floats with no way to be focused at all, and a floating window you
 cannot type into is not a floating window.  WORLD-FOCUSED-FLOAT is the one slot
 that fixes it, and this is the verb that sets it."
   (with-relayout
-    (let* ((floats (remove-if-not (lambda (f) (c:window-live-p (c:float-window f)))
+    (let* ((floats (remove-if-not (lambda (f)
+                                    (let ((window (c:float-window f)))
+                                      (and (c:window-live-p window)
+                                           (not (c:window-minimized-p window)))))
                                   (c:world-floats *world*)))
            (current (c:world-focused-float *world* p:*seat*))
            (position (position current floats)))
