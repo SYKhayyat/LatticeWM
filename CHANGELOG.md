@@ -26,6 +26,19 @@ be able to do before anyone else can depend on it.
 
 ## Unreleased
 
+Floating (or minimizing, closing or tidying away) the last window on a plane
+no longer moves the viewport home to (0,0) under a fullscreen window.  The
+plane's `simplify-node` used to put the fresh empty pane at (0,0) *and reset
+the viewport origin there*, so a plane the user had panned to (-1,-1) jumped
+back to the origin when its last cell emptied; the nightly sequences run
+(seed 2609243618, seq-174) caught a fullscreen window left fullscreen across
+that jump, breaking the fullscreen-through-zoom rule (#162).  The fresh pane
+now goes at the viewport's own origin and the camera stays where the user put
+it, which also keeps D18's ruling that nothing moves the viewport except the
+user; floating a fullscreen window still keeps it fullscreen, since fullscreen
+is a second axis.  `tests/test-lattice.lisp` reproduces the sequence as a
+regression test.
+
 `make sequences` no longer waits on a client to obey a close request.  Its
 `reset-session` asked every window to close and then waited fifteen seconds
 for `foot` to go; river's own description of `close` says a window may ignore
