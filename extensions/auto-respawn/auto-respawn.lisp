@@ -73,6 +73,12 @@ hook; the switch is consulted when the hook fires.")
 (defvar *last-save* 0
   "Internal-real-time of the last debounced save.")
 
+(defvar *save-pending* nil
+  "True while a trailing save is scheduled for the end of the throttle window.")
+
+(defvar *save-timer-name* :auto-respawn-save
+  "The timer that runs the trailing save when the throttle window expires.")
+
 (defparameter *save-interval-seconds* 5
   "How long a changed session may sit before it is written out.
 Five seconds is the point where the writes are invisible and a crash loses
@@ -176,12 +182,33 @@ running, exactly the contract the core's own SAVE-STATE has."
       file)))
 
 (defun save-session-soon ()
-  "Ask for a save, debounced so a held resize key does not write each step."
-  (let ((now (get-internal-real-time)))
-    (when (>= (- now *last-save*)
-              (* *save-interval-seconds* internal-time-units-per-second))
-      (setf *last-save* now)
-      (save-session))))
+  "Ask for a save, debounced so a held resize key does not write each step.
+
+A change inside the throttle window is not dropped: a trailing timer is
+scheduled for the moment the window expires, so the last change is written
+out even though the layout then stopped changing.  Without it a change made
+right after a save waited for the next accepted save, which never came when
+the session stayed still, and a crash lost everything since."
+  (let* ((now (get-internal-real-time))
+         (interval (* *save-interval-seconds* internal-time-units-per-second))
+         (elapsed (- now *last-save*)))
+    (cond
+      ((>= elapsed interval)
+       (r:remove-timer *save-timer-name*)
+       (setf *save-pending* nil
+             *last-save* now)
+       (save-session))
+      (t
+       (unless *save-pending*
+         (setf *save-pending* t)
+         (r:add-timer *save-timer-name*
+                      (max 0.001 (/ (float (- interval elapsed))
+                                    internal-time-units-per-second))
+                      (lambda ()
+                        (setf *save-pending* nil
+                              *last-save* (get-internal-real-time))
+                        (save-session))
+                      :repeat nil))))))
 
 ;;; ============================================================= recording
 
@@ -251,42 +278,67 @@ their argv is the option they hand to spawn."
 the same ruling the core's state file makes."
   (r:read-data-form file))
 
+(defun lattice-cell-triple-p (entry)
+  "Is ENTRY a lattice grid cell written as an (X Y CHILD) triple?"
+  (and (consp entry)
+       (= 3 (length entry))
+       (realp (first entry))
+       (realp (second entry))))
+
+(defun serialized-child-p (form)
+  "Is FORM a serialized child form (a keyword-tagged node or :APP sugar)?"
+  (and (consp form) (keywordp (first form))))
+
+(defun child-form-list-p (value)
+  "Is VALUE a list of serialized child forms?"
+  (and (consp value) (every #'serialized-child-p value)))
+
 (defun substitute-leaves (form path)
   "Replace every leaf naming an app-id with an empty leaf, registering each
 arrival for the PATH it will occupy.
 
-Recurses through :CHILDREN (the sequential-container shape) and :CELLS
-triples (the grid shape), so the walk works at every depth of every kind.
-Kinds this module has never heard of pass through untouched."
-  (cond
-    ((atom form) form)
-    ((eq (first form) :leaf)
-     (let ((app-id (getf (rest form) :window)))
-       (when (and app-id (stringp app-id))
-         (push (cons app-id (copy-list path)) *pending-arrivals*)))
-     '(:leaf))
-    (t
-     (let ((new-plist
-            (loop for (key value) on (rest form) by #'cddr
-                  append (list key
-                               (cond
-                                 ((eq key :children)
-                                  (let ((out '()) (i 0))
-                                    (dolist (child value (nreverse out))
-                                      (push (substitute-leaves
-                                             child (append path (list i)))
-                                            out)
-                                      (incf i))))
-                                 ((eq key :cells)
-                                  (let ((out '()))
-                                    (dolist (triple value (nreverse out))
-                                      (destructuring-bind (x y child) triple
-                                        (push (list x y
-                                                    (substitute-leaves
-                                                     child (append path (list x y))))
-                                              out)))))
-                                 (t value))))))
-       `(,(first form) ,@new-plist)))))
+Walks every child-bearing shape the shipped kinds serialize: :CHILDREN
+(split, stack and the core's generic fallback), :COLUMNS (the
+scrolling-columns strip) and :CELLS both as a lattice grid's (X Y CHILD)
+triples -- addressed by the cell cons, which is what the grid's hash table
+is keyed by -- and as the grid extension's plain list of child forms,
+addressed by position.  Kinds this module has never heard of pass through
+untouched."
+  (labels ((walk-children (children at)
+             (let ((out '()) (i 0))
+               (dolist (child children (nreverse out))
+                 (push (substitute-leaves child (append at (list i))) out)
+                 (incf i))))
+           (walk-cells (cells at)
+             (let ((out '()) (i 0))
+               (dolist (entry cells (nreverse out))
+                 (if (lattice-cell-triple-p entry)
+                     (destructuring-bind (x y child) entry
+                       (push (list x y
+                                   (substitute-leaves
+                                    child (append at (list (cons x y)))))
+                             out))
+                     (progn
+                       (push (substitute-leaves entry (append at (list i))) out)
+                       (incf i)))))))
+    (cond
+      ((atom form) form)
+      ((eq (first form) :leaf)
+       (let ((app-id (getf (rest form) :window)))
+         (when (and app-id (stringp app-id))
+           (push (cons app-id (copy-list path)) *pending-arrivals*)))
+       '(:leaf))
+      (t
+       (let ((new-plist
+              (loop for (key value) on (rest form) by #'cddr
+                    append (list key
+                                 (cond
+                                   ((eq key :cells) (walk-cells value path))
+                                   ((and (member key '(:children :columns))
+                                         (child-form-list-p value))
+                                    (walk-children value path))
+                                   (t value))))))
+         `(,(first form) ,@new-plist))))))
 
 (defun restore-workspace (index form)
   "Put saved FORM back into workspace INDEX — replacing only an empty one.
@@ -402,5 +454,7 @@ debounced save on layout change, a final save at shutdown, and — when
   (p:remove-hook :layout-changed 'save-session-soon)
   (p:remove-hook :layout-restored 'respawn-at-startup)
   (p:remove-hook :shutdown 'save-session)
-  (setf *enabled* nil)
+  (r:remove-timer *save-timer-name*)
+  (setf *enabled* nil
+        *save-pending* nil)
   nil)

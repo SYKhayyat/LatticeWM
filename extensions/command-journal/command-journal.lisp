@@ -159,8 +159,21 @@ other than what happened."
   (guarded-run (car entry) (cdr entry)))
 
 (defun guarded-run (name arguments)
-  "RUN-COMMAND that reports failure instead of stopping the replay."
-  (ignore-errors (apply #'p:run-command name arguments)))
+  "RUN-COMMAND that reports success instead of stopping the replay.
+
+T means the command was found and returned normally; NIL means it was
+unknown or signalled.  The command's own return value cannot be the
+success flag: SPAWN returns NIL after it has launched, and so do many
+focus and move verbs, so testing the value reported every such entry as
+failed.  *DEBUG-ON-ERROR* is bound so the policy's GUARDED boundary lets
+an error reach the HANDLER-CASE here instead of logging it and
+answering NIL."
+  (and (p:find-command name)
+       (handler-case
+           (let ((p:*debug-on-error* t))
+             (apply #'p:run-command name arguments)
+             t)
+         (error () nil))))
 
 (r:defcommand replay-journal ()
   "Run every journaled command, in order, through the ordinary path.

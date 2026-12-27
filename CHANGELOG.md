@@ -240,6 +240,21 @@ the world root with a horizontal split, removing the workspace layer from the
 session: every workspace verb silently no-opped and every workspace was laid
 out side by side.  A nested tab stack still dissolves as before.
 
+Seven extension fixes (#227-#233).  auto-respawn's debounced save is now a
+trailing debounce: a layout change made inside the throttle window schedules
+a timer for the rest of the window instead of being dropped (#227), and its
+restore walk now covers the scrolling-columns strip's `:columns`, the grid
+extension's child-form `:cells`, and lattice cells addressed by the cons
+`(x . y)` the grid actually stores (#228, #232).  command-journal's replay
+no longer reads a command's return value as its success flag, so a command
+like `spawn` that returns NIL after succeeding is replayed rather than
+counted failed (#229).  declared-sessions builds multi-child workspace
+shorthand as `(split :horizontal ...)`, spawns `:app` entries nested inside
+passthrough containers, and addresses lattice grid cells by the cell cons
+(#230, #231, #232).  kbd-overview passes float components to `r:argb` for
+its badges, so the letter is a dark glyph on a light box instead of white
+on white (#233).
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each
