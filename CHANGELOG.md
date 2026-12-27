@@ -958,6 +958,16 @@ New since 0.2.0: 68 entries below, closing #10 through #151.
   cursor follows the pane it was standing on. Unit tests cover every scope and
   a diagonal, and assert that no window is lost.
 
+- **Insert-and-shift has both of DESIGN D15's forms.** `insert-cells
+  (direction &optional count)` is the row-local default: cells at and beyond
+  the cursor in its row (or column, for up and down) slide by COUNT through
+  fixed column widths, and the inserted coordinates become empty panes.
+  `insert-column [count direction]` is the explicit plane-wide form: every
+  cell in the plane's columns at or to the side of the cursor moves, and each
+  column's width travels with it; `insert-row` is the vertical twin. Cells,
+  their scales and their names move together and the cursor follows its own
+  pane. Unit tests cover the row-local and plane-wide shifts and the tracks.
+
 - **The per-relayout costs the lattice paid on every keystroke are smaller.**
   A grid sorted every offscreen cell on every relayout to answer
   `container-addresses`, and the answer only changes when a cell appears,

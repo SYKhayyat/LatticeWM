@@ -1530,6 +1530,180 @@ standing on."
                    (hash-table-count moves))))))))))))
 
 ;;; ==================================================================
+;;; SHIFT — DESIGN D15: insert cells (row-local) and insert a column
+;;; ==================================================================
+;;
+;; D15 has two commands that look similar and are not: "insert cells, shift
+;; right" slides content along one row through the fixed columns, while "insert
+;; column" moves the whole column, width included.  INSERT-CELLS is the local
+;; one (and the default), INSERT-COLUMN and INSERT-ROW are the plane-wide ones.
+
+(defun grid-addresses (grid)
+  "Every cell address GRID holds."
+  (loop for address being the hash-keys of (grid-cells grid) collect address))
+
+(defun shift-moves (addresses address-fn)
+  "The moves for ADDRESSES under ADDRESS-FN, dropping those that stay put."
+  (let ((moves (make-hash-table :test #'equal)))
+    (dolist (address addresses)
+      (let ((to (funcall address-fn address)))
+        (unless (cell-equal to address)
+          (setf (gethash address moves) to))))
+    moves))
+
+(defun try-cell-moves (grid moves)
+  "Apply MOVES unless they collide; answers T when they were applied."
+  (let ((problem (moves-problem grid moves)))
+    (cond
+      (problem (r:notify "cannot shift: ~a is in the way" (cell-string problem))
+               nil)
+      (t (apply-cell-moves grid moves) t))))
+
+(defun shift-track-table (table threshold delta count)
+  "Move the keys of TABLE on the moving side of THRESHOLD by COUNT.
+
+D15: in the plane-wide column and row shifts the track travels with the
+column or row, so a width moves to the column the content moved to."
+  (let ((entries '()))
+    (maphash (lambda (index value) (push (cons index value) entries)) table)
+    (clrhash table)
+    (dolist (entry entries)
+      (let ((index (car entry)))
+        (setf (gethash (cond ((and (> delta 0) (>= index threshold))
+                              (+ index count))
+                             ((and (< delta 0) (<= index threshold))
+                              (- index count))
+                             (t index))
+                       table)
+              (cdr entry))))))
+
+(r:defcommand insert-cells (direction &optional (count 1))
+  "Insert COUNT empty cells at the cursor, shifting cells in DIRECTION.
+
+DESIGN D15's row-local default: "insert cells, shift right" slides the cells
+at and beyond the cursor along its row (or column, for :up and :down) by
+COUNT, through fixed column widths, so a window that lands in a differently
+sized column takes that column's width.  The inserted coordinates become
+empty panes.  It is the default because on a uniform lattice it is invisible,
+and INSERT-COLUMN / INSERT-ROW are the explicit plane-wide pair."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :direction :number)
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((< count 1) (r:notify "count must be at least one"))
+        (t
+         (let* ((horizontal (c:direction-horizontal-p direction))
+                (delta (* count (if horizontal
+                                    (c:direction-sign direction)
+                                    (- (c:direction-sign direction)))))
+                (sign (if (> delta 0) 1 -1))
+                (hx (cell-x here))
+                (hy (cell-y here))
+                (movers (loop for address in (grid-addresses grid)
+                              when (if horizontal
+                                       (and (= (cell-y address) hy)
+                                            (if (> delta 0)
+                                                (>= (cell-x address) hx)
+                                                (<= (cell-x address) hx)))
+                                       (and (= (cell-x address) hx)
+                                            (if (> delta 0)
+                                                (>= (cell-y address) hy)
+                                                (<= (cell-y address) hy))))
+                                collect address)))
+           (let ((moves (shift-moves
+                         movers
+                         (lambda (address)
+                           (if horizontal
+                               (cell (+ (cell-x address) delta) (cell-y address))
+                               (cell (cell-x address) (+ (cell-y address) delta)))))))
+             (let ((standing (c:resolve-path (c:world-root r:*world*)
+                                             (c:world-cursor r:*world*))))
+               (when (try-cell-moves grid moves)
+                 (loop for i from 0 below count
+                       do (ensure-cell
+                           grid
+                           (if horizontal
+                               (cell (+ hx (* i sign)) hy)
+                               (cell hx (+ hy (* i sign))))))
+                 (after-transform standing)
+                 (r:notify "inserted ~d cell~:p ~a" count direction)
+                 (hash-table-count moves))))))))))
+
+(r:defcommand insert-column (&optional (count 1) (direction :right))
+  "Insert COUNT columns at the cursor's column, moving the plane's columns.
+
+DESIGN D15's plane-wide "insert column": every cell in the columns at or to
+the DIRECTION side of the cursor moves by COUNT, and the column widths move
+with them, so each column keeps its width — the difference from INSERT-CELLS,
+which leaves the widths in place and slides content through them.  A column
+has no height of its own; row heights are untouched."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :number :direction)
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((< count 1) (r:notify "count must be at least one"))
+        ((not (member direction '(:left :right)))
+         (r:notify "insert-column shifts columns left or right"))
+        (t
+         (let* ((delta (* count (c:direction-sign direction)))
+                (hx (cell-x here))
+                (movers (loop for address in (grid-addresses grid)
+                              when (if (> delta 0)
+                                       (>= (cell-x address) hx)
+                                       (<= (cell-x address) hx))
+                                collect address))
+                (moves (shift-moves
+                        movers
+                        (lambda (address)
+                          (cell (+ (cell-x address) delta) (cell-y address)))))
+                (standing (c:resolve-path (c:world-root r:*world*)
+                                          (c:world-cursor r:*world*))))
+           (when (try-cell-moves grid moves)
+             (shift-track-table (grid-col-widths grid) hx delta count)
+             (after-transform standing)
+             (r:notify "inserted ~d column~:p ~a" count direction)
+             (hash-table-count moves))))))))
+
+(r:defcommand insert-row (&optional (count 1) (direction :up))
+  "Insert COUNT rows at the cursor's row, moving the plane's rows and heights.
+
+The vertical twin of INSERT-COLUMN: every cell in the rows on the DIRECTION
+side moves by COUNT, and each row's height travels with its row.  Column
+widths are untouched."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :number :direction)
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((< count 1) (r:notify "count must be at least one"))
+        ((not (member direction '(:up :down)))
+         (r:notify "insert-row shifts rows up or down"))
+        (t
+         (let* ((delta (* count (- (c:direction-sign direction))))
+                (hy (cell-y here))
+                (movers (loop for address in (grid-addresses grid)
+                              when (if (> delta 0)
+                                       (>= (cell-y address) hy)
+                                       (<= (cell-y address) hy))
+                                collect address))
+                (moves (shift-moves
+                        movers
+                        (lambda (address)
+                          (cell (cell-x address) (+ (cell-y address) delta)))))
+                (standing (c:resolve-path (c:world-root r:*world*)
+                                          (c:world-cursor r:*world*))))
+           (when (try-cell-moves grid moves)
+             (shift-track-table (grid-row-heights grid) hy delta count)
+             (after-transform standing)
+             (r:notify "inserted ~d row~:p ~a" count direction)
+             (hash-table-count moves))))))))
+
+;;; ==================================================================
 ;;; SPREADSHEET GEOMETRY — D8 and D12
 ;;; ==================================================================
 
