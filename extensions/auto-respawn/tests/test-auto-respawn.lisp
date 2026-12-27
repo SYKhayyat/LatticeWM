@@ -41,11 +41,14 @@ rather than only binding the flag."
          (ar::*save-directory* (fresh-save-directory))
          (ar::*spawn-function* nil)
          (ar::*window-command-guesses* '())
+         (ar::*last-save* 0)
+         (ar::*save-pending* nil)
          (r:*world* (c:make-world))
          (p:*policy* (make-instance 'p:conventional-policy)))
      (ar:enable)
      (unwind-protect (progn ,@body)
-       (ignore-errors (ar:disable)))))
+       (ignore-errors (ar:disable))
+       (r:remove-timer ar::*save-timer-name*))))
 
 ;;; ============================================================ recording
 
@@ -310,3 +313,96 @@ sentence rather than a back door into its hooks."
       (is (null (ar:respawn-session)))
       (is (equal rules (gethash :window-rule p:*hooks*)))
       (is (equal opened (gethash :window-opened p:*hooks*))))))
+
+;;; ------------------------------------------------- a trailing debounced save
+;;;
+;;; #227.  SAVE-SESSION-SOON used to drop a change made inside the throttle
+;;; window: it returned without writing anything and nothing scheduled a
+;;; later write, so a layout change soon after a save was lost on a crash.
+
+(test a-change-inside-the-throttle-window-is-saved-when-it-expires
+  "A change asked for inside the interval is remembered and written out when
+the window expires, not silently dropped."
+  (with-session
+    (setf ar::*launcher-commands* '(("foot" "foot")))
+    (is-true (ar::save-session))
+    ;; A change right after a save: inside the throttle window.
+    (setf ar::*launcher-commands* '(("firefox" "firefox"))
+          ar::*last-save* (get-internal-real-time))
+    (ar::save-session-soon)
+    (is (equal '(("foot" "foot"))
+               (getf (ar::guarded-read (ar::session-file)) :commands))
+        "nothing is written before the window expires")
+    (let ((timer (gethash ar::*save-timer-name* r::*timers*)))
+      (is-true timer "a trailing save was scheduled for the remaining time")
+      ;; Simulate the window expiring and drive the real timer loop.
+      (setf (r::timer-due timer) 0)
+      (r::run-due-timers))
+    (is (equal '(("firefox" "firefox"))
+               (getf (ar::guarded-read (ar::session-file)) :commands))
+        "the change was saved when the window expired")
+    (is-false (gethash ar::*save-timer-name* r::*timers*)
+              "and the one-shot timer is gone")))
+
+;;; ------------------------------------------- strip and grid container kinds
+;;;
+;;; #228 and #232.  SUBSTITUTE-LEAVES only knew :CHILDREN and lattice-style
+;;; :CELLS triples, so a scrolling-columns strip's :COLUMNS and a grid
+;;; extension's child-form :CELLS were passed through untouched: no pane was
+;;; promised for their windows, and lattice cells were addressed by (X Y)
+;;; instead of the (X . Y) cons the grid stores them under.
+
+(defun write-recorded-session (workspace-form &optional (commands '(("foot"))))
+  "Write a session file holding WORKSPACE-FORM as workspace 0."
+  (with-open-file (out (ar::session-file) :direction :output
+                                       :if-exists :supersede
+                                       :if-does-not-exist :create)
+    (let ((*package* (find-package :keyword)))
+      (write (list :version ar::+session-version+
+                   :commands commands
+                   :workspaces (list (list 0 workspace-form)))
+             :stream out))))
+
+(test a-saved-strip-promises-each-columns-pane
+  "A leaf inside a scrolling-columns strip's :COLUMNS is replaced and its
+arrival path registered."
+  (with-session
+    (write-recorded-session
+     '(:scrolling-columns/strip :label nil :offset 0 :visible 2
+       :columns ((:leaf :window "foot" :label nil)
+                 (:leaf :window "bar" :label nil))))
+    (setf ar::*spawn-function* (lambda (argv) (declare (ignore argv))))
+    (ar:respawn-session)
+    (is (equal '(0 0) (cdr (assoc "foot" ar::*pending-arrivals* :test #'equal)))
+        "the first strip column promises (0 0)")
+    (is (equal '(0 1) (cdr (assoc "bar" ar::*pending-arrivals* :test #'equal)))
+        "the second strip column promises (0 1)")))
+
+(test a-saved-grid-extension-cell-promises-its-pane
+  "A grid/grid writes :CELLS as a plain list of child forms; each is walked
+with its position as the address, keeping the whole leaf form intact."
+  (with-session
+    (write-recorded-session
+     '(:grid/grid :label nil :columns 2
+       :cells ((:leaf :window "foot" :label "notes")
+               (:leaf :window "bar" :label "mail"))))
+    (setf ar::*spawn-function* (lambda (argv) (declare (ignore argv))))
+    (ar:respawn-session)
+    (is (equal '(0 0) (cdr (assoc "foot" ar::*pending-arrivals* :test #'equal))))
+    (is (equal '(0 1) (cdr (assoc "bar" ar::*pending-arrivals* :test #'equal)))
+        "the grid's second cell is at position 1")))
+
+(test a-saved-lattice-grid-cell-uses-the-cons-address
+  "A lattice grid cell address is the cons (X . Y), which is what resolves
+through C:RESOLVE-PATH."
+  (with-session
+    (write-recorded-session
+     '(:lattice/grid :label nil
+       :cells ((0 0 (:leaf :window "foot" :label nil)))))
+    (setf ar::*spawn-function* (lambda (argv) (declare (ignore argv))))
+    (ar:respawn-session)
+    (let ((path (cdr (assoc "foot" ar::*pending-arrivals* :test #'equal))))
+      (is (equal '(0 (0 . 0)) path)
+          "the lattice cell is addressed by its cons")
+      (is-true (c:resolve-path (c:world-root r:*world*) path)
+               "and that path resolves to the promised pane"))))

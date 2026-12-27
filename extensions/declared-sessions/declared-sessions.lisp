@@ -114,56 +114,75 @@ being built.  Chosen to be something no human label would start with.")
        (symbolp (first form))
        (string= (symbol-name (first form)) name)))
 
+(defun lattice-cell-triple-p (entry)
+  "Is ENTRY a lattice grid cell written as an (X Y CHILD) triple?"
+  (and (consp entry)
+       (= 3 (length entry))
+       (realp (first entry))
+       (realp (second entry))))
+
+(defun serialized-child-p (form)
+  "Is FORM a serialized child form (a keyword-tagged node or :APP sugar)?"
+  (and (consp form) (keywordp (first form))))
+
+(defun child-form-list-p (value)
+  "Is VALUE a list of serialized child forms?"
+  (and (consp value) (every #'serialized-child-p value)))
+
 (defun substitute-apps (form path)
   "Replace every (:APP ...) anywhere inside serialized FORM with an empty
 leaf, registering each arrival at the PATH it will occupy.
 
-Recurses through :CHILDREN lists (the sequential-container shape) and
-:CELLS triples (the grid shape), so the sugar works at every depth of every
-kind.  Anything else passes through untouched -- kinds this module has
-never heard of keep their own internals their own."
-  (cond
-    ((atom form) form)
-    ((tagged-p form "APP")
-     (destructuring-bind (command &key ((:as declared-id)))
-         (rest form)
-       (let ((id (or declared-id (guess-app-id command))))
-         (push (cons id (copy-list path)) *pending-arrivals*)
-         (r:logmsg :info "session: waiting for ~a at ~s" id path)))
-     `(:leaf))
-    ((tagged-p form "SPLIT")
-     (destructuring-bind (axis . children) (rest form)
-       `(:split ,axis
-                ,@(let ((out '()) (i 0))
-                    (dolist (child children (nreverse out))
-                      (push (substitute-apps child (append path (list i)))
-                            out)
-                      (incf i))))))
-    (t
-     ;; A serialized form of some real kind: rebuild its plist, walking
-     ;; only the two places children can hide.
-     (let ((new-plist
-            (loop for (key value) on (rest form) by #'cddr
-                  append (list key
-                               (cond
-                                 ((eq key :children)
-                                  (let ((out '()) (i 0))
-                                    (dolist (child value (nreverse out))
-                                      (push (substitute-apps
-                                             child (append path (list i)))
-                                            out)
-                                      (incf i))))
-                                 ((eq key :cells)
-                                  (let ((out '()))
-                                    (dolist (triple value (nreverse out))
-                                      (destructuring-bind (x y child) triple
-                                        (push (list x y
-                                                    (substitute-apps
-                                                     child
-                                                     (append path (list x y))))
-                                              out)))))
-                                 (t value))))))
-       `(,(first form) ,@new-plist)))))
+Walks every child-bearing shape the shipped kinds serialize: :CHILDREN
+(split, stack and the core's generic fallback), :COLUMNS (the
+scrolling-columns strip) and :CELLS both as a lattice grid's (X Y CHILD)
+triples -- addressed by the cell cons, which is what the grid's hash table
+is keyed by -- and as the grid extension's plain list of child forms,
+addressed by position.  Anything else passes through untouched -- kinds
+this module has never heard of keep their own internals their own."
+  (labels ((walk-children (children at)
+             (let ((out '()) (i 0))
+               (dolist (child children (nreverse out))
+                 (push (substitute-apps child (append at (list i))) out)
+                 (incf i))))
+           (walk-cells (cells at)
+             (let ((out '()) (i 0))
+               (dolist (entry cells (nreverse out))
+                 (if (lattice-cell-triple-p entry)
+                     (destructuring-bind (x y child) entry
+                       (push (list x y
+                                   (substitute-apps
+                                    child (append at (list (cons x y)))))
+                             out))
+                     (progn
+                       (push (substitute-apps entry (append at (list i))) out)
+                       (incf i)))))))
+    (cond
+      ((atom form) form)
+      ((tagged-p form "APP")
+       (destructuring-bind (command &key ((:as declared-id)))
+           (rest form)
+         (let ((id (or declared-id (guess-app-id command))))
+           (push (cons id (copy-list path)) *pending-arrivals*)
+           (r:logmsg :info "session: waiting for ~a at ~s" id path)))
+       `(:leaf))
+      ((tagged-p form "SPLIT")
+       (destructuring-bind (axis . children) (rest form)
+         `(:split ,axis
+                  ,@(walk-children children path))))
+      (t
+       ;; A serialized form of some real kind: rebuild its plist, walking
+       ;; every place a child can hide.
+       (let ((new-plist
+              (loop for (key value) on (rest form) by #'cddr
+                    append (list key
+                                 (cond
+                                   ((eq key :cells) (walk-cells value path))
+                                   ((and (member key '(:children :columns))
+                                         (child-form-list-p value))
+                                    (walk-children value path))
+                                   (t value))))))
+         `(,(first form) ,@new-plist))))))
 
 (defun build-node (spec &optional (path '(0)))
   "Turn a manifest form into tree structure, registering arrivals.
@@ -223,9 +242,14 @@ left is to stop promising the pane to the next window of the same kind."
   (destructuring-bind (number &body children) (rest form)
     (let* ((index (1- (max 1 number)))
            (stack (c:world-workspaces r:*world*))
+           ;; The shorthand is exactly (SPLIT :HORIZONTAL child...): the
+           ;; keyword and explicit axis, not an unqualified SPLIT symbol --
+           ;; manifests read in the KEYWORD package, and a cons of the
+           ;; extension's own symbol matched neither BUILD-NODE's case nor
+           ;; SPAWN-APPS's.
            (spec (if (= 1 (length children))
                      (first children)
-                     (cons 'split children))))
+                     (list* :split :horizontal children))))
       ;; Grow the workspace list first, exactly as the WORKSPACE command
       ;; would, so the declaration may name any number.
       (ensure-workspace (max 1 number))
@@ -253,15 +277,32 @@ windows on the user's desktop just because a manifest says (app \"foot\").")
 
 (defun spawn-apps (spec)
   "Spawn every :APP in SPEC.  The command string splits on spaces, which is
-what the manifest promised."
+what the manifest promised.
+
+Walks the same child-bearing shapes SUBSTITUTE-APPS does -- split
+children, :children and :columns lists, and :cells either as lattice
+(x y child) triples or as a plain list of child forms -- so an :app that
+got a pane inside a serialized container is actually launched."
   (when (consp spec)
-    (case (first spec)
-      (:app
+    (cond
+      ((tagged-p spec "APP")
        (let ((argv (uiop:split-string (string-trim " " (second spec)))))
          (if *spawn-function*
              (funcall *spawn-function* argv)
              (apply #'r:spawn argv))))
-      (:split (mapc #'spawn-apps (cddr spec))))))
+      ((tagged-p spec "SPLIT")
+       (mapc #'spawn-apps (cddr spec)))
+      (t
+       (loop for (key value) on (rest spec) by #'cddr
+             do (cond
+                  ((eq key :cells)
+                   (dolist (entry value)
+                     (if (lattice-cell-triple-p entry)
+                         (spawn-apps (third entry))
+                         (spawn-apps entry))))
+                  ((and (member key '(:children :columns))
+                        (child-form-list-p value))
+                   (dolist (child value) (spawn-apps child)))))))))
 
 (defun read-manifest (file)
   "Read every form from FILE, or NIL if it cannot be read."

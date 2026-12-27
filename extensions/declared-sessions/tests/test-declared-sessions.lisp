@@ -271,3 +271,91 @@ until enabled, DISABLE removes the hooks again, and enabling twice is safe."
     (ds:enable)
     (is-true (ds:enabled-p) "enabling a second time after disable works")
     (ds:disable)))
+
+;;; ----------------------------------------- the manifest shorthand and kinds
+;;;
+;;; #230, #231 and #232.  A workspace declared with several bare children was
+;;; synthesized with the extension's own SPLIT symbol instead of :SPLIT with
+;;; an axis, so it built one empty pane and spawned nothing; an :app inside a
+;;; passthrough container was given a pane but never spawned; and a lattice
+;;; grid cell addressed its pending arrival with the proper list (X Y) rather
+;;; than the cons (X . Y) that C:RESOLVE-PATH looks up.
+
+(test multiple-bare-children-build-a-split-and-spawn-both
+  "The (workspace 1 (app \"foot\") (app \"firefox\")) shorthand behaves like
+(split :horizontal ...): two panes, both applications launched."
+  (with-sessions
+    (write-session "shorthand"
+                   "(workspace 1
+                      (app \"foot\")
+                      (app \"firefox\"))")
+    (is (equal "shorthand" (ds:load-session "shorthand")))
+    (is (= 2 (length *spawned*))
+        "both applications were spawned")
+    (is (member '("foot") *spawned* :test #'equal))
+    (is (member '("firefox") *spawned* :test #'equal))
+    (is (= 2 (length (c:node-leaves
+                      (c:child-at (c:world-workspaces r:*world*) 0))))
+        "a two-pane skeleton was built")
+    (is (equal '((0 0) (0 1))
+               (mapcar #'cdr (reverse (ds:pending-arrivals))))
+        "each application is promised its own pane")))
+
+(test nested-app-inside-a-container-is-spawned
+  ":app sugar inside a passthrough form gets a pane -- and a launch."
+  (with-sessions
+    (write-session
+     "boxed"
+     "(workspace 1
+        (:ds-tests/box :children ((:app \"foot\")
+                                  (:leaf))))")
+    (ds:load-session "boxed")
+    (is (equal '(("foot")) *spawned*)
+        "the nested application was launched")))
+
+(test generic-container-shapes-walk-columns-and-grid-cells
+  ":columns lists and grid-style :cells child lists are walked with position
+addresses, the same way :children is."
+  (with-sessions
+    (write-session
+     "strip"
+     "(workspace 1
+        (:scrolling-columns/strip :visible 2
+          :columns ((:app \"foot\") (:app \"bar\"))))")
+    (ds:load-session "strip")
+    (is (equal '(("foot") ("bar")) (reverse *spawned*))
+        "both strip columns launched")
+    (is (equal '(0 1) (cdr (assoc "bar" ds::*pending-arrivals* :test #'equal)))
+        "the second column is addressed by position"))
+  (with-sessions
+    (write-session
+     "grid"
+     "(workspace 1
+        (:grid/grid :columns 2
+          :cells ((:app \"foot\") (:app \"bar\"))))")
+    (ds:load-session "grid")
+    (is (equal '(("foot") ("bar")) (reverse *spawned*))
+        "both grid cells launched")
+    (is (equal '(0 1) (cdr (assoc "bar" ds::*pending-arrivals* :test #'equal))))))
+
+(test lattice-grid-cell-arrival-path-resolves
+  "An :app inside a lattice grid cell is addressed by the cell cons, so the
+pending path resolves to the pane the skeleton built."
+  (with-sessions
+    (write-session
+     "plane"
+     "(workspace 1
+        (:lattice/grid
+         :cells ((0 0 (:app \"foot\"))
+                 (1 0 (:app \"firefox\")))))")
+    (ds:load-session "plane")
+    (is (equal '(("foot") ("firefox")) (reverse *spawned*))
+        "both applications launched")
+    (let ((foot (cdr (assoc "foot" ds::*pending-arrivals* :test #'equal)))
+          (firefox (cdr (assoc "firefox" ds::*pending-arrivals* :test #'equal))))
+      (is (equal '(0 (0 . 0)) foot) "cell (0,0) addressed by its cons")
+      (is (equal '(0 (1 . 0)) firefox) "cell (1,0) addressed by its cons")
+      (is-true (c:resolve-path (c:world-root r:*world*) foot)
+               "the first cell's path resolves")
+      (is-true (c:resolve-path (c:world-root r:*world*) firefox)
+               "the second cell's path resolves"))))
