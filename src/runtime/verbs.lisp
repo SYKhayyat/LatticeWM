@@ -771,7 +771,7 @@ with the fourth.  See P:MAKE-WORKSPACE."
   (or (guarded "make-workspace" (p:make-workspace (policy) *world* index))
       (c:make-leaf)))
 
-(defun show-workspace (stack index)
+(defun show-workspace (stack index &key (output (current-output)) place)
   "Put workspace INDEX on the screen and stand the cursor in it.
 
 THE OUTPUT AND THE STACK ARE TWO DIFFERENT FACTS AND BOTH HAVE TO MOVE.  The
@@ -799,14 +799,19 @@ AND YOU ARRIVE WHERE YOU LEFT OFF.  This jumped to (LIST INDEX), which
 descends to the workspace's *first* leaf — so every visit to a workspace put
 you at its top left, whatever you had been doing there.  P:REMEMBERED-PLACE
 answers with the place if there is one and with the workspace itself if there
-is not, which is what this line meant both times."
-  (let ((output (current-output)))
-    (show-workspace-on output index)
-    (setf (c:container-selection stack) index)
-    (p:jump-cursor (policy) *world* (p:remembered-place *world* index))
-    (run-hooks :workspace-changed index)
-    (notify "~a ~d" (p:world-role-name *world* stack) (1+ index))
-    index))
+is not, which is what this line meant both times.
+
+PLACE, when given, is where the cursor lands instead of the remembered place:
+SEND-TO-WORKSPACE with :FOLLOW has already moved the pane and knows the path
+it landed on, and must stand the cursor there while still showing the target
+workspace on the output.  OUTPUT is the screen to show it on, captured before
+the tree changed under the caller."
+  (show-workspace-on output index)
+  (setf (c:container-selection stack) index)
+  (p:jump-cursor (policy) *world* (or place (p:remembered-place *world* index)))
+  (run-hooks :workspace-changed index)
+  (notify "~a ~d" (p:world-role-name *world* stack) (1+ index))
+  index)
 
 (defun grow-workspaces-to (stack index)
   "Make sure workspace INDEX exists, creating every workspace up to it.
@@ -1015,7 +1020,11 @@ fire :FOCUS-CHANGED once per window and leave the user standing three
 workspaces away from where they were."
   (with-relayout
     (let ((stack (workspace-stack))
-          (index (max 0 (1- number))))
+          (index (max 0 (1- number)))
+          ;; Which screen to show the target on when following: asked before
+          ;; the move, because the move may collapse the workspace the cursor
+          ;; was standing in.
+          (output (and follow (current-output))))
       (when (and stack (> (length from) 1))
         (let* ((workspace (grow-workspaces-to stack index))
                ;; The path is rebuilt from the *node* rather than written as
@@ -1036,8 +1045,10 @@ workspaces away from where they were."
             (setf (c:world-root *world*) root)
             (cond
               (follow
-               (setf (c:container-selection stack) index)
-               (p:jump-cursor (policy) *world* landed))
+               ;; Going with the pane is a workspace switch: the output has
+               ;; to display the target and trade with anyone already showing
+               ;; it, and the cursor lands on the pane just moved.
+               (show-workspace stack index :output output :place landed))
               (t
                (p:repair-cursor (policy) *world* from)
                (notify "sent to ~a ~d" (p:world-role-name *world* stack) (1+ index))))

@@ -129,6 +129,13 @@ restores as root-anchored again.  The restore path used to hand that keyword to
 at that entry, leaving the float unanchored, its offset rectangle read as
 screen coordinates, and every later anchored float in the file unanchored too.
 
+`send-to-workspace`, `send-next-workspace` and `send-to-output` with `:follow`
+now show the target workspace on the current output (through the same
+`show-workspace` path as a workspace switch, including any trade with another
+monitor and the `:workspace-changed` hook).  They moved the pane and the cursor
+into the target workspace but left the output displaying the source one, so on
+one monitor the moved window simply vanished from view.
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each

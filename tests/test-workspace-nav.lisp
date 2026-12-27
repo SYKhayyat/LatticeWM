@@ -190,3 +190,49 @@ replay that silently drops a window is not."
   (is (not (p:view-command-p "no-such-command")))
   (is (not (p:view-command-p nil)))
   (is (not (p:view-command-p :zoom-in)) "a bare keyword is not a name"))
+
+;;; ------------------------------------ following a sent pane shows the target
+
+(defvar *follow-workspace-changes* nil
+  "Workspace indices reported to the :WORKSPACE-CHANGED hook by the test below.")
+
+(defun note-follow-workspace-change (index)
+  (push index *follow-workspace-changes*))
+
+(test sending-with-follow-shows-the-workspace-on-the-current-output
+  "SEND-TO-WORKSPACE with :FOLLOW moves the pane and the cursor, and the point
+of FOLLOW is that you go with it and see where it went.  It used to set the
+stack selection and jump the cursor but never touch the output's :WORKSPACE, so
+the screen kept displaying the source workspace while the cursor and the moved
+window were in the target workspace no output showed -- and the
+:WORKSPACE-CHANGED hook never fired."
+  (let* ((window (win "a"))
+         (world (c:make-world
+                 :root (c:make-stack
+                        (list (c:make-split :horizontal
+                                            (list (c:make-leaf window)
+                                                  (c:make-leaf)))
+                              (c:make-split :horizontal
+                                            (list (c:make-leaf)
+                                                  (leaf-with "b"))))
+                        0)))
+         (output (make-instance 'c:output :name "DP-1"
+                                :rect (c:make-rect 0 0 1000 800)))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*echo-message* nil)
+         (p:*hooks* (make-hash-table :test #'eq))
+         (*follow-workspace-changes* nil))
+    (setf (c:world-outputs world) (list output)
+          (c:prop output :workspace) 0
+          (c:world-cursor world) '(0 0))
+    (p:add-hook :workspace-changed 'note-follow-workspace-change)
+    (r:send-to-workspace 2 :follow t)
+    (is (= 1 (c:prop output :workspace))
+        "the output now displays the workspace the pane was sent to")
+    (is (= 1 (c:container-selection (c:world-workspaces world))))
+    (is (equal '(1 0) (c:world-cursor world))
+        "and the cursor stands on the pane that was moved")
+    (is (equal '(1) *follow-workspace-changes*)
+        "with the workspace-changed hook fired for the switch")))
