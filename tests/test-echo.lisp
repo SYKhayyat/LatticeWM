@@ -6,7 +6,7 @@
 ;;;; something to say, and which edge the strip is reserved from.  Both were
 ;;;; wrong in ways a user notices before a compositor does.
 
-(in-package #:latticewm:tests)
+(in-package #:latticewm/tests)
 (in-suite echo-area)
 
 (test the-echo-area-reserves-a-strip-only-while-it-is-shown

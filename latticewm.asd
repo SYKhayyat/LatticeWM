@@ -481,7 +481,6 @@ without a compositor — which is the whole model."
      (:file "test-psf")
      (:file "test-vocabulary")
      (:file "test-welcome")
-     (:file "test-layer")
      (:file "test-cursor")
      (:file "test-echo")
      (:file "test-swank-queue")

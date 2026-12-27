@@ -7,7 +7,7 @@
 ;;;; directly, including the two inputs the three copies disagreed about --
 ;;;; an inherited name and a package that is not there.
 
-(in-package #:latticewm:tests)
+(in-package #:latticewm/tests)
 (in-suite vocabulary)
 
 (defvar *vocabulary-test-package-counter* 0

@@ -6,7 +6,7 @@
 ;;;; loop, DRAIN-WM-QUEUE runs them in the order they were queued, and one that
 ;;;; signals does not take the ones behind it down with it.
 
-(in-package #:latticewm:tests)
+(in-package #:latticewm/tests)
 (in-suite swank-queue)
 
 (test queued-thunks-run-in-queue-order-and-one-failure-does-not-stop-the-rest

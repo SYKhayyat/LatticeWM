@@ -896,8 +896,12 @@ alone."
                      (standing (c:resolve-path root (c:world-cursor r:*world*)))
                      (leaves (c:node-leaves node))
                      (selected (or (position standing leaves :test #'eq) 0)))
-                (setf (c:child-at grid here)
-                      (c:make-stack leaves selected))
+                ;; The name lives on the cell node's label, and the state file
+                ;; re-derives GRID-NAMES from it; a fresh stack with a NIL
+                ;; label would lose the name at the next load.
+                (let ((stack (c:make-stack leaves selected)))
+                  (setf (c:node-label stack) (c:node-label node))
+                  (setf (c:child-at grid here) stack))
                 (p:jump-cursor (p:current-policy) r:*world*
                                (or (and standing
                                         (c:node-path-to (c:world-root r:*world*)
@@ -1098,7 +1102,15 @@ COMBINE-CELLS do.  Refuses when the cell already holds nothing."
               (r:notify "cell ~a is already empty" (cell-string here)))
              (t
               (let* ((base (grid-path))
-                     (target (cell-step here direction)))
+                     (target (cell-step here direction))
+                     ;; The cell's own identity -- its name, its size and its
+                     ;; glue -- belongs to THIS coordinate, not to the windows
+                     ;; that are moving out of it.  C:REMOVE-CHILD (inside
+                     ;; TREE-MOVE) drops the scale and the bond, and the node
+                     ;; carries the label away, so record them first.
+                     (label (c:node-label node))
+                     (scale (cell-scale grid here))
+                     (group (bond-group grid here)))
                 (ensure-cell grid target)
                 (multiple-value-bind (root ignored)
                     (c:tree-move (c:world-root r:*world*)
@@ -1109,10 +1121,15 @@ COMBINE-CELLS do.  Refuses when the cell already holds nothing."
                                  :join :split)
                   (declare (ignore ignored))
                   (setf (c:world-root r:*world*) root))
+                ;; The moved node must not carry the cell's name next door.
+                (setf (c:node-label node) nil)
                 ;; The cell stays, as an empty pane.  That is the difference
                 ;; from DELETE-CELL, and the reason it is a leaf rather than
                 ;; nothing at all.
-                (ensure-cell grid here)
+                (let ((fresh (ensure-cell grid here)))
+                  (when label (setf (c:node-label fresh) label))
+                  (unless (= scale 1) (setf (cell-scale grid here) scale)))
+                (when group (add-bond grid group))
                 (p:repair-cursor (p:current-policy) r:*world*
                                  (append base (list here)))
                 t)))))))))

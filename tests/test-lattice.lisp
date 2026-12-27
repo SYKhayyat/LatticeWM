@@ -786,6 +786,28 @@ side the neighbour was on"))))
         (l:flatten-cell)
         (is (eq node (c:child-at grid (l:cell 0 0))))))))
 
+(test flatten-cell-keeps-the-cell-s-name-through-a-round-trip
+  ;; The name lives on the cell's node label, and the state file re-derives
+  ;; the name table from top-level labels.  A fresh stack that forgets the
+  ;; label loses the name at the next load.
+  (let* ((grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid))
+         (index (make-hash-table :test #'equal)))
+    (setf (c:child-at grid (l:cell 0 0))
+          (c:make-split :horizontal (list (leaf "a") (leaf "b"))))
+    (setf (c:world-cursor world) (list (l:cell 0 0) 0))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:name-cell "mail")
+      (l:flatten-cell))
+    (is (equal "mail" (c:node-label (c:child-at grid (l:cell 0 0))))
+        "the flattened stack inherited the cell's label")
+    (is (equal (l:cell 0 0) (gethash "mail" (l:grid-names grid)))
+        "and the name table still points at the cell")
+    (let ((back (r:read-node (r:serialize-node grid) index)))
+      (is (equal (l:cell 0 0) (gethash "mail" (l:grid-names back)))
+          "the state file brings the name back at the same cell"))))
+
 (test swap-cell-with-swaps-with-a-named-cell
   (let* ((grid (grid-of '(0 0 nil) '(3 1 nil)))
          (world (c:make-world :root grid)))
@@ -886,6 +908,35 @@ side the neighbour was on"))))
       (l:clear-cell)
       (is (equal "b" (at grid (list (l:cell 1 0)))))
       (is (equal '(:leaf nil) (t*::shape (c:child-at grid (l:cell 0 0))))))))
+
+(test clear-cell-keeps-the-cell-s-name-scale-and-glue
+  ;; Clearing moves the cell's contents out.  The name, the size and the glue
+  ;; belong to the cell that was emptied, not to the windows that left it.
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil) '(2 0 nil)))
+         (world (c:make-world :root grid))
+         (index (make-hash-table :test #'equal)))
+    (setf (c:child-at grid (l:cell 0 0))
+          (c:make-split :horizontal (list (leaf "a") (leaf "b")))
+          (c:child-at grid (l:cell 1 0)) (c:make-leaf)
+          (c:child-at grid (l:cell 2 0)) (leaf "c"))
+    (setf (c:world-cursor world) (list (l:cell 0 0) 0))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:name-cell "mail")
+      (setf (l:cell-scale grid (l:cell 0 0)) 2)
+      (l:glue-cells 0 0 2 0)
+      (l:clear-cell))
+    (is (equal "mail" (c:node-label (c:child-at grid (l:cell 0 0))))
+        "the emptied cell kept its name")
+    (is (= 2 (l:cell-scale grid (l:cell 0 0))))
+    (is (l:bonded-p grid (l:cell 0 0)) "and its glue")
+    (is (null (c:node-label (c:child-at grid (l:cell 1 0))))
+        "the moved node did not carry the name next door")
+    (let ((back (r:read-node (r:serialize-node grid) index)))
+      (is (equal (l:cell 0 0) (gethash "mail" (l:grid-names back)))
+          "the state file brings the name back at the emptied cell")
+      (is (= 2 (l:cell-scale back (l:cell 0 0))) "and its scale")
+      (is (l:bonded-p back (l:cell 0 0)) "and its glue"))))
 
 (test rotate-cells-turns-the-plane-clockwise-and-keeps-every-window
   (let* ((grid (grid-of '(0 0 nil) '(1 0 nil) '(0 1 nil) '(1 1 nil)))
@@ -2603,6 +2654,58 @@ threw the zoom away."
           "the tree change is undone")
       (is (= 3 (l:viewport-cols (l:grid-viewport (live-grid world))))
           "but the camera is still where the user left it"))))
+
+(test undo-after-compact-puts-names-and-scales-back
+  ;; A compact moves the cell and its plane tables (names, scales) together;
+  ;; undo must put both back, not just the cells.
+  (let* ((grid (grid-of '(0 0 nil) '(2 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 2 0)) (leaf "b"))
+    (setf (c:world-cursor world) (list (l:cell 2 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:name-cell "mail")
+      (setf (l:cell-scale grid (l:cell 2 0)) 3)
+      (r::note-layout-settled "baseline")
+      (setf (l::plane-baseline) (l:collect-planes grid))
+      (l:compact :left)
+      (r::note-layout-settled "compact")
+      (is (equal (l:cell 1 0)
+                 (gethash "mail" (l:grid-names (live-grid world))))
+          "compact carried the name left with its cell")
+      (p:run-command "undo")
+      (let ((restored (live-grid world)))
+        (is (equal (l:cell 2 0) (gethash "mail" (l:grid-names restored)))
+            "undo put the name back on the cell it was given to")
+        (is (= 3 (l:cell-scale restored (l:cell 2 0)))
+            "and the cell's scale back with it")
+        (is (equal "b" (at restored (list (l:cell 2 0)))))) ))))
+
+(test undo-after-insert-column-puts-track-sizes-back
+  ;; The same for the track table: insert-column shifts column widths, and
+  ;; undo has to shift them back with the cells.
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (l:col-width grid 0) 3
+          (l:col-width grid 1) 5)
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (r::note-layout-settled "baseline")
+      (setf (l::plane-baseline) (l:collect-planes grid))
+      (l:insert-column 1 :right)
+      (r::note-layout-settled "insert-column")
+      (is (not (= 3 (l:col-width (live-grid world) 0)))
+          "insert-column moved the column widths")
+      (p:run-command "undo")
+      (let ((restored (live-grid world)))
+        (is (= 3 (l:col-width restored 0))
+            "undo put column 0's width back")
+        (is (= 5 (l:col-width restored 1))
+            "and column 1's width back"))))))
 
 (test undo-plane-walks-back-each-plane-verb-in-order
   (let* ((grid (grid-of '(0 0 nil) '(1 0 nil)))

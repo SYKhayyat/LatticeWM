@@ -6,7 +6,7 @@
 ;;;; output, and what the hint inside the focused one says.  Those are the
 ;;;; answers that can be wrong silently.
 
-(in-package #:latticewm:tests)
+(in-package #:latticewm/tests)
 (in-suite cursor)
 
 (test empty-pane-placements-lists-visible-empty-panes-on-one-output

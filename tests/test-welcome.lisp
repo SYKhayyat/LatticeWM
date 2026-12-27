@@ -6,7 +6,7 @@
 ;;;; order in which it is written are the whole of the mechanism, and both are
 ;;;; state a test can arrange without a compositor.
 
-(in-package #:latticewm:tests)
+(in-package #:latticewm/tests)
 (in-suite welcome)
 
 (defmacro with-a-fresh-state-directory ((directory) &body body)
