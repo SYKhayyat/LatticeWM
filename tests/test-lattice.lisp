@@ -2705,7 +2705,7 @@ threw the zoom away."
         (is (= 3 (l:col-width restored 0))
             "undo put column 0's width back")
         (is (= 5 (l:col-width restored 1))
-            "and column 1's width back"))))))
+            "and column 1's width back")))))
 
 (test undo-plane-walks-back-each-plane-verb-in-order
   (let* ((grid (grid-of '(0 0 nil) '(1 0 nil)))
