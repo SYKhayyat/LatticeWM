@@ -146,3 +146,28 @@ came through."
 (test the-runtime-installed-the-command-observer
   (is (eq 'r::journal-note-command p:*command-observed-function*))
   (is (fboundp 'r::journal-note-command)))
+
+(test an-overlay-entry-measures-from-its-drawing-not-from-its-commit
+  "The journal's :OVERLAY :MS used to start inside OVERLAY-COMMIT, after the
+drawer had already done its work: a help screen that had just spent 136 ms
+putting text into its canvas was recorded as 0.0 ms.  ENSURE-OVERLAY stamps the
+start when it hands out the canvas and OVERLAY-COMMIT records from that stamp."
+  (let ((r::*journal* '())
+        (r::*journal-seq* 0))
+    (let* ((units internal-time-units-per-second)
+           (started (- (get-internal-real-time) (round units 4)))
+           (overlay (make-instance 'r:overlay :kind :test :name "help")))
+      (setf (r::overlay-draw-started overlay) started)
+      (is (= started (r::overlay-timing-start overlay))
+          "a drawn frame is timed from the draw stamp, not from the commit")
+      (r::journal-record :overlay (r:overlay-name overlay)
+                         :started (r::overlay-timing-start overlay)
+                         :detail '(:damage :all :ops 1))
+      (is (>= (getf (first (r:journal)) :ms) 200)
+          "a frame drawn for a quarter second reports at least that long"))
+    (let* ((fresh (make-instance 'r:overlay :kind :test :name "fresh"))
+           (before (get-internal-real-time))
+           (start (r::overlay-timing-start fresh))
+           (after (get-internal-real-time)))
+      (is (<= before start after)
+          "an overlay committed without drawing falls back to the commit time"))))

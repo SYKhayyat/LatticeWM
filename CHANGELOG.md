@@ -26,6 +26,12 @@ be able to do before anyone else can depend on it.
 
 ## Unreleased
 
+An `:overlay` journal entry's `:MS` now measures the whole frame: from when
+`ensure-overlay` hands out the canvas, through the drawer's work, to the commit.
+It used to start inside `overlay-commit`, so a help screen that spent 136 ms
+laying out and drawing its text was recorded as 0.0 ms while the render
+sequence around it showed the real cost (#203).
+
 Two integration flakes fixed at the root, and one real race behind them.
 `mark-dirty` called from a thread other than the window manager's (the harness's
 `settle` does) read `*sequence*` and set `SERVER-DIRTY` in place; caught between
