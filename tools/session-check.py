@@ -189,12 +189,20 @@ class Session:
     def invariants_and_damage_clean(self, label):
         state = self.state()
         entries = self.journal()
-        broken = [e for e in entries
-                  if getf(e, ":kind") == ":INVARIANT"]
+        broken = broken_invariants(entries)
         self.check("%s: no live invariant broken" % label, not broken, broken)
         self.check("%s: no damage fault recorded" % label,
                    not getf(state, ":PAINT-FAULTS"),
                    getf(state, ":PAINT-FAULTS"))
+
+
+def broken_invariants(entries):
+    """The journal entries recording a live invariant violation.
+
+    The journal is printed by PRIN1 with the default upcasing, so the key is
+    :KIND, and getf compares strings case-sensitively (#294)."""
+    return [e for e in entries
+            if getf(e, ":KIND") == ":INVARIANT"]
 
 
 def surface(state, kind, visible_only=True):
@@ -390,6 +398,12 @@ def selftest():
     assert getf(windows(state)[0], ":FOCUSED") is True
     assert getf(surface(state, ":ECHO"), ":LINES") == ["hello"]
     assert surface(state, ":HELP") is None
+    # A live invariant violation in the journal must be seen: the printed key
+    # is :KIND, and looking it up as :kind silently matched nothing (#294).
+    journal = [parse_sexp('(:SEQ 1 :KIND :SEQUENCE :LABEL "manage")'),
+               parse_sexp('(:SEQ 2 :KIND :INVARIANT :LABEL "a window in two leaves")')]
+    assert [getf(e, ":LABEL") for e in broken_invariants(journal)] == [
+        "a window in two leaves"]
     print("selftest: parser ok")
     return 0
 
