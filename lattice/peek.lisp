@@ -3,13 +3,14 @@
 ;;;;
 ;;;; THE ISSUE, AND WHAT IT COSTS TO ANSWER IT.  #38 asks for hold-to-peek: see
 ;;;; the plane, get out, in one gesture.  The compositor half of its proposal is
-;;;; `modifiers_watch', which river does have since version 3 and which this
-;;;; program still does not send; the risk of wiring it is a feature only a
-;;;; machine with the right river can try.
+;;;; `modifiers_watch', which river has since version 3.  It is wired now:
+;;;; holding Super opens a glance through P:MODIFIERS-CHANGED, and letting go
+;;;; restores what was there before.  A key pressed while it is held still
+;;;; takes it down first and then does its own job, so Super chords are not
+;;;; swallowed by the glance.
 ;;;;
-;;;; So the ruling here is different and, I think, better: *the peek is the map
-;;;; drawn over what you already have, and it ends the moment you press anything
-;;;; else.*  Two consequences, both wanted:
+;;;; The picture is the map drawn over what you already have, and it ends the
+;;;; moment you press anything else.  Two consequences, both wanted:
 ;;;;
 ;;;;   1. NOTHING IS RESIZED, EVER.  Zoom in this window manager is a relayout
 ;;;;      (there is no scaling primitive in the protocol), so peeking by zooming
@@ -89,6 +90,65 @@ at."
          :rows (1+ (- (reduce #'max cells :key #'cell-y)
                       (reduce #'min cells :key #'cell-y)))))))
 
+;;; ====================================================== holding a glance
+;;;
+;;; *HOLD-VIEW* is NIL, or (SAVED-PEEK SHOWING) while the modifier is down.
+;;; SHOWING is :PEEK when the whole plane map goes up, or :OVERLAY when the
+;;; plane has only the one cell in front of you and D5's coordinate overlay is
+;;; the useful light to show instead.  Saving whether a peek was already up is
+;;; what makes RELEASE restore exactly what was there before.
+
+(defvar *hold-view* nil
+  "What the held modifier opened, and what was there before it, or NIL.")
+
+(defun hold-view-active-p ()
+  "True while the hold gesture is showing something."
+  (and *hold-view* t))
+
+(defun hold-overlay-active-p ()
+  "True while the hold gesture is showing the coordinate overlay at 1x1."
+  (and *hold-view* (eq (second *hold-view*) :overlay)))
+
+(defun hold-view-begin ()
+  "Open the hold gesture without moving the viewport.
+
+A one-cell plane gets the coordinate overlay; anything larger gets the whole
+plane map, which already labels its cells.  Nothing is resized or moved, so
+releasing the modifier restores this state exactly."
+  (unless *hold-view*
+    (let* ((peek (and *peek* t))
+           (grid (current-grid))
+           (span (and grid (plane-viewport grid)))
+           (single (and grid span
+                        (= 1 (viewport-cols span) (viewport-rows span))
+                        (cell-equal (viewport-origin span)
+                                    (viewport-origin (grid-viewport grid))))))
+      (setf *hold-view* (list peek (if (or peek (and grid (not single)))
+                                       :peek :overlay)))
+      (when (eq (second *hold-view*) :peek) (setf *peek* t))
+      (r:mark-dirty)
+      t)))
+
+(defun hold-view-end ()
+  "Close the hold gesture and restore exactly what was there before."
+  (let ((view *hold-view*))
+    (when view
+      (setf *hold-view* nil
+            *peek* (first view))
+      (r:mark-dirty)
+      t)))
+
+(defun hold-view-dismiss ()
+  "Take down what the hold opened because a real key was pressed.
+
+Forgets the saved state too: releasing the modifier afterwards must not put a
+glance back that the keystroke already ended."
+  (when *hold-view*
+    (setf *hold-view* nil
+          *peek* nil)
+    (r:mark-dirty)
+    t))
+
 ;;; ============================================================= commands
 
 (r:defcommand peek-on ()
@@ -129,5 +189,23 @@ specializers are one method and one silent deletion, the same trap the pointer
 claims have.  PREVIEW-END is called through an FTYPE declaration because the
 preview is loaded after this file."
   (declare (ignore world key))
+  (when (hold-view-active-p) (hold-view-dismiss))
   (when (peek-active-p) (peek-end))
   (preview-end))
+
+(defmethod p:watched-modifiers ((policy lattice-mixin))
+  "Super: the modifier the default bindings use, and hold-to-peek holds."
+  (declare (ignore policy))
+  (p:modifier-mask '(:super)))
+
+(defmethod p:modifiers-changed ((policy lattice-mixin) world old new)
+  "Hold Super to peek; a key pressed while Super is down dismisses it first.
+
+OLD and NEW carry the complete modifier state, so the test is membership:
+another modifier changing while Super stays held must not disturb the glance."
+  (declare (ignore policy world))
+  (let ((was (and (member :mod4 old) t))
+        (now (and (member :mod4 new) t)))
+    (cond ((and (not was) now) (hold-view-begin))
+          ((and was (not now)) (hold-view-end))
+          (t nil))))

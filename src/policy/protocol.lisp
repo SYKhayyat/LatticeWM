@@ -946,6 +946,42 @@ The default returns NIL, letting the command bound to KEY run.  Specializing
 this is how a modal layer — a resize mode, a vi-style submap — intercepts
 everything without unbinding anything."))
 
+(defgeneric watched-modifiers (policy)
+  (:documentation
+   "The modifier keys whose changes POLICY wants to hear about, as a canonical
+keyword list -- the form river's modifier bitfield takes.  The default is NIL,
+which watches nothing.
+
+The runtime sends river_xkb_bindings_seat_v1.modifiers_watch with this list on
+the next manage sequence that follows a change (and with the empty list when a
+policy stops wanting it), then calls MODIFIERS-CHANGED during the manage
+sequence that follows each modifiers_update event.  It is the mechanism behind
+hold-to-peek: a modifier held down opens a glance, and letting it go closes the
+one the policy opened.
+
+Return a list drawn from :SHIFT, :CTRL, :MOD1, :MOD3, :MOD4 and :MOD5 -- SUPER is
+:MOD4 -- or NIL to watch nothing.  Aliases such as :SUPER are accepted and
+canonicalized.  The request is only sent while the compositor offers version 3
+of river_xkb_bindings_v1, which is the version this program requires anyway."))
+
+(defgeneric modifiers-changed (policy world old new)
+  (:documentation
+   "The watched modifier keys changed from OLD to NEW, as canonical keyword
+lists.  Called once per modifiers_update event, inside the manage sequence that
+follows it and before the relayout, so a policy may change what is on screen in
+the same sequence.
+
+Both lists carry the complete modifier state the compositor reported, not only
+the watched ones -- the protocol says so -- so a method tests membership rather
+than assuming OLD and NEW contain nothing else:
+
+    (defmethod modifiers-changed ((policy my-policy) world old new)
+      (cond ((and (not (member :mod4 old)) (member :mod4 new)) (begin-glance))
+            ((and (member :mod4 old) (not (member :mod4 new))) (end-glance))))
+
+WATCHED-MODIFIERS says which changes cause this to be called at all.  The
+default method does nothing."))
+
 (defgeneric capture-keys (policy)
   (:documentation
    "Every key the window manager may read *directly*, as (KEYSYM . MODIFIERS).

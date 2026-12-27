@@ -28,6 +28,67 @@
 (declaim (ftype (function (t t) t) attach-gesture-seat))
 (declaim (ftype (function (t) t) detach-gesture-seat))
 
+(defun modifier-keywords (state)
+  "STATE as the canonical keyword list wayflan's modifier bitfield uses.
+
+Accepts either the keyword list an event already carries or a raw integer, so
+a caller cannot be wrong about which one it has."
+  (cond
+    ((listp state)
+     (loop for entry in w:+protocol-modifier-bits+
+           for keyword = (car entry)
+           when (member keyword state) collect keyword))
+    ((integerp state)
+     (loop for entry in w:+protocol-modifier-bits+
+           for keyword = (car entry)
+           for bit = (cdr entry)
+           when (not (zerop (logand state bit))) collect keyword))
+    (t '())))
+
+(defun note-modifiers-update (seat old new)
+  "Record a modifiers_update transition for SEAT until the manage sequence."
+  (let ((old (modifier-keywords old))
+        (new (modifier-keywords new)))
+    (setf (seat-modifiers seat) new)
+    (push (cons old new) (seat-modifier-changes seat))
+    new))
+
+(defun watched-modifiers-now ()
+  "The modifier keys the current policy asks to be told about."
+  (or (guarded "watched-modifiers"
+        (p:modifier-mask (or (p:watched-modifiers (p:current-policy)) '())))
+      '()))
+
+(defun sync-modifier-watch ()
+  "Tell each seat's bindings object which modifiers the policy watches.
+
+Manage sequence only.  Sent only when the answer differs from what was last
+sent for that seat, with the empty list when nothing is watched any more."
+  (let ((wanted (watched-modifiers-now)))
+    (dolist (seat (server-seats *server*))
+      (let ((bindings-seat (seat-bindings-seat seat)))
+        (when (and bindings-seat
+                   (not (equal wanted (seat-watched-modifiers seat))))
+          (best-effort "modifiers_watch"
+            (w:bindings-seat-modifiers-watch bindings-seat wanted))
+          (setf (seat-watched-modifiers seat) wanted))))))
+
+(defun process-modifier-changes ()
+  "Deliver every pending modifiers_update transition to the policy.
+
+Runs inside the manage sequence the protocol promises after the event and
+before the relayout, so a policy that opens or closes something does it in the
+same sequence the compositor is waiting for."
+  (let ((policy (p:current-policy)))
+    (dolist (seat (server-seats *server*))
+      (let ((changes (nreverse (seat-modifier-changes seat))))
+        (when changes
+          (setf (seat-modifier-changes seat) '())
+          (dolist (change changes)
+            (let ((p:*seat* (seat-key seat)))
+              (guarded "modifiers-changed"
+                (p:modifiers-changed policy *world*
+                                     (car change) (cdr change))))))))))
 
 (defun attach-seat (proxy)
   "Register a seat, and give it its keyboard bindings."
@@ -78,13 +139,12 @@
                 (:op-delta
                  (apply-pointer-delta seat (first arguments) (second arguments)))
                 (:op-release (end-pointer-op seat))
-                ;; There was a (:MODIFIERS ...) clause here.  river_seat_v1
-                ;; has no such event -- the real one is modifiers_update on
-                ;; river_xkb_bindings_seat_v1, and it needs a modifiers_watch
-                ;; request to opt in, which nothing sends.  So it never fired,
-                ;; SEAT-MODIFIERS was never written, and nothing read it
-                ;; either.  Removed rather than wired up: inventing the feature
-                ;; would be answering a gate instead of listening to it.
+                ;; river_seat_v1 has no modifiers event; the real one is
+                ;; modifiers_update on river_xkb_bindings_seat_v1 and it needs
+                ;; a modifiers_watch request to opt in.  SYNC-MODIFIER-WATCH
+                ;; sends that request during the manage sequence, and the
+                ;; :MODIFIERS-UPDATE clause on the bindings seat records the
+                ;; answer for PROCESS-MODIFIER-CHANGES to hand to the policy.
                 ;;
                 ;; A SEAT CAN GO AWAY, and until this clause existed nothing
                 ;; noticed.  The dead SEAT stayed on SERVER-SEATS, PRIMARY-SEAT
@@ -104,6 +164,8 @@
       (on-events ((seat-bindings-seat seat) "river_xkb_bindings_seat_v1")
         (:ate-unbound-key (let ((p:*seat* (seat-key seat)))
                             (handle-unbound-key (first arguments))))
+        (:modifiers-update
+         (note-modifiers-update seat (first arguments) (second arguments)))
         (t nil))
       ;; Registration itself is fine here, but ENABLE is window-management
       ;; state and is therefore manage-sequence-only.  A seat arrives during

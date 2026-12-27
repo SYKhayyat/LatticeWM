@@ -229,8 +229,15 @@
   ;; a user can see changes without the lattice loaded.  That is the shape this
   ;; comment has asked for at every move: a boundary correction, argued, and
   ;; named against the line of code it replaced.
+  ;; SEVENTY-ONE TO SEVENTY-THREE, FOR THE TWO HALVES OF MODIFIER WATCHING.
+  ;; WATCHED-MODIFIERS is which modifier keys a policy wants to be told about
+  ;; and MODIFIERS-CHANGED is the transition, because the runtime can send
+  ;; river's modifiers_watch request and hear modifiers_update now, and whose
+  ;; keys those are is a policy decision rather than a constant in seats.lisp.
+  ;; Hold-to-peek is the first caller; nothing changes for a policy that keeps
+  ;; the shipped empty answer.
   (let ((n (length (p:policy-generics))))
-    (is (<= 10 n 71) "the extension surface has ~d generics" n)))
+    (is (<= 10 n 73) "the extension surface has ~d generics" n)))
 
 (test the-surface-is-what-takes-a-policy-and-nothing-else
   "POLICY-GENERICS used to mean 'every exported generic in the package'.

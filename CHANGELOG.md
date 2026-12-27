@@ -47,6 +47,18 @@ empty-pane rule all keep working; the two modes also ship as the one-shot
 commands `spawn-next-to` and `spawn-outer-edge`.  `lattice/cell-step` moved
 from `lattice/commands.lisp` to `lattice/grid.lisp` so the placement and the
 motion commands share it.
+Hold-to-peek and hold-to-show coordinates, wired through river's
+`modifiers_watch` request. Holding the modifier (`Super` by default, held
+through `*modifier*`) opens a glance over the session: the whole-plane map when
+there is more than one cell to see, or the coordinate overlay when the plane is
+a single cell (D5's hold-to-show key at 1x1). Releasing restores exactly what
+was there before — the viewport is never touched. A bound key pressed during
+the hold dismisses the glance first and still runs its own command, so Super
+chords are not swallowed. The runtime gains two policy generics,
+`watched-modifiers` and `modifiers-changed`, and sends
+`river_xkb_bindings_seat_v1.modifiers_watch` inside the manage sequence; the
+shipped policy watches nothing, so a session without the lattice sees no
+change.
 
 Documentation-versus-code fixes, with three small code changes that make the
 documented behaviour true.  The auto-respawn package now answers to

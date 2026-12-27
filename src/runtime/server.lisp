@@ -332,6 +332,18 @@ DEFAULT-SEAT fall back instead of pointing at a destroyed object."))
   ((proxy :initarg :proxy :accessor seat-proxy)
    (bindings-seat :initform nil :accessor seat-bindings-seat
                   :documentation "river_xkb_bindings_seat_v1.")
+   (modifiers :initform '() :accessor seat-modifiers
+              :documentation
+              "The active modifier keys, as a canonical keyword list, from the
+last modifiers_update event (or the empty list before the first).")
+   (watched-modifiers :initform nil :accessor seat-watched-modifiers
+                      :documentation
+                      "The modifier bitfield last sent with modifiers_watch, or
+NIL when nothing has been sent for this seat yet.")
+   (modifier-changes :initform '() :accessor seat-modifier-changes
+                     :documentation
+                     "(OLD . NEW) modifier transitions not yet delivered to the
+policy, newest first.")
    (bound-keys :initform (make-hash-table :test #'equal) :accessor seat-bound-keys
                :documentation "(KEYSYM . MODIFIERS) -> river_xkb_binding_v1.")
    (pointer-x :initform 0 :accessor seat-pointer-x)

@@ -2946,6 +2946,119 @@ a mode after all."
     (is (null (l:peek-active-p)))
     (is (null (l:peek-off)) "taking down nothing answers NIL")))
 
+;;; ----------------------------------------- holding the modifier (L13, L14)
+;;;
+;;; The hold is a glance opened by P:MODIFIERS-CHANGED when the matching
+;;; modifiers_update arrives, and closed by the release.  Nothing touches the
+;;; viewport, so releasing restores the previous view exactly.
+
+(test a-held-super-peeks-the-whole-plane-and-releasing-restores-the-view
+  "Holding Super shows the plane map at any zoom larger than one cell, and
+letting go puts everything back without having moved the camera at all."
+  (with-lattice-world ((l:*peek* nil))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid))
+           (rect (c:make-rect 0 0 1920 1080)))
+      (setf (c:child-at grid (l:cell 4 2)) (leaf "far"))
+      (is (equal '(:mod4) (p:watched-modifiers p:*policy*))
+          "the lattice watches Super, in wayflan's keyword-list form")
+      (let ((before (list (l:viewport-cols viewport) (l:viewport-rows viewport)
+                          (l:viewport-origin viewport))))
+        (p:modifiers-changed p:*policy* r:*world* '() '(:mod4))
+        (is-true (l:hold-view-active-p))
+        (is-true (l:peek-active-p) "the whole plane map is up")
+        (is-true (l:map-shown-p grid rect))
+        (is (equal before (list (l:viewport-cols viewport)
+                                 (l:viewport-rows viewport)
+                                 (l:viewport-origin viewport)))
+            "the camera never moved: the peek is drawn over the session")
+        (p:modifiers-changed p:*policy* r:*world* '(:mod4) '())
+        (is-false (l:hold-view-active-p))
+        (is-false (l:peek-active-p))
+        (is (equal before (list (l:viewport-cols viewport)
+                                 (l:viewport-rows viewport)
+                                 (l:viewport-origin viewport)))
+            "releasing restored exactly the previous view")))))
+
+(test a-held-super-over-a-one-cell-plane-shows-the-coordinate-overlay
+  "At 1x1 there is no larger plane to map, so the hold shows D5's coordinate
+overlay on the one cell instead -- and :NEVER still turns it off."
+  (with-lattice-world ((l:*peek* nil) (l:*coordinate-overlay* :zoomed-out))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid))
+           (rect (c:make-rect 0 0 1920 1080)))
+      (setf (c:child-at grid (l:cell 0 0)) (leaf "editor")
+            (l:viewport-cols viewport) 1 (l:viewport-rows viewport) 1
+            (l:viewport-origin viewport) (l:cell 0 0))
+      (is-false (l::overlay-wanted-p grid rect) "not drawn at 1x1 by default")
+      (p:modifiers-changed p:*policy* r:*world* '() '(:mod4))
+      (is-false (l:peek-active-p) "nothing to zoom out to, so no map")
+      (is-true (l:hold-overlay-active-p))
+      (is-true (l::overlay-wanted-p grid rect) "the overlay is shown while held")
+      (p:modifiers-changed p:*policy* r:*world* '(:mod4) '())
+      (is-false (l:hold-overlay-active-p))
+      (is-false (l::overlay-wanted-p grid rect) "and put away on release")
+      (let ((l:*coordinate-overlay* :never))
+        (p:modifiers-changed p:*policy* r:*world* '() '(:mod4))
+        (is-false (l::overlay-wanted-p grid rect)
+                  "one who turned the overlay off meant it")
+        (p:modifiers-changed p:*policy* r:*world* '(:mod4) '())))))
+
+(test a-super-chord-takes-the-hold-down-before-the-chord-runs
+  "A key pressed during the hold still does its own job, and releasing Super
+afterwards does not resurrect a glance the keystroke already ended."
+  (with-lattice-world ((l:*peek* nil))
+    (let* ((grid (l:current-grid))
+           (world r:*world*))
+      (setf (c:child-at grid (l:cell 3 0)) (leaf "far"))
+      (p:modifiers-changed p:*policy* world '() '(:mod4))
+      (is-true (l:peek-active-p))
+      (is (null (p:on-key p:*policy* world (cons 38 '())))
+          "the key was not swallowed")
+      (is-false (l:hold-view-active-p) "the chord ended the hold")
+      (is-false (l:peek-active-p))
+      (p:modifiers-changed p:*policy* world '(:mod4) '())
+      (is-false (l:peek-active-p)
+                "releasing Super after the chord does not put the glance back"))))
+
+(test releasing-a-hold-restores-a-peek-that-was-already-up
+  "The previous view is whatever was there before Super went down, not always
+nothing: an explicit peek survives a hold and release."
+  (with-lattice-world ((l:*peek* nil))
+    (l:peek-begin)
+    (p:modifiers-changed p:*policy* r:*world* '() '(:mod4))
+    (is-true (l:peek-active-p))
+    (p:modifiers-changed p:*policy* r:*world* '(:mod4) '())
+    (is-true (l:peek-active-p) "the explicit peek was already the view")
+    (l:peek-end)
+    (is-false (l:peek-active-p))))
+
+(test modifiers-update-is-normalized-and-delivered-in-the-manage-sequence
+  "Wayflan speaks modifier bitfields as keyword lists, so the runtime accepts
+that form (and an integer), records the transition, and hands it to the policy
+when the manage sequence runs."
+  (is (equal '(:shift :mod4) (r::modifier-keywords '(:mod4 :shift :none))))
+  (is (equal '(:ctrl :mod4) (r::modifier-keywords 68)))
+  (with-lattice-world ((l:*peek* nil))
+    (let* ((r:*server* (make-instance 'r::server))
+           (seat (make-instance 'r::seat :proxy nil)))
+      (setf (r::server-seats r:*server*) (list seat)
+            (r::server-default-seat r:*server*) seat)
+      (setf (c:child-at (l:current-grid) (l:cell 3 0)) (leaf "far"))
+      (r::note-modifiers-update seat '() '(:mod4))
+      (is (equal '(:mod4) (r::seat-modifiers seat)))
+      (r::process-modifier-changes)
+      (is-true (l:peek-active-p) "the policy heard the press")
+      (r::note-modifiers-update seat '(:mod4) '())
+      (r::process-modifier-changes)
+      (is-false (l:peek-active-p) "and the release"))))
+
+(test the-shipped-policy-watches-no-modifier
+  "The default answers keep the runtime quiet for a policy that did not ask."
+  (let ((policy (make-instance 'p:conventional-policy)))
+    (is-false (p:watched-modifiers policy))
+    (is-false (p:modifiers-changed policy (c:make-world) '() '(:mod4)))))
+
 ;;; ================================================== clicking on the map (#30)
 ;;;
 ;;; The map is a picture of the cells with their addresses on it, so a click on

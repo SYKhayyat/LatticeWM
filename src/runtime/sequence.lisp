@@ -30,6 +30,7 @@
 ;; always NIL -- the mistake that turned a return value into a TYPE-ERROR in
 ;; #23.  A stub here would be compiled *while this file is compiled*, everywhere.
 (declaim (ftype (function () t) sync-gestures))
+(declaim (ftype (function () t) sync-modifier-watch process-modifier-changes))
 ;;; ------------------------------------------------------------- the loop
 
 (defun mark-dirty ()
@@ -357,6 +358,10 @@ ask comes from."
     (announce-new-outputs)
     (place-unplaced-windows)
     (drain-manage-work)
+    ;; Hold-to-peek and any other policy that watches a modifier key: opt in,
+    ;; then deliver the transitions the compositor sent before this sequence.
+    (sync-modifier-watch)
+    (process-modifier-changes)
     ;; RECONCILE WINDOW MANAGEMENT BEFORE THE LAYOUT.  exit_fullscreen leaves
     ;; the window's position and dimensions undefined until the manager sends
     ;; propose_dimensions and set_position; emitting management state first
