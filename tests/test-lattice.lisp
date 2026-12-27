@@ -3053,6 +3053,19 @@ when the manage sequence runs."
       (r::process-modifier-changes)
       (is-false (l:peek-active-p) "and the release"))))
 
+(test the-design-record-no-longer-says-hold-to-peek-was-never-built
+  "#278: DESIGN.org said hold-to-peek was never built after the same merge
+shipped it; the note now records that it was built and points at the code."
+  (let ((design (t*:read-project-file "doc/DESIGN.org")))
+    (is (null (search "hold-to-peek was never built" design))
+        "the design record no longer calls the shipped hold-to-peek unbuilt")
+    (is (search "lattice/peek.lisp" design)
+        "it points at the file that implements the hold")
+    (is (search "p:watched-modifiers" design)
+        "and names the generic that asks river to watch the modifier")
+    (is (search "p:modifiers-changed" design)
+        "and the generic that opens and closes the hold")))
+
 (test the-shipped-policy-watches-no-modifier
   "The default answers keep the runtime quiet for a policy that did not ask."
   (let ((policy (make-instance 'p:conventional-policy)))

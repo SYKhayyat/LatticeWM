@@ -2016,11 +2016,14 @@ through now.
       layout, which made deep zoom look worse than it is. Under D22 the threshold is
       expressed as a cell pixel size, not a zoom level./
 
-      /Note: hold-to-peek was never built. It needs ~modifiers_watch~ on
-      ~river_xkb_bindings_seat_v1~, which nothing sends, and the handler waiting for
-      ~modifiers_update~ was deleted rather than wired up — see the comment in
-      =src/runtime/seats.lisp=. The =For:= above survives without it: the map costs no
-      reflow to enter or leave, which is true of any glance and is why it shipped./
+      /Note: hold-to-peek was not built when this proposal was written. It needed
+      ~modifiers_watch~ on ~river_xkb_bindings_seat_v1~, which nothing sent then, and
+      the handler waiting for ~modifiers_update~ was deleted rather than wired up.
+      It has since been built: ~lattice/peek.lisp~ holds the glance,
+      ~p:watched-modifiers~ asks river to watch the configured ~*modifier*~, and
+      ~p:modifiers-changed~ opens and closes the hold. The =For:= above is why it
+      could ship: the map costs no reflow to enter or leave, which is true of any
+      glance./
 
 - [ ] *The ~compact~ family* (from D13) — which edge (up / down / left / right /
       diagonal) and what scope (row / column / region / plane)?
