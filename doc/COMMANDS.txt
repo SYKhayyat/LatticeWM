@@ -611,6 +611,12 @@ LatticeWM commands.
 
 (remove-pane)
   Remove the focused pane entirely, whether or not it holds anything.
+  
+  A pane holding a window closes that window through the ordinary close path
+  before the pane goes, so a window is never left alive with no place.  A
+  workspace whose whole content is the focused pane is emptied in place: the
+  workspace survives at its index as an empty pane (DESIGN D19), rather than
+  being deleted from the workspace stack and renumbering every later one.
 
 (repeat)
   Run the last command again, with the same arguments.
