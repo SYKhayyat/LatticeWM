@@ -528,6 +528,23 @@ socket and the slot it never took."
              (logmsg :warn "control socket: could not start a connection thread: ~a"
                      condition))))))))
 
+(defun ipc-socket-in-use-p (path)
+  "Is a live listener accepting connections on the socket at PATH?
+
+A stale socket refuses the connection and is ours to remove; one that answers
+belongs to a running window manager and must be left alone (#293)."
+  (when (probe-file path)
+    (handler-case
+        (let ((probe (make-instance 'sb-bsd-sockets:local-socket :type :stream)))
+          (unwind-protect
+               (progn
+                 (sb-bsd-sockets:socket-connect probe (namestring path))
+                 t)
+            (ignore-errors (sb-bsd-sockets:socket-close probe))))
+      (error (condition)
+        (declare (ignore condition))
+        nil))))
+
 (defun bind-ipc-socket (socket path)
   "Bind SOCKET at PATH with mode 0600 without touching the process umask.
 
@@ -536,8 +553,14 @@ mode argument.  Changing that umask races every other thread creating a file,
 so the socket is created inside a fresh 0700 directory in the same parent
 directory (same filesystem), chmodded to 0600 there, and renamed into place.
 The rename is atomic and keeps the mode; the private directory is removed on
-the way out (#40)."
+the way out (#40).
+
+A path with a live listener is never unlinked: two sessions on one display used
+to unlink the running session's control socket (#293).  Only a stale socket is
+removed before binding."
   (ensure-directories-exist path)
+  (when (ipc-socket-in-use-p path)
+    (error "the control socket ~a already has a live listener" path))
   (ignore-errors (delete-file path))
   (let* ((target (namestring path))
          (directory (let ((directory (directory-namestring path)))

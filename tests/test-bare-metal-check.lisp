@@ -172,3 +172,27 @@ runs: tool reuse, safety, prompts, results file and the Session 3 wording.")
           (is (zerop code) "bare-metal-check --selftest exited ~d" code)
           (is (search "selftest: ok" output)
               "the offline selftest prints its verdict: ~a" output)))))
+
+(test session-check-selftest-sees-a-live-invariant-entry-294
+  "The offline selftest now includes an :INVARIANT journal entry; it fails the
+assertion if the check looks the printed :KIND key up in the wrong case."
+  (let ((python (find-if (lambda (name)
+                           (eql 0 (ignore-errors
+                                   (nth-value 2 (uiop:run-program
+                                                 (list name "--version")
+                                                 :ignore-error-status t)))))
+                         '("python3" "python"))))
+    (if (null python)
+        (is-true t "python3 is not on PATH; session-check selftest skipped")
+        (multiple-value-bind (output error code)
+            (uiop:run-program
+             (list python
+                   (namestring (merge-pathnames "tools/session-check.py"
+                                                (asdf:system-source-directory
+                                                 "latticewm")))
+                   "--selftest")
+             :output :string :error-output :string :ignore-error-status t)
+          (is (zerop code)
+              "session-check.py --selftest exited ~d: ~a ~a" code output error)
+          (is (search "selftest: parser ok" output)
+              "the offline selftest prints its verdict: ~a" output)))))

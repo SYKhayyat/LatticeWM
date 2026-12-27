@@ -401,6 +401,24 @@ fact right up until they disagree."
         for index = (c:prop output :workspace)
         when (and name index) collect (cons name index)))
 
+(defun output-shares ()
+  "The shared workspace groups among the current outputs, by output name.
+
+Each group is a list of names with the leader first, which is the order
+INSTALL-SHARE needs to rebuild the plane.  Without this the state file could
+not tell two outputs sharing one workspace from a pair deliberately on one
+index, and the first relayout after a restore moved the follower away (#295)."
+  (let ((seen '())
+        (groups '()))
+    (dolist (output (c:world-outputs *world*))
+      (let ((group (c:output-share-group output)))
+        (when (and group (not (member group seen :test #'eq)))
+          (push group seen)
+          (let ((names (remove nil (mapcar #'c:output-name group))))
+            (when (>= (length names) 2)
+              (push names groups))))))
+    (nreverse groups)))
+
 (defun restore-output-workspaces (saved)
   "Point each output back at the workspace it was showing.
 
@@ -437,6 +455,29 @@ problem, which is what makes it worth a paragraph."
                 (c:container-selection stack) wanted)
           (logmsg :debug "no output was showing workspace ~d; ~a is now"
                   (1+ wanted) (or (c:output-name (first outputs)) "the output")))))))
+
+(defun restore-output-shares (saved)
+  "Rebuild the shared workspace groups SAVED by OUTPUT-SHARES.
+
+The groups are matched by output name, leader first.  A group whose screens
+are not all here is restored with the members that are, as long as two remain;
+anything malformed in the file is ignored rather than signalled."
+  (let ((outputs (c:world-outputs *world*))
+        (stack (c:world-workspaces *world*)))
+    (when (and outputs stack)
+      (dolist (entry (proper-list-value saved))
+        (let ((names (proper-list-value entry)))
+          (when (and names (every #'stringp names))
+            (let ((group (loop for name in names
+                               for output = (find name outputs
+                                                  :key #'c:output-name
+                                                  :test #'string-equal)
+                               when output collect output)))
+              (when (>= (length group) 2)
+                (let ((index (c:prop (first group) :workspace)))
+                  (when (and (integerp index)
+                             (< -1 index (c:container-count stack)))
+                    (install-share group)))))))))))
 
 ;;; ------------------------------------------------------------ writing it out
 ;;;
@@ -546,6 +587,7 @@ write now costs the change it was carrying, not the layout that was on screen."
          (write (list :version +state-version+
                       :cursor (c:world-cursor *world*)
                       :outputs (output-workspaces)
+                      :shares (output-shares)
                       :windows (window-facts)
                       :root (serialize-node (c:world-root *world*)))
                 :stream out)
@@ -574,6 +616,19 @@ write now costs the change it was carrying, not the layout that was on screen."
     (when log
       (pathname (concatenate 'string (namestring (pathname log))
                              ".state.lisp")))))
+
+(defun replay-expect-path (log value)
+  "The snapshot path an EXPECT environment VALUE asks for, or NIL for none.
+
+NIL and the empty string mean no snapshot was asked for (#292): the Makefile
+exports an empty EXPECT on every replay, and an empty string is non-NIL in
+Common Lisp.  The words \"1\", \"-\" and \"--expect\" ask for the default
+snapshot beside LOG; anything else is a path."
+  (cond ((null value) nil)
+        ((string= value "") nil)
+        ((member value '("1" "-" "--expect") :test #'string=)
+         (replay-snapshot-file log))
+        (t value)))
 
 (defun replay-window-row (window)
   "WINDOW as one comparable row of the replay expectation."
@@ -916,6 +971,11 @@ deleted by the program that failed to read it."
             (restore-float-anchors *world* root anchored))
           (guarded "restore output workspaces"
             (restore-output-workspaces saved-outputs))
+          ;; After the workspaces, so the leader's restored index is the one
+          ;; the group takes (#295).  Adding :SHARES is not a shape change:
+          ;; an older file answers NIL and simply has no groups to restore.
+          (guarded "restore output shares"
+            (restore-output-shares (getf form :shares)))
           ;; The restored tree replaced whatever the configuration file built,
           ;; so a policy that requires a shape gets its chance here.  See the
           ;; hook's own documentation for the failure this exists for.

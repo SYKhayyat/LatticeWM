@@ -300,6 +300,16 @@ finishes should ever meet it; it is a backstop, not a budget.")
 (defvar *shutdown-run* nil
   "True once the shutdown sequence has been done.  See RUN-SHUTDOWN-ONCE.")
 
+(defvar *session-restored* t
+  "True once START has reached the startup restore and become a session.
+
+START sets it to NIL before it connects, and back to T just after LOAD-STATE
+(or where the restore would have run).  A session that was refused by river
+or failed on its protocol version returns from START without ever getting
+there, and its UNWIND-PROTECT cleanup must not save the fresh empty world over
+the layout the previous session left (#287).  T by default so a direct call
+from a test or an extension is not treated as a failed start.")
+
 (defun run-shutdown-once ()
   "Run the :SHUTDOWN hooks and save the layout, at most once per session.
 
@@ -315,8 +325,11 @@ Found by a session recorder writing its ending block twice."
     (run-hooks :shutdown)
     ;; Not when the session was started with --no-save, or with --no-restore,
     ;; which implies it (#202).  The hooks still run: refusing to write the
-    ;; saved layout is not refusing to shut down.
-    (when *layout-saving-enabled*
+    ;; saved layout is not refusing to shut down.  And not when the start
+    ;; never reached the restore (#287): the world is still the fresh empty
+    ;; one START built, and writing it would destroy the saved layout of the
+    ;; session this failed instance never became.
+    (when (and *layout-saving-enabled* *session-restored*)
       (save-state))
     (save-replay-snapshot)))
 

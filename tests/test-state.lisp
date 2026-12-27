@@ -268,6 +268,41 @@ leave a file that was already there byte for byte alone."
             (sb-posix:setenv "XDG_STATE_HOME" old 1)
             (sb-posix:unsetenv "XDG_STATE_HOME"))))))
 
+(test a-start-that-never-restored-does-not-save-over-the-layout
+  "#287: a session REFUSED by river (or one that fails on the protocol
+version) returns from START before LOAD-STATE.  Its unwind-protect still runs
+RUN-SHUTDOWN-ONCE, and that must not write the fresh one-empty-pane world over
+the layout the previous session left in the state file."
+  (with-state-file (scratch-path)
+    (let* ((home (uiop:pathname-directory-pathname scratch-path))
+           (old (uiop:getenv "XDG_STATE_HOME")))
+      (unwind-protect
+           (progn
+             (sb-posix:setenv "XDG_STATE_HOME" (namestring home) 1)
+             (let ((layout (r:state-file))
+                   (r::*layout-saving-enabled* t)
+                   (r::*world* (fresh-world))
+                   (r::*shutdown-run* nil)
+                   (r::*session-restored* nil)
+                   (p:*hooks* (make-hash-table :test #'eq))
+                   (p:*log-file* nil))
+               (ensure-directories-exist layout)
+               (write-text layout "the layout the user kept")
+               (r::run-shutdown-once)
+               (is (equal "the layout the user kept" (read-text layout))
+                   "a failed start leaves the saved layout byte-for-byte alone")
+               (r::emergency-shutdown)
+               (is (equal "the layout the user kept" (read-text layout))
+                   "and the emergency save does too")
+               (let ((r::*shutdown-run* nil)
+                     (r::*session-restored* t))
+                 (r::run-shutdown-once)
+                 (is (not (equal "the layout the user kept" (read-text layout)))
+                     "a restored session still saves on the way out"))))
+        (if old
+            (sb-posix:setenv "XDG_STATE_HOME" old 1)
+            (sb-posix:unsetenv "XDG_STATE_HOME"))))))
+
 ;;; ---------------------------------- a float whose place is an offset (#151)
 
 (defun state-server-holding (windows)
@@ -547,3 +582,36 @@ entry — leaving the float unanchored and abandoning every anchor after it."
           (is-true pane-float "the second float came back as a float")
           (is (eq (c:child-at new-root 0) (c:float-anchor pane-float))
               "and the anchor restoration did not stop at the first entry"))))))
+
+(test a-shared-workspace-is-saved-and-restored
+  "#295: the state file recorded only output workspace indices, so two screens
+sharing one plane came back as two strangers on one index and the first
+relayout moved the follower to an empty workspace."
+  (with-state-file (path)
+    (multiple-value-bind (world left right) (two-output-world)
+      (declare (ignore right))
+      (let ((r:*world* world) (p:*policy* (policy)) (p:*seat* nil)
+            (p:*echo-message* nil))
+        (setf (c:world-cursor world) '(0))
+        (r:share-workspace :right)
+        (is-true (c:output-share-group left))
+        (r:save-state path)))
+    (let ((form (r::read-state-form path)))
+      (is (equal '(("left" "right")) (getf form :shares))
+          "the shared group is written alongside the outputs"))
+    (multiple-value-bind (world left right) (two-output-world)
+      (declare (ignore left))
+      (let ((r:*world* world) (p:*policy* (policy)) (p:*seat* nil)
+            (p:*echo-message* nil))
+        (setf (c:world-cursor world) '(0))
+        (let ((form (r::read-state-form path)))
+          (r::restore-output-workspaces (getf form :outputs))
+          (r::restore-output-shares (getf form :shares))
+          (p:ensure-workspaces-for-outputs world)
+          (is-true (c:share-siblings-p (first (c:world-outputs world)) right)
+                   "the two screens are one shared group again")
+          (is (= 0 (c:prop (first (c:world-outputs world)) :workspace)
+                 (c:prop right :workspace))
+              "and both still show the shared plane, not an empty workspace")
+          (is (= 1 (length (r::output-contents p:*policy*)))
+              "one plane, one layout entry"))))))

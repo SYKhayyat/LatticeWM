@@ -588,7 +588,11 @@ failure during startup — obeys it too, wherever the failure happens."
   ;; Before anything connects: from here until the event loop takes the socket,
   ;; no thread owns it and every other thread must queue rather than marshal.
   ;; See IN-WM-THREAD-P (#150).
-  (setf *session-starting* t)
+  (setf *session-starting* t
+        ;; #287: a start that is refused before the startup restore is not a
+        ;; session, and its cleanup must not save the fresh empty world over
+        ;; the layout the previous session left.
+        *session-restored* nil)
   (p:add-emergency-thunk 'emergency-shutdown)
   (register-data-registry)
   (setf *world* (c:make-world)
@@ -627,7 +631,6 @@ failure during startup — obeys it too, wherever the failure happens."
   ;; command-line flag still wins, because it arrives as a real value.
   (start-swank (if (eq swank-port :default) *swank-port* swank-port))
   (unless (eq ipc :default) (setf *ipc-socket* ipc))
-  (start-ipc-server)
   (let ((display (handler-case (connect-to-compositor)
                    (cannot-start (condition)
                      (report-cannot-start condition)
@@ -647,6 +650,11 @@ failure during startup — obeys it too, wherever the failure happens."
                ;; for a session that cannot manage anything.
                (unless (server-running *server*)
                  (return-from start nil))
+               ;; #293: the control socket is opened only once the compositor
+               ;; has accepted this client as its window manager.  A second
+               ;; instance refused here therefore never touches the running
+               ;; session's socket, not even on its cleanup path.
+               (start-ipc-server)
                (apply-cursor-theme)
                ;; HERE, AND NOT BEFORE THE CONNECT.  A startup hook exists to
                ;; do something with the session, and above the LET there is no
@@ -662,6 +670,10 @@ failure during startup — obeys it too, wherever the failure happens."
                ;; clean up either.  The pairing is structural now.
                (run-hooks :startup)
                (when restore (load-state))
+               ;; From here the session exists and may save its layout on the
+               ;; way out; everything above returns before this point when
+               ;; it cannot start (#287).
+               (setf *session-restored* t)
                (mark-dirty)
                (request-manage)
                (logmsg :info "LatticeWM running on ~a"
@@ -713,7 +725,7 @@ Registered with P:ADD-EMERGENCY-THUNK, so the debugger hook runs it just before
 SB-EXT:EXIT.  Everything here has to survive being called at an arbitrary
 moment with arbitrary state, which is why it is three guarded calls and not the
 ordinary shutdown."
-  (when *layout-saving-enabled*
+  (when (and *layout-saving-enabled* *session-restored*)
     (ignore-errors (save-state)))
   (ignore-errors (run-hooks :shutdown))
   nil)

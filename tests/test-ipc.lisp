@@ -510,3 +510,37 @@ the run failing and no part of it evaluated."
       (ignore-errors (r::stop-ipc-server))
       (ignore-errors (delete-file path))
       (setf *ipc-mark* nil))))
+
+(test a-live-control-socket-is-not-unlinked-by-a-second-start
+  "#293: a second instance used to unlink the running session's control socket
+before finding out that river refuses it as window manager.  A live listener
+must be left alone; a stale socket may still be removed."
+  (let* ((path (merge-pathnames (format nil "latticewm-test-~d-live.sock"
+                                        (sb-posix:getpid))
+                                (uiop:temporary-directory)))
+         (r::*ipc-socket* path))
+    (setf r::*ipc-connections* 0)
+    (is (r::start-ipc-server) "the first control socket opens at ~a" path)
+    (unwind-protect
+         (progn
+           (let ((listener r::*ipc-listener*)
+                 (thread r::*ipc-thread*))
+             (is (null (r::start-ipc-server))
+                 "a second start refuses a path that already has a listener")
+             (is (eq listener r::*ipc-listener*)
+                 "and does not take over the first server's state")
+             (is (eq thread r::*ipc-thread*))
+             (is (probe-file path) "the live socket path is still there"))
+           ;; And the original session still answers on it.
+           (multiple-value-bind (socket stream) (connect-to-ipc path)
+             (unwind-protect
+                  (progn
+                    (write-line "(+ 1 2)" stream)
+                    (force-output stream)
+                    (let ((answer (read-line stream nil nil)))
+                      (is (stringp answer) "the live listener answered")
+                      (is (search "(:ok 3)" answer))))
+               (ignore-errors (close stream))
+               (ignore-errors (sb-bsd-sockets:socket-close socket)))))
+      (ignore-errors (r::stop-ipc-server))
+      (ignore-errors (delete-file path)))))

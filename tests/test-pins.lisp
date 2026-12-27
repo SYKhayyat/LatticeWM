@@ -76,6 +76,23 @@ happened would be a pin you cannot check."
     (is (= 1 (c:prop (screen "left") :workspace))
         "and the left screen has what the right one was showing")))
 
+(test pinning-a-workspace-beyond-the-stack-creates-it
+  "#290: PIN-WORKSPACE used to accept a number the workspace stack could not
+hold, store the pin, report success, and leave the screen snapping back to an
+existing workspace on the next relayout."
+  (with-two-screens-and-no-pins
+    (is (= 2 (c:container-count (c:world-workspaces r:*world*))))
+    (is (= 5 (r:pin-workspace 5 (screen "right"))))
+    (is (= 5 (c:container-count (c:world-workspaces r:*world*)))
+        "workspaces up to five now exist")
+    (is (= 4 (c:prop (screen "right") :workspace))
+        "and the right screen really shows workspace five")
+    (is (equal '((5 . "right")) r:*workspace-pins*)
+        "with the pin and the screen in agreement")
+    (r:relayout)
+    (is (= 4 (c:prop (screen "right") :workspace))
+        "and it stays there across a relayout")))
+
 (test asking-another-screen-for-a-pinned-workspace-goes-to-its-screen
   "The whole point.  Screen A is asked for a workspace pinned to screen B: B goes
 on showing it, A keeps what it had rather than trading, and the cursor is on the

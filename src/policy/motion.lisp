@@ -164,7 +164,12 @@ Nearest first, by the gap along the axis of travel, so a three-monitor row
 steps one screen at a time rather than jumping to the far end.  Monitors are
 all described in one logical coordinate space -- river reports position as
 well as size -- so this is ordinary geometry and needs no per-output
-translation."
+translation.
+
+A member of FROM's shared group is not a screen that way (#286): it displays
+the same workspace FROM does, so `the next screen' that answers with it is a
+no-op for crossing, FOCUS-OUTPUT and SEND-TO-OUTPUT alike.  The nearest output
+showing a different workspace is the one a screen boundary means."
   (when from
     (let ((horizontal (c:direction-horizontal-p direction))
           (sign (c:direction-sign direction))
@@ -172,7 +177,7 @@ translation."
           (best-gap nil))
       (multiple-value-bind (from-x from-y) (c:rect-center (c:output-rect from))
         (dolist (output (c:world-outputs world) best)
-          (unless (eq output from)
+          (unless (or (eq output from) (c:share-siblings-p from output))
             (multiple-value-bind (x y) (c:rect-center (c:output-rect output))
               (let ((gap (* sign (if horizontal (- x from-x) (- y from-y)))))
                 (when (and (plusp gap) (or (null best-gap) (< gap best-gap)))

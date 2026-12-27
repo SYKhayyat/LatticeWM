@@ -111,7 +111,7 @@ A step line's plist has :STEP T in it."
       (handler-case
           (let ((*read-eval* nil)
                 (*package* (find-package '#:cl-user)))
-            (let ((plist (read-from-string line t nil
+            (let ((plist (read-from-string (p::decode-log-text line) t nil
                                            :start (+ at (length marker)))))
               (cond ((not (and (listp plist) (stringp (getf plist :name))))
                      :unreadable)

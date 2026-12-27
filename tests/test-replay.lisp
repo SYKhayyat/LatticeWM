@@ -267,3 +267,20 @@ file that is missing or not a version-1 plist is unreadable rather than guessed.
           (is (eq :unreadable (r::read-replay-snapshot bad)))
           (is (eq :unreadable (r::read-replay-snapshot
                                (merge-pathnames "missing.state.lisp" directory)))))))))
+
+(test an-empty-expect-asks-for-no-snapshot
+  "#292: the Makefile exports EXPECT=\"\" on every replay, and an empty string is
+non-NIL in Common Lisp, so it used to become a snapshot path and make the run
+fail looking for a snapshot nobody asked for."
+  (is (null (r::replay-expect-path "/tmp/x.log" nil))
+      "an unset EXPECT asks for no snapshot")
+  (is (null (r::replay-expect-path "/tmp/x.log" ""))
+      "and neither does the empty string the Makefile exports")
+  (is (equal (pathname "/tmp/x.log.state.lisp")
+             (r::replay-expect-path "/tmp/x.log" "1"))
+      "1 asks for the default snapshot beside the log")
+  (is (equal (pathname "/tmp/x.log.state.lisp")
+             (r::replay-expect-path "/tmp/x.log" "--expect")))
+  (is (equal "/tmp/somewhere.state.lisp"
+             (r::replay-expect-path "/tmp/x.log" "/tmp/somewhere.state.lisp"))
+      "and anything else is the path that was given"))

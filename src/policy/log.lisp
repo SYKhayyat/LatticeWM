@@ -203,6 +203,37 @@ manager is read at."
 shell shows you the log and running from a session file does not fill a pipe
 nobody is reading.  T and NIL force it.")
 
+(defun encode-log-text (text)
+  "TEXT with backslashes and line breaks escaped so it stays one physical line.
+
+A record read back with READ-LINE, as tools/replay.lisp reads the command log,
+must not contain a literal #\Newline in the middle of a printed string (#289).
+The escapes are \\\\, \\n and \\r; DECODE-LOG-TEXT undoes them."
+  (with-output-to-string (out)
+    (loop for char across text
+          do (case char
+               (#\\ (write-string "\\\\" out))
+               (#\Newline (write-string "\\n" out))
+               (#\Return (write-string "\\r" out))
+               (t (write-char char out))))))
+
+(defun decode-log-text (text)
+  "The inverse of ENCODE-LOG-TEXT: back to the text the line stood for."
+  (with-output-to-string (out)
+    (loop with i = 0
+          with n = (length text)
+          while (< i n)
+          for char = (char text i)
+          do (if (and (char= char #\\) (< (1+ i) n))
+                 (let ((next (char text (1+ i))))
+                   (case next
+                     (#\n (write-char #\Newline out))
+                     (#\r (write-char #\Return out))
+                     (#\\ (write-char #\\ out))
+                     (t (write-char #\\ out) (write-char next out)))
+                   (incf i 2))
+                 (progn (write-char char out) (incf i))))))
+
 (defun log-line (text)
   "Write one already-formatted TEXT to wherever the log goes.  Never signals."
   (ignore-errors
