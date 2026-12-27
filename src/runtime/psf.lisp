@@ -24,8 +24,9 @@ gzipped almost everywhere, gzip is on every machine that has a Linux console,
 and this is a file read at configuration time rather than anything on a hot
 path.  A missing gzip produces a condition naming it, which is a better error
 than a corrupt-font one."
-  (let ((path (probe-file path)))
-    (unless path (error "No such font file: ~a" path))
+  (let* ((asked path)
+         (path (probe-file path)))
+    (unless path (error "No such font file: ~a" asked))
     (if (string-equal "gz" (pathname-type path))
         ;; :EXTERNAL-FORMAT :LATIN-1 rather than a byte element type.  Asking
         ;; RUN-PROGRAM for (:string :element-type (unsigned-byte 8)) reads the
