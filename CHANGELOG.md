@@ -105,6 +105,12 @@ emergency saves for that session.  A session started with `--no-save` alone
 still restores the saved layout and never writes it.  To replace the saved
 layout, start without `--no-restore` (or remove `state.lisp` yourself).
 
+Crossing to another monitor with plain motion, and `focus-output`, now move the
+workspace stack's selection with the cursor.  They moved the cursor into the
+other screen's workspace but left the selection on the workspace they came
+from, so the echo line reported the old number and `next-workspace`,
+`new-workspace` and `send-next-workspace` stepped from the wrong one.
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each

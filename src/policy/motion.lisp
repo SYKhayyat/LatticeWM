@@ -314,6 +314,22 @@ not produce a beep, a log line, or a condition."
       ;; The tree had nowhere to go.  The screens might.
       (*motion-crosses-outputs* (cross-to-output policy world direction)))))
 
+(defun note-workspace-selection (world path)
+  "Keep the workspace stack's selection on the workspace PATH stands in.
+
+The cursor is one place in one model, and that place names a workspace as its
+first address.  The stack's SELECTED slot is a second copy of the same fact,
+and every movement that crossed a workspace boundary without going through
+SHOW-WORKSPACE (a monitor crossing, FOCUS-OUTPUT, FOCUS-PATH) left the copy
+naming the workspace that was left behind.  The echo line then reported the
+wrong number, and NEXT-WORKSPACE, NEW-WORKSPACE and SEND-NEXT-WORKSPACE all
+computed their next step from the stale selection.  Deriving it here, on every
+arrival, keeps the two in step however the cursor got there."
+  (let ((stack (c:world-workspaces world)))
+    (when (and stack path (integerp (first path))
+               (< -1 (first path) (c:container-count stack)))
+      (setf (c:container-selection stack) (first path)))))
+
 (defun jump-cursor (policy world path)
   "Put the cursor at PATH, resolving into a leaf if PATH names a container.
 
@@ -327,6 +343,7 @@ than an edge — DESIGN D20's second rule."
     (let ((old (c:world-cursor world *seat*)))
       (setf (c:world-cursor world *seat*) target
             (c:world-focused-float world *seat*) nil)
+      (note-workspace-selection world target)
       (note-cursor-arrival policy world old target))))
 
 (defun repair-cursor (policy world &optional (was (c:world-cursor world *seat*)))

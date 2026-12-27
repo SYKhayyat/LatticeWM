@@ -109,3 +109,38 @@ it has to say so -- and it says it with the name of the other member."
   (is-true (p:find-command "share-workspace"))
   (is-true (p:find-command "unshare-workspace"))
   (is-true (p:find-command "focus-output")))
+
+;;; ---------------------------------------- crossing keeps the stack in step
+
+(test crossing-to-another-screen-selects-that-workspace
+  "The cursor is one place in one model, and that place names a workspace as its
+first address.  The workspace stack's SELECTED slot is a second copy of the same
+fact, and walking off the edge of one monitor used to move the cursor and leave
+the copy naming the workspace that was left behind -- so the echo line gave the
+wrong number and the next/new-workspace verbs stepped from the old one."
+  (with-two-screens
+    (setf (c:world-root r:*world*)
+          (c:make-stack (list (c:make-split :horizontal (list (leaf-with "a")))
+                              (c:make-split :horizontal (list (leaf-with "b"))))
+                        0)
+          (c:world-cursor r:*world*) '(0 0)
+          p:*motion-crosses-outputs* t)
+    (r:focus :right)
+    (is (equal '(1 0) (c:world-cursor r:*world*))
+        "walking off the right edge arrived on the other screen's workspace")
+    (is (= 1 (c:container-selection (c:world-workspaces r:*world*)))
+        "and the workspace stack's selection followed the cursor")))
+
+(test focus-output-selects-the-workspace-it-lands-on
+  "FOCUS-OUTPUT jumps to the workspace the other screen is displaying, and it
+used to move the cursor without updating the workspace stack's selection."
+  (with-two-screens
+    (setf (c:world-root r:*world*)
+          (c:make-stack (list (c:make-split :horizontal (list (leaf-with "a")))
+                              (c:make-split :horizontal (list (leaf-with "b"))))
+                        0)
+          (c:world-cursor r:*world*) '(0 0))
+    (r:focus-output :right)
+    (is (equal '(1 0) (c:world-cursor r:*world*)))
+    (is (= 1 (c:container-selection (c:world-workspaces r:*world*)))
+        "the stack selection is the workspace the cursor now occupies")))
