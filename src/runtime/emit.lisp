@@ -327,9 +327,17 @@ that turns into.  Diffed, so the common case sends nothing."
               ;; never been placed looks like.
               (best-effort "fullscreen"
                 (let ((output (or (output-of-window window) (current-output))))
-                  (when (and output (c:output-proxy output))
-                    (w:window-fullscreen proxy (c:output-proxy output))
-                    (w:window-inform-fullscreen proxy))))
+                  (if (and output (c:output-proxy output))
+                      (progn
+                        (w:window-fullscreen proxy (c:output-proxy output))
+                        (w:window-inform-fullscreen proxy))
+                      ;; NO OUTPUT TO SEND IT TO (#208).  WHEN-CHANGED HAS
+                      ;; ALREADY RECORDED :FULLSCREEN AS SENT, SO THE NEXT
+                      ;; MANAGE SEQUENCE -- WHEN AN OUTPUT RETURNS -- WOULD
+                      ;; COMPARE EQUAL AND NEVER SEND THE REQUEST.  Forget the
+                      ;; innocent record instead, so the request is retried
+                      ;; the moment there is somewhere to send it.
+                      (forget-emitted-property window :fullscreen))))
               (progn
                 (best-effort "fullscreen"
                   (w:window-exit-fullscreen proxy)

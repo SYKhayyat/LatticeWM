@@ -703,6 +703,12 @@ you were is the difference between minimize being useful and being a way to
 lose a window."
   (setf (c:world-scratchpad world) (remove window (c:world-scratchpad world))
         (c:window-minimized-p window) nil)
+  ;; A FLOAT THAT WAS PUT AWAY COMES BACK A FLOAT (#213).  It is still on the
+  ;; float list and it already has a place; building a leaf for it here put the
+  ;; same window in the tree as well, so the emitter placed it as both a tile
+  ;; and a float.  Clearing the scratchpad facts above is the whole restore.
+  (when (c:window-floating-p window)
+    (return-from on-restore window))
   (let* ((root (c:world-root world))
          (home (c:window-home-path window))
          (target (and home (c:resolve-path root home)))

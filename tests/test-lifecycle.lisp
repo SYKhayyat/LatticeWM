@@ -2224,3 +2224,64 @@ windows ending up with three and one of them twice (#144)."
         (funcall (find-symbol "PLACE-UNPLACED-WINDOWS" r))
         (is (= (1+ before) (length (c:node-windows (c:world-root world))))
             "a window with no place is still placed by the manage pass")))))
+
+;;; ------------------------------------------- #207, #209: the runtime family
+
+(test closing-a-focused-float-clears-every-seats-keyboard
+  "A float that closes must not stay in any seat's focused-float slot (#207).
+The dead record kept LEAF-FOCUS-STATE drawing the real tiled focus as a cursor
+pane, made CURSOR-ON-EMPTY-PANE-P refuse to spawn, and left FOCUS-FLOAT
+cycling around a record no longer in WORLD-FLOATS."
+  (let* ((world (fresh-world))
+         (pol (policy))
+         (server (make-instance 'r::server))
+         (other-seat :another-seat)
+         (window (win "floaty"))
+         (r:*world* world)
+         (p:*policy* pol)
+         (p:*seat* nil)
+         (r:*server* server))
+    (p:on-window-open pol world window)
+    (r:float-away-from-tree pol window)
+    (let ((float (c:float-of-window world window)))
+      (setf (c:world-focused-float world) float
+            (c:world-focused-float world other-seat) float)
+      (r:detach-window window)
+      (is (null (c:world-focused-float world))
+          "the default seat is no longer holding the dead float")
+      (is (null (c:world-focused-float world other-seat))
+          "and neither is a seat that had it too"))))
+
+(defclass flaky-on-open-policy (p:conventional-policy) ()
+  ((fails :initform t :accessor flaky-policy-fails))
+  (:documentation "A policy whose ON-WINDOW-OPEN signals until told otherwise."))
+
+(defmethod p:on-window-open ((policy flaky-on-open-policy) world (window c:window))
+  (if (flaky-policy-fails policy)
+      (error "on-window-open is broken")
+      (call-next-method)))
+
+(test an-on-window-open-error-keeps-the-window-for-the-next-pass
+  "A policy error costs one delayed placement, not the window (#209).
+PLACE-UNPLACED-WINDOWS clears the arrival list before the guarded call, so a
+window whose placement signalled was neither in the tree, floating, nor put
+away -- and the next manage sequence had no way to retry it."
+  (let* ((world (fresh-world))
+         (pol (make-instance 'flaky-on-open-policy))
+         (server (make-instance 'r::server))
+         (window (win "stranded"))
+         (r:*world* world)
+         (p:*policy* pol)
+         (p:*seat* nil)
+         (r:*server* server)
+         (r::*unplaced* (list window)))
+    (r:place-unplaced-windows)
+    (is (member window r::*unplaced*)
+        "the window is put back in the arrival list for another attempt")
+    (is (null (c:leaf-holding (c:world-root world) window))
+        "and the failed pass did not pretend it was placed")
+    (setf (flaky-policy-fails pol) nil)
+    (r:place-unplaced-windows)
+    (is (null r::*unplaced*) "the next pass drains it")
+    (is (member window (c:node-windows (c:world-root world)))
+        "and the window is finally in the tree")))

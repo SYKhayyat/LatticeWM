@@ -26,6 +26,17 @@ be able to do before anyone else can depend on it.
 
 ## Unreleased
 
+Four window-runtime fixes.  Closing a focused floating window now clears every
+seat's focused-float slot for a float that is no longer on the world's float
+list (#207), so the real tiled focus is no longer drawn as a cursor pane and
+empty-pane spawn works again.  A fullscreen request made while there is no
+output to send it to is no longer recorded in the diff table as sent (#208), so
+it is retried when an output returns.  A policy error in `on-window-open` puts
+the window back in the arrival list and asks for another manage sequence (#209)
+instead of stranding it forever.  Restoring a minimized floating window clears
+only its minimized/scratchpad facts and does not add a second tree leaf (#213),
+so the emitter no longer places the same window as both a tile and a float.
+
 Two integration flakes fixed at the root, and one real race behind them.
 `mark-dirty` called from a thread other than the window manager's (the harness's
 `settle` does) read `*sequence*` and set `SERVER-DIRTY` in place; caught between
