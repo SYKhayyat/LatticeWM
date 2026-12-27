@@ -49,6 +49,10 @@ named is lost evidence.
 |                        | a nested window on KDE, no VT switch, no DRM.  Use it for Sessions 1-4 -- |
 |                        | protocol and our own drawing are the same; real input devices, DRM timing  |
 |                        | and output hotplug are what it cannot show, so Session 5 stays bare metal. |
+| =tools/bare-metal-check= | The guided bare-metal run: starts each session from a TTY, automates the      |
+|                        | checks it can with the tools below, asks y/n/skip with an exact instruction  |
+|                        | where a person has to look or unplug something, and writes one results file  |
+|                        | to attach to the issues.  See "One guided run" below.                     |
 | =lattice-land=         | Started by river: waits for the socket, opens foot running =lattice-back=. |
 | =lattice-back=         | Attaches to (or creates) tmux session =lattice= running Claude; detaches.  |
 | =tools/uinput-drive.py= | A virtual keyboard on =/dev/uinput=: real libinput path, scriptable    |
@@ -72,6 +76,31 @@ Before each session:
   over at exit.  Delete =state.lisp= if you want it replaced.
 - The hardware log (=tools/hardware-check.lisp=, loaded by init.lisp) appends
   to =~/latticewm-hardware.txt=.  It is skipped with =--no-config=.
+
+** One guided run (=tools/bare-metal-check=)
+
+Start =tools/bare-metal-check= from the TTY login (Ctrl+Alt+F3), not from a
+terminal inside KDE.  With no arguments it walks through Sessions 1-5 and the
+=lattice-go= watchdog test in order; =--session 1= (repeatable, or
+=--session watchdog=) runs only the named part.  It runs =tools/session-check.py=
+and =tools/uinput-drive.py= where a key press or =SCREEN-STATE= answer can settle
+a check, records the =tools/hardware-check.lisp= events from
+=~/latticewm-hardware.txt= and the =lattice-go= watchdog/chvt messages, and
+otherwise asks a y/n/skip question with the exact instruction to follow (the
+instruction is also shown on screen with =notify= while the session is up; the
+question is asked when the VT comes back).
+
+Everything lands in =~/latticewm-logs/bare-metal-check-<stamp>.txt= (or the
+path given by =--results=): every check's PASS/FAIL/SKIP/NOTE, every human
+answer, and the relevant log excerpts inline, so that one file can be attached
+to the issues.  =--timeout SECONDS= (default 900) is a hard limit on each
+started session; Ctrl+C in the script stops it safely; Shift+Super+Escape quits
+the WM; the exact Ctrl+Alt+F<n> for this machine is printed before every
+session.  It never escalates privileges (no sudo): =tools/lattice-go= only
+tries =chvt= itself and ignores a refusal, so the script checks the active VT
+and tells you which Ctrl+Alt+F<n> to press when =chvt= was not permitted.
+=--selftest= checks the helpers offline.  This is how the bare-metal checks
+and both hardware issues (#196, #204) are run now.
 
 ** Getting out (tell the person this first, every session)
 
@@ -342,7 +371,7 @@ use it for a few minutes, and disable it live.  Pass/fail:
 - disabling gives back exactly the behaviour before it, and the tree is
   unchanged.
 
-Enable/disable (16):
+Enable/disable (23):
 
 | Extension           | Try                                                     |
 |---------------------+---------------------------------------------------------|
@@ -362,17 +391,24 @@ Enable/disable (16):
 | projects            | open a project; its layout and programs appear          |
 | idle-lock           | short timeout; it locks, and it unlocks                 |
 | thumbnails          | thumbnails in the preview; cost while idle (#161)       |
+| buffers             | name a buffer, switch to it; windows swap places        |
+| declared-sessions   | write and load a declared session manifest              |
+| grid                | put n windows in a rectangle of cells                   |
+| kbd-overview        | zoom out to the keyboard of windows; type to navigate   |
+| scrolling-columns   | a horizontal strip of columns that scrolls              |
+| session-dump        | dump the running image and check it can resume          |
+| transient-rules     | arm a one-shot rule for the next matching window        |
 
 The lattice itself is on the same footing: =(lattice:disable)= gives back the
 conventional tiler with every window still there, and =(lattice:enable :cols 1
 :rows 1)= puts it back.  Round-trip it with windows in several cells, and with
 an extension composed over it.
 
-Load-only today (7): buffers, declared-sessions, grid, kbd-overview,
-scrolling-columns, session-dump, transient-rules.  These have no disable,
-which breaks the contract (#165).  Until #165 is fixed, load each one with
-=(asdf:load-system "name")=, use it, and restart the WM before the next.
-Once it is fixed, they join the table above.
+All 23 extensions have =enable=/=disable=/=enabled-p= since #165: the seven
+that used to be load-only (buffers, declared-sessions, grid, kbd-overview,
+scrolling-columns, session-dump, transient-rules) are in the table above and
+can be loaded, enabled, used and disabled live like the rest, with no restart
+before the next one.
 
 ** Session 4: extensions together
 

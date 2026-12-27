@@ -468,6 +468,9 @@ without a compositor — which is the whole model."
      ;; (#173) is the first question no suite could ask before.
      (:file "test-warnings")
      (:file "test-session")
+     ;; The guided bare-metal run (#196, #204): its tool reuse, safety, prompts
+     ;; and results file, and the document that points at it.
+     (:file "test-bare-metal-check")
      (:file "test-examples"))))
   :perform (test-op (o c)
              ;; Signal on a failing verdict rather than discarding it: RUN-ALL
