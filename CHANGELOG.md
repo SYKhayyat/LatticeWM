@@ -26,6 +26,19 @@ be able to do before anyone else can depend on it.
 
 ## Unreleased
 
+`make sequences` no longer waits on a client to obey a close request.  Its
+`reset-session` asked every window to close and then waited fifteen seconds
+for `foot` to go; river's own description of `close` says a window may ignore
+the request or answer it late, so on a loaded runner one did and the nightly
+stopped with `1 window would not close`.  The reset now goes through
+`close-all-windows` (tools/integration.lisp), which sends the same request and
+then terminates by pid (river's `unreliable_pid`, exact for the harness's own
+clients) any client still there, TERM first and KILL for a process that will
+not read it; what is waited on after that is only the window manager
+forgetting the window.  The integration suite gained a section that stops a
+client with SIGSTOP, so the late client is deterministic, and requires the
+reset to end it.
+
 Two integration flakes fixed at the root, and one real race behind them.
 `mark-dirty` called from a thread other than the window manager's (the harness's
 `settle` does) read `*sequence*` and set `SERVER-DIRTY` in place; caught between
