@@ -345,6 +345,82 @@ nothing to subdivide and somebody is already standing there."
                             (cell-path next))
              next)))))))
 
+(defun split-target (grid here axis)
+  "The address the empty half of HERE along AXIS would go to, or NIL.
+
+NIL when that neighbour already holds something: there is nothing to subdivide
+and somebody is already standing there.  An existing *empty* neighbour is the
+half already made, and its address is the answer."
+  (let* ((horizontal (eq axis :horizontal))
+         (next (if horizontal
+                   (cell (1+ (cell-x here)) (cell-y here))
+                   (cell (cell-x here) (1+ (cell-y here)))))
+         (occupant (c:child-at grid next)))
+    (when (or (null occupant) (c:node-empty-p occupant))
+      next)))
+
+(r:defcommand split-cell-at (x y &optional (axis :horizontal))
+  "Split the cell at coordinate X, Y into two cells: an empty one beside it.
+
+The coordinate twin of SPLIT-CELL, which splits the cell you are standing in.
+Here the cell is named: X, Y is the one split, wherever the cursor happens to
+be, and AXIS says which way the new empty half goes — :HORIZONTAL to the right,
+:VERTICAL above.  Coordinates that hold no cell yet are made first, because a
+cell on a sparse plane is a coordinate somebody stood in rather than something
+that had to pre-exist; an existing *occupied* neighbour refuses for the same
+reason SPLIT-CELL's does.  The cursor steps into the new half so the next
+window you open lands there."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :number :number :axis)
+  (with-grid (grid)
+    (let* ((here (cell x y))
+           (next (split-target grid here axis)))
+      (cond
+        ((null next)
+         (r:notify "already a cell ~a"
+                   (if (eq axis :horizontal) "to the right" "above")))
+        (t
+         (ensure-cell grid here)
+         (ensure-cell grid next)
+         (p:jump-cursor (p:current-policy) r:*world* (cell-path next))
+         next)))))
+
+(r:defcommand split-cell-into (count &optional (axis :horizontal))
+  "Split the current cell into COUNT cells in a line along AXIS.
+
+SPLIT-CELL makes one empty cell beside this one; this makes COUNT-1 of them, so
+a single cell becomes COUNT cells side by side (:HORIZONTAL) or stacked
+(:VERTICAL).  The cell you are in keeps everything it holds and the new cells
+are empty panes; the cursor steps into the last one made, the same place
+SPLIT-CELL leaves it.  Refuses whole — creating nothing — when any coordinate
+the split would need already holds something, and does nothing at all for a
+COUNT below two."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :number :axis)
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((< count 2) here)
+        (t
+         (let* ((horizontal (eq axis :horizontal))
+                (targets (loop for step from 1 below count
+                               collect (if horizontal
+                                           (cell (+ (cell-x here) step) (cell-y here))
+                                           (cell (cell-x here) (+ (cell-y here) step)))))
+                (blocked (find-if (lambda (address)
+                                    (let ((occupant (c:child-at grid address)))
+                                      (and occupant (not (c:node-empty-p occupant)))))
+                                  targets)))
+           (cond
+             (blocked
+              (r:notify "cell ~a is in the way" (cell-string blocked)))
+             (t
+              (dolist (address targets) (ensure-cell grid address))
+              (let ((last (car (last targets))))
+                (p:jump-cursor (p:current-policy) r:*world* (cell-path last))
+                last)))))))))
+
 (r:defcommand combine-cells (direction)
   "Merge the current cell with its DIRECTION neighbour into one cell.
 
@@ -380,6 +456,34 @@ structure.  Refuses when there is no neighbour cell at all."
                                  (append base (list here)))
                 t)))))))
 
+(defun swap-cells-at (grid here other &key (follow t))
+  "Exchange GRID's cells at HERE and OTHER, whatever they hold.
+
+FOLLOW is what every swap until now did: the cursor follows the window it was
+standing in to OTHER, where the current cell's contents went.  Without it the
+cursor is repaired from the *node* it was standing on, so swapping two cells
+somewhere else leaves the cursor where it is — and swapping the cell you are
+standing in takes you with your own window rather than dropping you somewhere
+arbitrary.
+
+Returns T: once both coordinates hold a cell the exchange is always possible,
+and which coordinates those are is the caller's question rather than this
+function's."
+  (let ((base (grid-path)))
+    (multiple-value-bind (root focus)
+        (if follow
+            (c:tree-swap (c:world-root r:*world*)
+                         (append base (list here))
+                         (append base (list other)))
+            (c:tree-swap (c:world-root r:*world*)
+                         (append base (list here))
+                         (append base (list other))
+                         :focus-path (c:world-cursor r:*world*)
+                         :focus-supplied t))
+      (setf (c:world-root r:*world*) root)
+      (p:repair-cursor (p:current-policy) r:*world* focus)
+      t)))
+
 (r:defcommand swap-cell (direction)
   "Exchange the contents of the current cell and its DIRECTION neighbour.
 
@@ -390,17 +494,10 @@ neighbour cell to swap with."
   (with-grid (grid)
     (let ((here (current-cell)))
       (when here
-        (let ((other (cell-step here direction))
-              (base (grid-path)))
+        (let ((other (cell-step here direction)))
           (if (null (c:child-at grid other))
               (r:notify "no cell to swap with")
-              (multiple-value-bind (root focus)
-                  (c:tree-swap (c:world-root r:*world*)
-                               (append base (list here))
-                               (append base (list other)))
-                (setf (c:world-root r:*world*) root)
-                (p:repair-cursor (p:current-policy) r:*world* focus)
-                t)))))))
+              (swap-cells-at grid here other)))))))
 
 (r:defcommand swap-cells (x y)
   "Exchange the contents of the current cell and the cell at X, Y.
@@ -412,16 +509,54 @@ direction, this on a named coordinate.  Refuses when there is no cell at X, Y."
     (let ((here (current-cell))
           (other (cell x y)))
       (when here
-        (let ((base (grid-path)))
-          (if (null (c:child-at grid other))
-              (r:notify "no cell at ~a to swap with" (cell-string other))
-              (multiple-value-bind (root focus)
-                  (c:tree-swap (c:world-root r:*world*)
-                               (append base (list here))
-                               (append base (list other)))
-                (setf (c:world-root r:*world*) root)
-                (p:repair-cursor (p:current-policy) r:*world* focus)
-                t)))))))
+        (if (null (c:child-at grid other))
+            (r:notify "no cell at ~a to swap with" (cell-string other))
+            (swap-cells-at grid here other))))))
+
+(r:defcommand swap-cell-with (name)
+  "Exchange the contents of the current cell and the cell named NAME.
+
+The named counterpart of SWAP-CELL: SWAP-CELL trades places with the neighbour
+in a direction and SWAP-CELLS with a coordinate, this one with the cell you
+gave a durable name — the addressing layer that survives having walked away
+and forgotten where.  NAME is a name from this plane's table, set by
+NAME-CELL.  The cursor follows the window it was standing in to NAME's
+coordinate, exactly as the direction and coordinate forms do.  Refuses when
+nothing on this plane answers to NAME, when the name is this cell's own, and
+when the coordinate the name points at holds no cell."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (with-grid (grid)
+    (let ((here (current-cell))
+          (other (gethash name (grid-names grid))))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((null other) (r:notify "no cell is named ~a" name))
+        ((cell-equal here other) (r:notify "~a is the cell you are in" name))
+        ((null (c:child-at grid other))
+         (r:notify "the name ~a points at no cell" name))
+        (t (swap-cells-at grid here other))))))
+
+(r:defcommand swap-cell-pair (x1 y1 x2 y2)
+  "Exchange the contents of the two cells at X1, Y1 and X2, Y2.
+
+The two-coordinate form of SWAP-CELLS: neither cell has to be the one the
+cursor is in, so two things on the plane can trade places without walking over
+to either.  The cursor stays on the pane it was standing on — which moves
+with its cell when that was one of the two — rather than being dragged to a
+cell it had nothing to do with.  Refuses when either coordinate holds no cell,
+and when both name the same one."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :number :number :number :number)
+  (with-grid (grid)
+    (let ((a (cell x1 y1))
+          (b (cell x2 y2)))
+      (cond
+        ((cell-equal a b) (r:notify "a cell cannot be swapped with itself"))
+        ((null (c:child-at grid a))
+         (r:notify "no cell at ~a to swap with" (cell-string a)))
+        ((null (c:child-at grid b))
+         (r:notify "no cell at ~a to swap with" (cell-string b)))
+        (t (swap-cells-at grid a b :follow nil))))))
 
 ;;; ==================================================================
 ;;; TARGETING THE WHOLE CELL FOR THE NEXT SPAWN
@@ -607,6 +742,128 @@ Named rather than (c:child-at grid address) for the three commands below, which
 all mean 'the cell as a unit' and read better saying so."
   (and grid address (c:child-at grid address)))
 
+(defun region-bounds (x0 y0 x1 y1)
+  "The rectangle X0, Y0 to X1, Y1 as (MIN-X MIN-Y MAX-X MAX-Y), whichever way round."
+  (list (min x0 x1) (min y0 y1) (max x0 x1) (max y0 y1)))
+
+(defun cell-in-bounds-p (address bounds)
+  "True when ADDRESS lies inside BOUNDS (MIN-X MIN-Y MAX-X MAX-Y)."
+  (destructuring-bind (min-x min-y max-x max-y) bounds
+    (and (<= min-x (cell-x address) max-x)
+         (<= min-y (cell-y address) max-y))))
+
+(defun combine-direction (from to)
+  "Which direction TO lies in from FROM, for COMBINE-SIDE and DIRECTION-AXIS.
+
+A diagonal neighbour has to be joined one way or the other; the horizontal
+axis wins, because reading order is left to right before top to bottom and the
+split will be read in that order."
+  (cond ((> (cell-x to) (cell-x from)) :right)
+        ((< (cell-x to) (cell-x from)) :left)
+        ((> (cell-y to) (cell-y from)) :up)
+        (t :down)))
+
+(r:defcommand combine-all (&optional x0 y0 x1 y1)
+  "Merge every cell in the region into the cell the cursor is in.
+
+The plane-wide counterpart of COMBINE-CELLS, which folds one neighbour in.
+Each other cell's whole subtree is folded into the current cell as a split on
+the side it was standing on, in reading order, and the coordinate it came from
+is left a hole — D13's ordinary object, which TIDY sweeps up.  Nothing is
+closed and nothing is dropped: every window that was in the region ends up in
+the one cell.  With no arguments the region is the whole plane; with X0 Y0 X1
+Y1 it is the rectangle those corners name, whichever way round you gave them."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :number :number :number :number)
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        (t
+         (let* ((base (grid-path))
+                (bounds (and x0 y0 x1 y1 (region-bounds x0 y0 x1 y1)))
+                (others (remove-if (lambda (address)
+                                     (or (cell-equal address here)
+                                         (and bounds (not (cell-in-bounds-p address bounds)))))
+                                   (occupied-cells grid))))
+           (cond
+             ((null others)
+              (r:notify "there is nothing to combine with"))
+             (t
+              (let ((standing (c:resolve-path (c:world-root r:*world*)
+                                              (c:world-cursor r:*world*)))
+                    (moved 0))
+                (ensure-cell grid here)
+                (dolist (other others)
+                  (let ((direction (combine-direction here other)))
+                    (multiple-value-bind (root ignored)
+                        (c:tree-move (c:world-root r:*world*)
+                                     (append base (list other))
+                                     (append base (list here))
+                                     :axis (c:direction-axis direction)
+                                     :side (combine-side direction)
+                                     :join :split)
+                      (declare (ignore ignored))
+                      (setf (c:world-root r:*world*) root)
+                      (incf moved))))
+                (p:jump-cursor (p:current-policy) r:*world*
+                               (or (and standing
+                                        (c:node-path-to (c:world-root r:*world*)
+                                                        standing))
+                                   (c:repair-path (c:world-root r:*world*)
+                                                  (append base (list here)))))
+                (r:notify "combined ~d cell~:p into ~a" moved (cell-string here))
+                moved)))))))))
+
+(defun cell-flat-p (node)
+  "True when NODE is one pane already, or one tab group of panes.
+
+A tab group holding a split is not flat: the split is still a split, and it is
+what FLATTEN-CELL is for."
+  (or (typep node 'c:leaf)
+      (and (typep node 'c:stack)
+           (every (lambda (address)
+                    (typep (c:child-at node address) 'c:leaf))
+                  (c:container-addresses node)))))
+
+(r:defcommand flatten-cell ()
+  "Remove every split inside the current cell, keeping every window.
+
+A cell may hold a tree of splits; flattening turns that tree into one tab
+group — one pane on screen, every window still in the cell's own tab list.
+Tabs rather than a single pane because a Wayland window has one rectangle: the
+windows cannot all be shown at once without splits, so the flat form of a cell
+holding more than one of them is the tab group.  Nothing is closed, moved to
+another cell or dropped: the set of windows in the cell is the same before and
+after, which is what stops 'remove the splits' from being a synonym for 'close
+everything'.  A cell that is one pane, or already one flat tab group, is left
+alone."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        (t
+         (let ((node (cell-subtree grid here)))
+           (cond
+             ((null node) (r:notify "there is no cell here"))
+             ((cell-flat-p node)
+              (r:notify "cell ~a has no splits in it" (cell-string here)))
+             (t
+              (let* ((root (c:world-root r:*world*))
+                     (standing (c:resolve-path root (c:world-cursor r:*world*)))
+                     (leaves (c:node-leaves node))
+                     (selected (or (position standing leaves :test #'eq) 0)))
+                (setf (c:child-at grid here)
+                      (c:make-stack leaves selected))
+                (p:jump-cursor (p:current-policy) r:*world*
+                               (or (and standing
+                                        (c:node-path-to (c:world-root r:*world*)
+                                                        standing))
+                                   (c:repair-path (c:world-root r:*world*)
+                                                  (append (grid-path) (list here)))))
+                t)))))))))
+
 (r:defcommand move-cell-contents (x y &key (follow t))
   "Move the whole cell at the cursor to X, Y — every pane in it.
 
@@ -671,6 +928,25 @@ selected tab are — and the new panes are empty, ready for windows."
                  copy)
     copy))
 
+(defun copy-shape-into (grid from to)
+  "Give the cell at TO the shape of the cell at FROM.  Answers TO, or NIL.
+
+Both refusal messages live here rather than in the two commands so that
+COPY-CELL and CLONE-CELL refuse for the same reasons and in the same words: no
+source cell, and a destination that holds windows.  The scale travels too —
+the scale is part of the cell (#31), so a copied cell is the same size as the
+one it was copied from."
+  (let ((source (cell-subtree grid from))
+        (occupant (cell-subtree grid to)))
+    (cond
+      ((null source) (r:notify "there is no cell to copy") nil)
+      ((and occupant (not (c:node-empty-p occupant)))
+       (r:notify "cell ~a holds windows" (cell-string to)) nil)
+      (t
+       (setf (c:child-at grid to) (copy-cell-shape source))
+       (setf (cell-scale grid to) (cell-scale grid from))
+       to))))
+
 (r:defcommand copy-cell (x y)
   "Give the empty cell at X, Y the current cell's arrangement, without windows.
 
@@ -690,20 +966,45 @@ verb says."
       (cond
         ((null here) (r:notify "the cursor is not in a cell"))
         ((cell-equal here target) (r:notify "the cell is already there"))
+        (t (copy-shape-into grid here target))))))
+
+(defun free-cell-beside (grid address)
+  "The first coordinate to the right of ADDRESS that holds nothing, or NIL.
+
+An empty pane is free as well as an absent coordinate: an empty cell is a
+place somebody made for a window rather than something that can be broken."
+  (loop for step from 1 to 1000
+        for candidate = (cell (+ (cell-x address) step) (cell-y address))
+        for occupant = (c:child-at grid candidate)
+        when (or (null occupant) (c:node-empty-p occupant))
+          return candidate))
+
+(r:defcommand clone-cell (&optional x y)
+  "Give a cell the current cell's arrangement, without its windows.
+
+The name `issues/004' asked for, and COPY-CELL with the destination chosen for
+you: with no arguments the copy goes into the nearest cell to the right that
+holds nothing.  X and Y name the destination instead, which is exactly
+COPY-CELL and refuses the same way — onto a cell holding windows.
+
+A clone of the *contents* is not a thing this program can honestly do.  A
+Wayland window has one rectangle and one place in the tree, so a second pane
+showing the same window would be a promise the emitter cannot keep.  What is
+duplicated is therefore the shape: the panes, splits, weights, tab selection
+and cell scale, with empty panes where the windows were."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :number :number)
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((and x y (cell-equal here (cell x y)))
+         (r:notify "the cell is already there"))
         (t
-         (let ((source (cell-subtree grid here))
-               (occupant (cell-subtree grid target)))
+         (let ((target (if (and x y) (cell x y) (free-cell-beside grid here))))
            (cond
-             ((null source) (r:notify "there is no cell to copy"))
-             ((and occupant (not (c:node-empty-p occupant)))
-              (r:notify "cell ~a holds windows" (cell-string target)))
-             (t
-              (setf (c:child-at grid target)
-                    (copy-cell-shape source))
-              ;; The scale is part of the cell (#31), so a copied cell is the
-              ;; same size as the one it was copied from.
-              (setf (cell-scale grid target) (cell-scale grid here))
-              target))))))))
+             ((null target) (r:notify "no free cell beside ~a" (cell-string here)))
+             (t (copy-shape-into grid here target)))))))))
 
 (r:defcommand delete-cell ()
   "Close every window in the current cell and take the cell away.
@@ -729,6 +1030,260 @@ the same kind of change."
                 (r:notify "closed ~d window~:p; the cell is gone"
                           (length windows))
                 (length windows))))))))
+
+(r:defcommand clear-cell (&optional (direction :right))
+  "Empty the current cell, keeping the cell and every window in it.
+
+DELETE-CELL closes every window the cell holds and takes the cell away;
+CLEAR-CELL keeps the cell and closes nothing.  The cell's whole subtree moves
+into the neighbour in DIRECTION — the cell to the right by default, made first
+if nobody has stood there — and the current cell is left standing as one empty
+pane, ready for the next window.  Moving rather than closing is the whole of
+the difference: there is no second copy of a window anywhere in this program,
+so 'empty this cell' can only mean 'put what is in it somewhere else'.  Joins
+an occupied neighbour as a split exactly as MOVE-CELL-CONTENTS and
+COMBINE-CELLS do.  Refuses when the cell already holds nothing."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        (t
+         (let ((node (cell-subtree grid here)))
+           (cond
+             ((null node) (r:notify "there is no cell here"))
+             ((c:node-empty-p node)
+              (r:notify "cell ~a is already empty" (cell-string here)))
+             (t
+              (let* ((base (grid-path))
+                     (target (cell-step here direction)))
+                (ensure-cell grid target)
+                (multiple-value-bind (root ignored)
+                    (c:tree-move (c:world-root r:*world*)
+                                 (append base (list here))
+                                 (append base (list target))
+                                 :axis (c:direction-axis direction)
+                                 :side (combine-side direction)
+                                 :join :split)
+                  (declare (ignore ignored))
+                  (setf (c:world-root r:*world*) root))
+                ;; The cell stays, as an empty pane.  That is the difference
+                ;; from DELETE-CELL, and the reason it is a leaf rather than
+                ;; nothing at all.
+                (ensure-cell grid here)
+                (p:repair-cursor (p:current-policy) r:*world*
+                                 (append base (list here)))
+                t)))))))))
+
+;;; ==================================================================
+;;; TRANSFORMS — mirroring, rotating and transposing the plane
+;;; ==================================================================
+;;
+;; A transform is a bijection on the bounding box of the plane's cells: every
+;; cell slides to a new coordinate and everything attached to a coordinate —
+;; the node, its scale, its name, the column width or row height of its track —
+;; goes with it.  Nothing is created, closed or dropped, so after any of these
+;; the plane holds exactly the windows it held before, at new addresses.
+;;
+;; The region is the bounding box of the cells on the plane.  There is no
+;; region selection yet — issue 004's SELECT-REGION is a command of its own —
+;; so 'a region' is the part of the plane with something on it.
+
+(defun plane-bounds (grid)
+  "The bounding box of every cell address GRID holds, or NIL on an empty plane."
+  (let ((bounds nil))
+    (maphash (lambda (address ignored)
+               (declare (ignore ignored))
+               (setf bounds
+                     (if bounds
+                         (list (min (first bounds) (cell-x address))
+                               (min (second bounds) (cell-y address))
+                               (max (third bounds) (cell-x address))
+                               (max (fourth bounds) (cell-y address)))
+                         (list (cell-x address) (cell-y address)
+                               (cell-x address) (cell-y address)))))
+             (grid-cells grid))
+    bounds))
+
+(defun transform-plane (grid address-fn column-fn row-fn)
+  "Move every cell, scale, name and track in GRID through one coordinate map.
+
+ADDRESS-FN maps a cell address to the address it lands at.  COLUMN-FN maps an
+old column index to (AXIS . INDEX) naming where that column's width goes, and
+ROW-FN does the same for a row's height — a pair rather than one new index,
+because a rotation and a transpose turn columns into rows.
+
+The map must be one-to-one over the addresses that exist; every caller below is
+a bijection on PLANE-BOUNDS, so there is no collision check and none could
+fire.  A check would only hide a transform that was not one."
+  (let ((cells '())
+        (scales '())
+        (columns (make-hash-table))
+        (rows (make-hash-table))
+        (names (make-hash-table :test #'equal))
+        (old '()))
+    (maphash (lambda (address node)
+               (push address old)
+               (push (cons (funcall address-fn address) node) cells))
+             (grid-cells grid))
+    (maphash (lambda (address scale)
+               (push (cons (funcall address-fn address) scale) scales))
+             (grid-cell-scales grid))
+    (maphash (lambda (name address)
+               (setf (gethash name names) (funcall address-fn address)))
+             (grid-names grid))
+    (maphash (lambda (x width)
+               (destructuring-bind (axis . index) (funcall column-fn x)
+                 (ecase axis
+                   (:column (setf (gethash index columns) width))
+                   (:row (setf (gethash index rows) width)))))
+             (grid-col-widths grid))
+    (maphash (lambda (y height)
+               (destructuring-bind (axis . index) (funcall row-fn y)
+                 (ecase axis
+                   (:column (setf (gethash index columns) height))
+                   (:row (setf (gethash index rows) height)))))
+             (grid-row-heights grid))
+    (dolist (address old) (forget-grid-cell grid address))
+    (dolist (entry cells) (set-grid-cell grid (car entry) (cdr entry)))
+    (clrhash (grid-cell-scales grid))
+    (dolist (entry scales)
+      (setf (gethash (car entry) (grid-cell-scales grid)) (cdr entry)))
+    (clrhash (grid-names grid))
+    (maphash (lambda (name address)
+               (setf (gethash name (grid-names grid)) address))
+             names)
+    (clrhash (grid-col-widths grid))
+    (maphash (lambda (index width)
+               (setf (gethash index (grid-col-widths grid)) width))
+             columns)
+    (clrhash (grid-row-heights grid))
+    (maphash (lambda (index height)
+               (setf (gethash index (grid-row-heights grid)) height))
+             rows)
+    grid))
+
+(defun flip-plane (grid axis)
+  "Mirror every cell of GRID across AXIS about its bounding box.
+
+:HORIZONTAL swaps left for right; :VERTICAL swaps top for bottom."
+  (let ((bounds (plane-bounds grid)))
+    (when bounds
+      (destructuring-bind (min-x min-y max-x max-y) bounds
+        (ecase axis
+          (:horizontal
+           (transform-plane grid
+                            (lambda (address)
+                              (cell (+ min-x max-x (cell-x address)) (cell-y address)))
+                            (lambda (x) (cons :column (+ min-x max-x x)))
+                            (lambda (y) (cons :row y))))
+          (:vertical
+           (transform-plane grid
+                            (lambda (address)
+                              (cell (cell-x address) (+ min-y max-y (cell-y address))))
+                            (lambda (x) (cons :column x))
+                            (lambda (y) (cons :row (+ min-y max-y y))))))))
+    grid))
+
+(defun transpose-plane (grid)
+  "Swap GRID's rows and columns about its bounding box: (x, y) becomes (y, x).
+
+Squared about the lower-left of the bound, so the cells stay in the same corner
+of the plane rather than jumping across the origin."
+  (let ((bounds (plane-bounds grid)))
+    (when bounds
+      (destructuring-bind (min-x min-y max-x max-y) bounds
+        (declare (ignore max-x max-y))
+        (transform-plane grid
+                         (lambda (address)
+                           (cell (+ min-x (- (cell-y address) min-y))
+                                 (+ min-y (- (cell-x address) min-x))))
+                         (lambda (x) (cons :row (+ min-y (- x min-x))))
+                         (lambda (y) (cons :column (+ min-x (- y min-y)))))))
+    grid))
+
+(defun rotate-plane-once (grid)
+  "Turn GRID's cells a quarter turn clockwise about its bounding box.
+
+In relative terms, (x, y) goes to (y - min-y, max-x - x): the top-left corner
+arrives at the top-right, which is what clockwise means with +Y up."
+  (let ((bounds (plane-bounds grid)))
+    (when bounds
+      (destructuring-bind (min-x min-y max-x max-y) bounds
+        (declare (ignore max-y))
+        (transform-plane grid
+                         (lambda (address)
+                           (cell (+ min-x (- (cell-y address) min-y))
+                                 (+ min-y (- max-x (cell-x address)))))
+                         (lambda (x) (cons :row (+ min-y (- max-x x))))
+                         (lambda (y) (cons :column (+ min-x (- y min-y)))))))
+    grid))
+
+(defun after-transform (standing)
+  "Put the cursor back on STANDING after the plane's cells moved under it.
+
+The node travelled inside its subtree, so its path is not what it was and
+NODE-PATH-TO can still answer where it is now; when it cannot, the cursor is
+repaired from the path it already has."
+  (let ((root (c:world-root r:*world*)))
+    (p:jump-cursor (p:current-policy) r:*world*
+                   (or (and standing (c:node-path-to root standing))
+                       (c:repair-path root (c:world-cursor r:*world*))))
+    root))
+
+(r:defcommand flip-cells (axis)
+  "Mirror the plane's cells along AXIS: :HORIZONTAL swaps left for right.
+
+Every cell's subtree moves to the mirrored coordinate about the bounding box of
+the plane, so the cells stay in the same block of coordinates and the camera
+has no reason to move.  Column widths, row heights, cell scales and names
+mirror with the cells they belong to.  Nothing is closed or dropped: the plane
+holds the same windows at new addresses, and the cursor stays on its own pane.
+The region is the plane's bounding box; there is no region selection yet."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (with-grid (grid)
+    (let ((standing (c:resolve-path (c:world-root r:*world*)
+                                    (c:world-cursor r:*world*))))
+      (flip-plane grid axis)
+      (after-transform standing)
+      t)))
+
+(r:defcommand rotate-cells (&optional (quarter-turns 1))
+  "Turn the plane's cells a quarter turn clockwise, QUARTER-TURNS times.
+
+Four quarter turns are the identity; a negative count turns back the other way.
+The turn is about the middle of the plane's bounding box, so the cells arrive
+in the same block of coordinates.  Nothing is closed: the same windows are in
+the same subtrees at new addresses, the tracks turn with them (rows become
+columns), and the cell the cursor is standing in is still under the cursor.
+The region is the plane's bounding box; there is no region selection yet."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (with-grid (grid)
+    (let ((standing (c:resolve-path (c:world-root r:*world*)
+                                    (c:world-cursor r:*world*)))
+          (turns (mod quarter-turns 4)))
+      (dotimes (ignored turns)
+        (declare (ignore ignored))
+        (rotate-plane-once grid))
+      (after-transform standing)
+      turns)))
+
+(r:defcommand transpose-cells ()
+  "Swap the plane's rows and columns: cell (x, y) lands at (y, x).
+
+The transpose reflects the plane in the diagonal through the lower-left corner
+of its bounding box, so the cells stay round the same corner and no window
+moves to another part of the plane.  A transpose is its own inverse.  Nothing
+is closed or dropped: the windows move with their subtrees, and the cursor
+stays on its own pane.  The region is the plane's bounding box; there is no
+region selection yet."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (with-grid (grid)
+    (let ((standing (c:resolve-path (c:world-root r:*world*)
+                                    (c:world-cursor r:*world*))))
+      (transpose-plane grid)
+      (after-transform standing)
+      t)))
 
 ;;; ==================================================================
 ;;; SPREADSHEET GEOMETRY — D8 and D12

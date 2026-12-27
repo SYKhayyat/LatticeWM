@@ -881,6 +881,32 @@ New since 0.2.0: 68 entries below, closing #10 through #151.
   itself away rather than emptying it pane by pane. Each is one tree step, so
   one undo puts it back.
 
+- **The rest of the cell manipulation vocabulary is a command.** From
+  `issues/004-cell-manipulation.md`, and one rule holds across all of them: no
+  command closes or loses a window. `split-cell-at (x y axis)` splits the cell
+  at a coordinate rather than the one the cursor is in, and
+  `split-cell-into (count axis)` makes COUNT cells of the current one in a
+  line, refusing whole when a cell is in the way. `combine-all [x0 y0 x1 y1]`
+  folds every occupied cell in the region (the whole plane by default) into the
+  current cell as splits, in reading order, leaving the coordinates it took
+  them from as holes for TIDY; `flatten-cell` turns a cell's split tree into
+  one tab group, which is the only honest way to remove the splits without
+  closing the windows the cell holds. `swap-cell-with (name)` swaps with a cell
+  by its durable name and `swap-cell-pair (x1 y1 x2 y2)` swaps any two cells
+  while the cursor stays on its own pane; both share the exchange SWAP-CELL and
+  SWAP-CELLS already used. `clone-cell [x y]` is the name the issue asked for
+  and `copy-cell` with the destination chosen for you — the nearest free cell
+  to the right — since a clone of a window's contents cannot be made, only its
+  shape. `clear-cell [direction]` empties a cell by moving its windows into the
+  neighbour in DIRECTION (right by default) and leaves the cell standing as one
+  empty pane, which is the distinction from `delete-cell`, the one verb here
+  that closes what it removes. `rotate-cells [quarter-turns]`,
+  `flip-cells (axis)` and `transpose-cells` move every cell's subtree to a new
+  coordinate about the bounding box of the plane, carrying scales, names and
+  the column and row tracks with it; the region is the bounding box because
+  `select-region` does not exist yet. Unit tests in `tests/test-lattice.lisp`
+  cover each command and assert that the set of windows is unchanged.
+
 - **The per-relayout costs the lattice paid on every keystroke are smaller.**
   A grid sorted every offscreen cell on every relayout to answer
   `container-addresses`, and the answer only changes when a cell appears,
