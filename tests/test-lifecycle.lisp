@@ -2265,6 +2265,16 @@ cycling around a record no longer in WORLD-FLOATS."
       (error "on-window-open is broken")
       (call-next-method)))
 
+(defclass stubborn-on-open-policy (p:conventional-policy)
+  ((calls :initform 0 :accessor stubborn-policy-calls))
+  (:documentation "A policy whose ON-WINDOW-OPEN always signals, counting calls."))
+
+(defmethod p:on-window-open ((policy stubborn-on-open-policy)
+                             world (window c:window))
+  (declare (ignore world window))
+  (incf (stubborn-policy-calls policy))
+  (error "on-window-open is broken forever"))
+
 (test an-on-window-open-error-keeps-the-window-for-the-next-pass
   "A policy error costs one delayed placement, not the window (#209).
 PLACE-UNPLACED-WINDOWS clears the arrival list before the guarded call, so a
@@ -2289,6 +2299,31 @@ away -- and the next manage sequence had no way to retry it."
     (is (null r::*unplaced*) "the next pass drains it")
     (is (member window (c:node-windows (c:world-root world)))
         "and the window is finally in the tree")))
+
+(test a-window-that-can-never-be-placed-stops-being-requeued
+  "A policy whose ON-WINDOW-OPEN always fails used to have its window pushed
+back into *UNPLACED* and another manage sequence requested on every pass, with
+no attempt cap (#265): the window manager spun for ever on one window.  Retries
+are bounded now, after which the window is left unplaced and no longer retried."
+  (let* ((world (fresh-world))
+         (pol (make-instance 'stubborn-on-open-policy))
+         (server (make-instance 'r::server))
+         (window (win "hopeless"))
+         (r:*world* world)
+         (p:*policy* pol)
+         (p:*seat* nil)
+         (r:*server* server)
+         (r::*unplaced* (list window))
+         (r::*placement-attempts* (make-hash-table :test #'eq)))
+    (dotimes (i 100)
+      (r::place-unplaced-windows))
+    (is (null r::*unplaced*)
+        "after the retry cap the window is no longer re-queued")
+    (is (= r::+placement-attempts+ (stubborn-policy-calls pol))
+        "and ON-WINDOW-OPEN is not asked again after the cap: ~d calls"
+        (stubborn-policy-calls pol))
+    (is (null (c:leaf-holding (c:world-root world) window))
+        "the window is left where it was, unplaced")))
 
 (test window-rules-reference-names-every-accepted-key
   "The *window-rules* reference enumerated every override key but the two
@@ -2349,7 +2384,13 @@ ordinary close path rather than ignoring it and leaving it alive in no place."
         "and the vacated pane collapsed to an empty leaf in place")))
 
 
-;;; ------------------------------------- #246: restoring shows the home workspace
+;;; ------------------------------------- #246/#263: restoring shows the home workspace
+
+(defvar *restore-workspace-changes* nil
+  "Workspace indices reported to :WORKSPACE-CHANGED by the restore tests.")
+
+(defun note-restore-workspace-change (index)
+  (push index *restore-workspace-changes*))
 
 (test restoring-a-minimized-window-shows-its-home-workspace
   "ON-RESTORE moves the cursor to the window's home slot, and a cursor move
@@ -2379,6 +2420,36 @@ window and the keyboard focus were on a workspace no output displayed."
     (is (equal '(0) (c:world-cursor world)))
     (is (eq window (r:current-window))
         "and the restored window is the one on screen")))
+
+(test restoring-announces-the-workspace-switch-it-makes
+  "RESTORE-WINDOW changes the output's displayed workspace, and before #263 it
+did that by calling SHOW-WORKSPACE-ON directly with no :workspace-changed
+announcement, so extensions following the documented hook kept showing the
+workspace that was left."
+  (let* ((window (win "w"))
+         (world (c:make-world
+                 :root (c:make-stack (list (c:make-leaf window)
+                                           (c:make-leaf))
+                                     0)))
+         (output (make-instance 'c:output :name "one"
+                                :rect (c:make-rect 0 0 1000 800)))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*hooks* (make-hash-table :test #'eq))
+         (p:*echo-message* nil)
+         (*restore-workspace-changes* nil))
+    (setf (c:world-outputs world) (list output)
+          (c:prop output :workspace) 0
+          (c:world-cursor world) '(0))
+    (p:add-hook :workspace-changed 'note-restore-workspace-change)
+    (r:minimize-window window)
+    (r:workspace 2)
+    (setf *restore-workspace-changes* nil)
+    (r:restore-last)
+    (is (= 0 (c:prop output :workspace)))
+    (is (equal '(0) *restore-workspace-changes*)
+        "the restored switch is announced with the workspace index it landed on")))
 
 (test restoring-all-windows-shows-the-workspace-they-came-back-to
   (let* ((window (win "w"))

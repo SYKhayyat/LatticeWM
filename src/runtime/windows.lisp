@@ -21,11 +21,27 @@
 ;;; *UNPLACED* is declared in runtime/server.lisp, with the rest of the state
 ;;; that loads before the things that consult it.
 
+(defparameter +placement-attempts+ 10
+  "Manage passes to retry placing a window before giving up on it.
+
+A POLICY ERROR OR A POLICY THAT RETURNS NIL WITHOUT PLACING THE WINDOW COSTS
+A DELAYED ATTEMPT (#209), but an unbounded retry re-asks for a manage sequence
+for ever and the window manager spins at full CPU (#265).  Like
++ANNOUNCE-ATTEMPTS+ for outputs, reaching the cap logs what failed rather than
+retrying silently for the life of the session.")
+
+(defvar *placement-attempts* (make-hash-table :test #'eq)
+  "Failed placement attempts so far, keyed by window identity.
+
+Cleared when the window is placed or goes away, so a window that starts
+working is not held to an old count.")
+
 (defun attach-window (proxy)
   "Register a newly announced river_window_v1 and start listening to it."
   (let ((window (make-instance 'c:window :proxy proxy)))
     (setf (gethash proxy (server-windows *server*)) window)
     (push (evlambda-for-window window) (wl:wl-proxy-hooks proxy))
+    (remhash window *placement-attempts*)
     (push window *unplaced*)
     (logmsg :debug "window appeared: ~s" window)
     window))
@@ -143,6 +159,7 @@ the window."
       ;; side of is an ordinary outcome on this path, not a bug of ours.
       (best-effort "window destroy" (w:window-destroy proxy))))
   (remhash window (server-nodes *server*))
+  (remhash window *placement-attempts*)
   (forget-window-state window)
   (setf *unplaced* (remove window *unplaced*))
   ;; Out of the float list and the scratchpad, wherever it was.
@@ -208,6 +225,7 @@ legal."
                               :focus (and (c:prop window :focus-on-open t) t)))
           (if (window-placed-p window)
               (progn
+                (remhash window *placement-attempts*)
                 (run-hooks :window-opened window)
                 (logmsg :info "placed ~s at ~s" window path))
               ;; A POLICY ERROR OR A POLICY THAT LEFT NO PLACE COSTS ONE
@@ -215,8 +233,18 @@ legal."
               ;; already cleared wholesale, so a window still unplaced after the
               ;; guarded call was stranded: not in the tree, not floating, not
               ;; put away, and invisible to the next manage sequence.  Put it
-              ;; back for the next pass and ask for one.
-              (push window requeued)))))
+              ;; back for the next pass and ask for one -- but only for a bounded
+              ;; number of passes (#265): a window no policy will ever place must
+              ;; not re-request a manage sequence for ever.
+              (let ((attempts (incf (gethash window *placement-attempts* 0))))
+                (if (>= attempts +placement-attempts+)
+                    (progn
+                      (remhash window *placement-attempts*)
+                      (logmsg :warn
+                              "window ~s could not be placed after ~d attempts; ~
+                               giving up and leaving it unplaced"
+                              window attempts))
+                    (push window requeued)))))))
     (when requeued
       (setf *unplaced* (nreverse requeued)))
     (when (or pending requeued) (mark-dirty))
@@ -605,9 +633,15 @@ placed and there is nothing to bring back."
               (leaf (c:leaf-holding root window))
               (path (and leaf (c:node-path-to root leaf))))
          (when (and path (integerp (first path)))
-           (let ((stack (c:world-workspaces *world*)))
-             (when stack (setf (c:container-selection stack) (first path))))
-           (show-workspace-on output (first path))))
+           (let* ((index (first path))
+                  (stack (c:world-workspaces *world*))
+                  ;; A workspace switch has one announcement, and a restore that
+                  ;; changes the display was the path that skipped it (#263).
+                  (switched (and output
+                                 (not (eql (c:prop output :workspace) index)))))
+             (when stack (setf (c:container-selection stack) index))
+             (show-workspace-on output index)
+             (when switched (run-hooks :workspace-changed index)))))
        (mark-dirty)
        (request-manage)
        window))))

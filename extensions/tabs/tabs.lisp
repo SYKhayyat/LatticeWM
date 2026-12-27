@@ -142,8 +142,8 @@ group is confirmed, not duplicated."
 (p:define-argument-type :live-app-id "tab-add: "
   :documentation "A live window, by application id, to pull into the group."
   :candidates (sort (delete-duplicates
-                     (mapcar #'c:window-app-id (r:all-windows))
-                     :test #'equal)
+                     (remove nil (mapcar #'c:window-app-id (r:all-windows)))
+                     :test #'string=)
                     #'string<))
 
 (r:defcommand tab-add (&optional app-id)

@@ -406,6 +406,24 @@ upgrades: an old file has no :EXTRA, and a leaf reads back as an ordinary pane."
           (is (eq w1 (tb:visible-window leaf)))
           (is (null (tb:group-of leaf))))))))
 
+(test live-app-id-candidates-omit-windows-without-an-app-id
+  "A window that is still announcing, or a client that never sets an app id,
+has WINDOW-APP-ID NIL and is already in ALL-WINDOWS (#264).  The :live-app-id
+candidates kept that NIL, sorted it first as the string designator \"NIL\",
+and offered a phantom candidate TAB-ADD then rejects."
+  (let ((r:*server* (make-instance 'r::server))
+        (firefox (make-window "firefox"))
+        (unnamed (make-window nil)))
+    (setf (gethash 'proxy-1 (r::server-windows r:*server*)) firefox
+          (gethash 'proxy-2 (r::server-windows r:*server*)) unnamed)
+    (let ((candidates (funcall (p:argument-type-candidates
+                                (p:argument-type :live-app-id)))))
+      (is (equal '("firefox") candidates))
+      (is-false (member nil candidates)
+                "a window with no app id is not a candidate")
+      (is (= 1 (length candidates))
+          "and it is not counted in the candidate total"))))
+
 (test the-live-app-id-candidates-are-a-list-not-a-function
   "THE REGRESSION TEST FOR the candidate-function arity family in tabs.
 
