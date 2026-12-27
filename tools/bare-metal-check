@@ -54,6 +54,15 @@ REPO = HERE.parent
 UINPUT_DEVICE = "/dev/uinput"
 
 
+class RunAborted(Exception):
+    """Ctrl+C was pressed: stop the whole run, write the report, exit 130."""
+
+
+# Set by the SIGINT handler (or a Ctrl+C at a prompt) so every loop and every
+# remaining question sees that the run is over (#274).
+INTERRUPTED = {"seen": False}
+
+
 def load_module(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -146,12 +155,19 @@ def ask(report, group, question, instruction="", default="skip"):
     print("[%s] %s" % (group, question))
     if instruction:
         print("  DO: %s" % instruction)
+    if INTERRUPTED["seen"]:
+        raise RunAborted("Ctrl+C")
     while True:
         try:
             raw = input("  [y]es/pass  [n]o/finding  [s]kip > ")
-        except (EOFError, KeyboardInterrupt):
+        except EOFError:
             raw = "s"
             print()
+        except KeyboardInterrupt:
+            # A deliberate Ctrl+C is not a deliberate "skip": abort the run.
+            INTERRUPTED["seen"] = True
+            print()
+            raise RunAborted("Ctrl+C at a prompt")
         answer = raw.strip().lower()
         if answer in ("", "s", "skip"):
             value = "skip"
@@ -296,10 +312,11 @@ class ActiveSession:
 
     def stop(self, why="clean stop"):
         """Stop what we started, without touching anything we did not start."""
-        if getattr(self, "_stopped", False):
+        if getattr(self, "_stopped", False) or getattr(self, "_stopping", False):
             return
-        self._stopped = True
+        self._stopping = True
         if not self.proc:
+            self._stopped = True
             return
         if self.proc.poll() is None:
             self.report.line("STOPPING %s (%s)" % (self.group, why))
@@ -334,6 +351,7 @@ class ActiveSession:
                 pass
             self.out = None
         self.report.line("ENDED    %s status=%s" % (self.group, self.proc.returncode))
+        self._stopped = True
 
     def run_until(self, body):
         """Run BODY while enforcing the hard timeout and Ctrl+C escape."""
@@ -341,6 +359,7 @@ class ActiveSession:
 
         def on_sigint(signum, frame):
             interrupted["value"] = "interrupted"
+            INTERRUPTED["seen"] = True
             raise KeyboardInterrupt()
 
         old = signal.getsignal(signal.SIGINT)
@@ -360,8 +379,13 @@ class ActiveSession:
         finally:
             if time.time() > deadline and outcome == "finished":
                 outcome = "timeout"
-            self.stop("timeout" if outcome == "timeout" else outcome)
-            signal.signal(signal.SIGINT, old)
+            # A second impatient Ctrl+C while stopping the WM must not leave
+            # the screen stuck: ignore SIGINT until our own process is gone.
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            try:
+                self.stop("timeout" if outcome == "timeout" else outcome)
+            finally:
+                signal.signal(signal.SIGINT, old)
         return outcome
 
 
@@ -701,9 +725,14 @@ def check_wm_log(report, group, path, display=None):
     report.check(group, "log has no 'may only be sent during' warning (#155)",
                  "may only be sent during" not in text,
                  "found %d occurrence(s)" % text.count("may only be sent during"))
-    report.check(group, "log has no :INVARIANT entry",
-                 ":INVARIANT" not in text,
-                 "found %d occurrence(s)" % text.count(":INVARIANT"))
+    # #277: the log never contains the keyword :INVARIANT; these are the
+    # strings the WM actually writes (src/runtime/journal.lisp,
+    # src/runtime/emit.lisp).
+    live = text.count("live invariant broken")
+    tree = text.count("tree invariant")
+    report.check(group, "log has no live invariant violation",
+                 live == 0 and tree == 0,
+                 "live invariant broken: %d, tree invariant: %d" % (live, tree))
     report.attach("WM log tail (%s)" % Path(path).name, tail_text(path, 120))
 
 
@@ -778,9 +807,47 @@ def dorm(deadline, seconds):
     time.sleep(max(0.0, min(seconds, remaining(deadline))))
 
 
+def guide_owner(report, group, active, deadline, checklist, label, step=7.0):
+    """Keep the WM up while the owner works through the checklist (#276).
+
+    Each item is put on screen with notify in turn.  The session stays up
+    until the owner presses Shift+Super+Escape to quit LatticeWM (the runner
+    exits) or the hard --timeout deadline is reached.  Returns "owner quit"
+    or "timeout"; the caller's run_until stops the WM if it is still alive.
+    """
+    items = [item for item in checklist if item]
+    active.notify("BARE-METAL-CHECK %s: do the checklist on screen, then press "
+                  "Shift+Super+Escape to quit the WM when you are done" % label)
+    report.note("%s: session left running for the owner's checklist; "
+                "Shift+Super+Escape quits the WM when done" % group)
+    index = 0
+    while True:
+        if not active.alive():
+            report.result(group, "owner finished and quit the WM", "PASS",
+                          "session exited before the timeout")
+            return "owner quit"
+        left = remaining(deadline)
+        if left <= 0:
+            report.result(group, "owner finished and quit the WM", "NOTE",
+                          "session timeout reached; the script stops the WM")
+            return "timeout"
+        if items:
+            active.notify("BARE-METAL-CHECK %s [%d/%d]: %s"
+                          % (label, index % len(items) + 1, len(items),
+                             items[index % len(items)]))
+            index += 1
+        until = time.time() + min(step, left)
+        while time.time() < until:
+            if not active.alive():
+                break
+            time.sleep(min(0.5, max(0.0, until - time.time())))
+
+
 def interview(report, group, items):
     """Ask the human-only questions for one session, after the VT is back."""
     for question, instruction in items:
+        if INTERRUPTED["seen"]:
+            raise RunAborted("Ctrl+C")
         ask(report, group, question, instruction)
 
 
@@ -846,6 +913,30 @@ SESSION_INSTRUCTIONS = {
         "Anything you see goes into the post-session questions.",
     ],
 }
+
+# Short on-screen checklist items shown with notify, one after another, while
+# the Session 1/2/4 WM stays up for the owner (#276).
+SESSION1_CHECKLIST = [
+    "Super+Return, Super+O, Super+B spawn; Super+d/Super+s split; Super+hjkl and arrows focus",
+    "Shift/Alt/Ctrl+Super+hjkl move/swap/resize; Super+e equalize",
+    "Super+q vs Shift+Super+q empty pane; Super+f fullscreen; Super+m minimize",
+    "Super+1..0/PageUp/PageDown workspaces; Super+space float; Super+grave float focus",
+    "Super+z/Shift+Super+z undo/redo; Shift+Super+r restart; Super+/ help; Super+; eval",
+    "Use the real mouse: click each kind of pane and count misses (#158)",
+]
+
+SESSION2_CHECKLIST = [
+    "Super+minus/Super+equal zoom out/in; Ctrl+Super+0 reset; Shift+Super+equal fit",
+    "Super+hjkl focus in a cell; Alt+Super+hjkl across occupied cells; focus at edges",
+    "Ctrl+Super+hjkl resize; Shift+Ctrl+Super+hjkl pan; Alt+Super+t tidy",
+    "Super+p goto-named-cell; drag the plane and a pane to a neighbouring cell",
+    "Open coordinate overlay and map; preview all workspaces and peek; #155/#162/#163",
+]
+
+SESSION4_CHECKLIST = [
+    "Use your real setup for a while: spawn, split, focus, drag, switch workspaces",
+    "Write down every surprise verbatim for the Session 4 questions",
+]
 
 
 # --------------------------------------------------------------- session 1
@@ -1065,9 +1156,18 @@ def run_form(display, form, timeout=20):
 
 
 def ext_form(name, action):
+    """A form the reader can read before the extension's package exists (#275).
+
+    The whole string is read before any of it is evaluated, so it must never
+    name the extension's package (MASTER-STACK:ENABLE); find-symbol resolves
+    the symbol when the form runs, after load-extension has made the package.
+    """
+    package = name.upper()
+    symbol = "ENABLE" if action == "enable" else "DISABLE"
+    lookup = '(funcall (find-symbol "%s" "%s"))' % (symbol, package)
     if action == "enable":
-        return '(progn (latticewm/user::load-extension "%s") (%s:enable))' % (name, name)
-    return '(%s:disable)' % name
+        return '(progn (latticewm/user::load-extension "%s") %s)' % (name, lookup)
+    return lookup
 
 
 def automate_session3(report, group, active, deadline, dwell):
@@ -1180,10 +1280,21 @@ def automate_session4(report, group, active, deadline, dwell):
             label = "%s x %s enabled %s; disabled in both orders" % (a, b, " then ".join(order))
             all_ok = True
             detail = []
-            # Both enable orders and both disable orders: enable A,B then
-            # disable A,B; then enable B,A then disable B,A.
-            for name, action in ((order[0], "enable"), (order[1], "enable"),
-                                 (order[0], "disable"), (order[1], "disable")):
+            # Both enable orders and both disable orders: enable A,B, let the
+            # owner try the pair while it is composed, then disable A,B; then
+            # enable B,A in the next round.
+            for name, action in ((order[0], "enable"), (order[1], "enable")):
+                ok, out, err, code = run_form(display, ext_form(name, action))
+                if not ok:
+                    all_ok = False
+                    detail.append("%s %s: %s" % (action, name, out or err or code))
+            if all_ok:
+                active.notify("BARE-METAL-CHECK %s x %s enabled %s (%s): "
+                              "try the action now (%ds)"
+                              % (a, b, " then ".join(order), pair_group,
+                                 max(1, int(dwell))))
+                dorm(deadline, dwell)
+            for name, action in ((order[0], "disable"), (order[1], "disable")):
                 ok, out, err, code = run_form(display, ext_form(name, action))
                 if not ok:
                     all_ok = False
@@ -1191,8 +1302,6 @@ def automate_session4(report, group, active, deadline, dwell):
             clean, why = invariants_clean(display)
             report.result(group, label, "PASS" if all_ok and clean else "FAIL",
                           "; ".join(detail) or why or "both orders clean")
-            if pair_group == "layout":
-                dorm(deadline, min(dwell, 3))
     for name in ("scrolling-columns", "grid"):
         run_form(display, ext_form(name, "disable"))
 
@@ -1293,12 +1402,18 @@ def run_session_phase(report, args, user, number, desktop, before_vt, log_dir):
                       "display=%s" % active.display)
         if number == "1":
             automate_session1(report, group, active.display)
+            guide_owner(report, group, active, deadline, SESSION1_CHECKLIST,
+                        "Session 1")
         elif number == "2":
             automate_session2(report, group, active.display)
+            guide_owner(report, group, active, deadline, SESSION2_CHECKLIST,
+                        "Session 2")
         elif number == "3":
             automate_session3(report, group, active, deadline, args.extension_seconds)
         elif number == "4":
             automate_session4(report, group, active, deadline, args.pair_seconds)
+            guide_owner(report, group, active, deadline, SESSION4_CHECKLIST,
+                        "Session 4")
         elif number == "5":
             automate_session5(report, group, active, deadline, args.hardware_wait)
         return "finished"
@@ -1313,7 +1428,11 @@ def run_session_phase(report, args, user, number, desktop, before_vt, log_dir):
         report.result(group, "session ended cleanly", "PASS")
     elif outcome == "interrupted":
         report.result(group, "session stopped by Ctrl+C", "NOTE",
-                      "stopped safely; partial results follow")
+                      "stopped safely; remaining questions and sessions skipped")
+        if active.display:
+            wm_log = newest_file(log_dir, "wm-*.log", start_time)
+            check_wm_log(report, group, wm_log, active.display)
+        return "interrupted"
     else:
         report.result(group, "session ended cleanly", "FAIL", outcome)
 
@@ -1335,7 +1454,7 @@ def run_session_phase(report, args, user, number, desktop, before_vt, log_dir):
         interview(report, group, SESSION4_QUESTIONS)
     elif number == "5":
         interview(report, group, SESSION5_QUESTIONS)
-
+    return "finished"
 
 # -------------------------------------------- issue #204: lattice-go watchdog
 
@@ -1427,6 +1546,10 @@ def run_watchdog_phase(report, args, user, desktop, before_vt, log_dir):
         active.stop()
     if outcome == "finished":
         report.result(group, "watchdog test completed", "PASS")
+    elif outcome == "interrupted":
+        report.result(group, "watchdog test stopped by Ctrl+C", "NOTE",
+                      "stopped safely; remaining questions and sessions skipped")
+        return "interrupted"
     else:
         report.result(group, "watchdog test completed", "FAIL", outcome)
     check_vt_and_runner(report, group, active.out_path, before_vt, desktop, user)
@@ -1434,6 +1557,7 @@ def run_watchdog_phase(report, args, user, desktop, before_vt, log_dir):
         "Did the watchdog test return you to this terminal without a stuck screen?",
         "The session should be gone. If not, press Shift+Super+Escape or Ctrl+C, "
         "then Ctrl+Alt+F%d and answer." % (before_vt if before_vt is not None else 3))
+    return "finished"
 
 
 # ------------------------------------------------------------------- main
@@ -1451,6 +1575,7 @@ def expand_sessions(values):
 
 
 def selftest():
+    import builtins
     import io
     import tempfile
 
@@ -1476,6 +1601,105 @@ def selftest():
     finally:
         sys.stdin = old_stdin
     report.result("selftest", "a check", "PASS", "detail")
+
+    # Issue #274: Ctrl+C at a prompt aborts the whole run, not a silent skip.
+    old_input = builtins.input
+
+    def interrupt(_prompt=""):
+        raise KeyboardInterrupt()
+
+    builtins.input = interrupt
+    aborted = False
+    try:
+        try:
+            ask(report, "selftest", "interrupt?", "press Ctrl+C")
+        except RunAborted:
+            aborted = True
+    finally:
+        builtins.input = old_input
+        INTERRUPTED["seen"] = False
+    assert aborted, "Ctrl+C at a prompt must raise RunAborted, not record a skip"
+    assert "interrupt?" not in path.read_text(encoding="utf-8"), \
+        "an aborted prompt records no HUMAN answer"
+
+    # Issue #274: SIGINT inside a session ends it and leaves the flag main uses
+    # to skip the remaining questions and sessions.
+    active = ActiveSession(report, "selftest", [], 5, temporary)
+
+    def interrupted_body(deadline):
+        os.kill(os.getpid(), signal.SIGINT)
+        return "finished"
+
+    outcome = active.run_until(interrupted_body)
+    assert outcome == "interrupted", "SIGINT inside a session must end it"
+    assert INTERRUPTED["seen"], "SIGINT must be remembered so main stops the run"
+    INTERRUPTED["seen"] = False
+
+    # Issue #275: enable/disable forms never name a package at read time.
+    form = ext_form("master-stack", "enable")
+    assert '(latticewm/user::load-extension "master-stack")' in form
+    assert '(find-symbol "ENABLE" "MASTER-STACK")' in form
+    assert "master-stack:" not in form, "the reader must not need the package"
+    assert form.index("load-extension") < form.index("find-symbol")
+    assert "master-stack:" not in ext_form("master-stack", "disable")
+    assert '(find-symbol "DISABLE" "MASTER-STACK")' in ext_form("master-stack", "disable")
+    for name, _ in EXTENSIONS:
+        for action in ("enable", "disable"):
+            assert ("%s:" % name) not in ext_form(name, action), \
+                "%s %s form names the package before it exists" % (name, action)
+
+    # Issue #276: the session stays up for the owner's checklist, one notify
+    # per item, until the owner quits the WM or the deadline is reached.
+    class FakeActive:
+        def __init__(self, living):
+            self.living = living
+            self.notes = []
+            self.checks = 0
+
+        def alive(self):
+            self.checks += 1
+            return self.living(self.checks)
+
+        def notify(self, message):
+            self.notes.append(message)
+
+    guide_report = Report(Path(temporary) / "guide.txt")
+    fake = FakeActive(lambda n: n < 3)
+    verdict = guide_owner(guide_report, "selftest", fake, time.time() + 5,
+                          ["do the thing"], "Selftest", step=0.01)
+    assert verdict == "owner quit", "a WM the owner quit ends the guide"
+    assert any("do the thing" in n for n in fake.notes), \
+        "the checklist item is shown on screen with notify"
+    assert any("Shift+Super+Escape" in n for n in fake.notes), \
+        "the owner is told how to finish the session"
+    fake2 = FakeActive(lambda n: True)
+    verdict2 = guide_owner(guide_report, "selftest", fake2, time.time() + 0.05,
+                           ["do the thing"], "Selftest", step=0.01)
+    assert verdict2 == "timeout", "the guide never runs past the hard deadline"
+    guide_report.close()
+
+    # Issue #277: a live or tree invariant violation written to the WM log
+    # turns the log check FAIL; a log without one stays PASS.
+    clean_log = Path(temporary) / "wm-clean.log"
+    clean_log.write_text("INFO startup ok\n", encoding="utf-8")
+    live_log = Path(temporary) / "wm-live.log"
+    live_log.write_text("WARN live invariant broken: cursor names a non-leaf\n",
+                        encoding="utf-8")
+    tree_log = Path(temporary) / "wm-tree.log"
+    tree_log.write_text("ERROR tree invariant: 2 windows in more than one leaf\n",
+                        encoding="utf-8")
+    for log_path, expected in ((clean_log, "PASS"), (live_log, "FAIL"),
+                               (tree_log, "FAIL")):
+        log_report = Report(Path(temporary) / ("log-" + log_path.stem + ".txt"))
+        check_wm_log(log_report, "selftest", log_path)
+        log_report.close()
+        log_text = (Path(temporary) / ("log-" + log_path.stem + ".txt")).read_text(
+            encoding="utf-8")
+        marker = "%s     [selftest] log has no live invariant violation" % expected
+        assert marker in log_text, \
+            "%s should make the invariant log row %s, got:\n%s" \
+            % (log_path.name, expected, log_text)
+
     report.close()
     text = path.read_text(encoding="utf-8")
     assert "HUMAN    [selftest] pass?: YES" in text
@@ -1552,13 +1776,24 @@ def main():
                     % (", ".join(sessions), args.timeout,
                        args.extension_seconds, args.pair_seconds))
         for number in sessions:
+            if INTERRUPTED["seen"]:
+                raise RunAborted("Ctrl+C")
             if number == "watchdog":
-                run_watchdog_phase(report, args, user, desktop, before_vt, log_dir)
+                outcome = run_watchdog_phase(report, args, user, desktop,
+                                             before_vt, log_dir)
             else:
-                run_session_phase(report, args, user, number, desktop,
-                                  before_vt, log_dir)
+                outcome = run_session_phase(report, args, user, number, desktop,
+                                            before_vt, log_dir)
+            if outcome == "interrupted" or INTERRUPTED["seen"]:
+                report.note("Ctrl+C: the remaining sessions and questions are skipped")
+                exit_code = 130
+                break
             # Every session can switch the VT / log elsewhere; refresh.
             before_vt = active_vt() or before_vt
+    except RunAborted as exc:
+        report.note("run stopped by Ctrl+C (%s); no further questions or sessions"
+                    % exc)
+        exit_code = 130
     except KeyboardInterrupt:
         report.note("script interrupted by Ctrl+C")
         exit_code = 130

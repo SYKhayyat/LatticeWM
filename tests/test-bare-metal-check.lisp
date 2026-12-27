@@ -103,6 +103,54 @@ runs: tool reuse, safety, prompts, results file and the Session 3 wording.")
       (is (search (format nil "| ~a " name) doc)
           "the formerly load-only ~a is in the Session 3 table" name))))
 
+(test ctrl-c-stops-the-whole-run-274
+  (let ((script (bare-metal-script)))
+    (is (search "class RunAborted" script)
+        "Ctrl+C has its own abort signal, not a skipped answer")
+    (is (search "raise RunAborted" script)
+        "a prompt aborts the run when Ctrl+C is pressed")
+    (is (null (search "except (EOFError, KeyboardInterrupt)" script))
+        "Ctrl+C at a prompt is no longer swallowed as a skip")
+    (is (search "INTERRUPTED[\"seen\"]" script)
+        "the SIGINT seen by run_until is remembered for main")
+    (is (search "exit_code = 130" script)
+        "an interrupted run exits 130")
+    (is (search "remaining questions and sessions skipped" script)
+        "the interview and the remaining sessions are skipped")))
+
+(test extension-forms-are-readable-before-the-package-exists-275
+  (let ((script (bare-metal-script)))
+    (is (null (search "%s:enable" script))
+        "the enable form never names the extension's package at read time")
+    (is (null (search "%s:disable" script))
+        "the disable form never names the extension's package at read time")
+    (is (search "(find-symbol \"%s\"" script)
+        "the package's symbol is found when the form runs")
+    (is (search "load-extension \"%s\") %s" script)
+        "load-extension is evaluated before the symbol lookup")))
+
+(test the-session-stays-up-for-the-owner-276
+  (let ((script (bare-metal-script)))
+    (is (search "def guide_owner" script)
+        "the session is held open while the owner does the checklist")
+    (is (search "BARE-METAL-CHECK %s [%d/%d]" script)
+        "each manual checklist item is shown on screen with notify")
+    (is (search "SESSION1_CHECKLIST" script))
+    (is (search "SESSION2_CHECKLIST" script))
+    (is (search "SESSION4_CHECKLIST" script))
+    (is (null (search "if pair_group == \"layout\"" script))
+        "every Session 4 pair dwells, not only the layout pairs")
+    (is (search "Shift+Super+Escape to quit the WM when you are done" script)
+        "the owner is told how to end the held session")))
+
+(test the-wm-log-check-searches-the-text-the-wm-writes-277
+  (let ((script (bare-metal-script)))
+    (is (null (search "log has no :INVARIANT entry" script))
+        "the vacuous :INVARIANT log check is gone")
+    (is (search "log has no live invariant violation" script))
+    (is (search "text.count(\"live invariant broken\")" script))
+    (is (search "text.count(\"tree invariant\")" script))))
+
 (test the-guided-run-selftest-passes
   (let ((python (find-if (lambda (name)
                            (eql 0 (ignore-errors
