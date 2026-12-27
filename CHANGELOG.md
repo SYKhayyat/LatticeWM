@@ -111,6 +111,11 @@ other screen's workspace but left the selection on the workspace they came
 from, so the echo line reported the old number and `next-workspace`,
 `new-workspace` and `send-next-workspace` stepped from the wrong one.
 
+`equalize` now walks up from the focused pane's parent to the nearest enclosing
+container that can be equalized.  When the pane sat inside a tab stack its
+immediate parent was the stack, which has no weights, so the command was a
+silent no-op instead of evening out the split above the tabs.
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each

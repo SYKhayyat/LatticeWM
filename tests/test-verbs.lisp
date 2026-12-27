@@ -620,6 +620,32 @@ split on the workspace, which is what makes it a separate command."
         (is (equal '(1 1) (c:weights inner))
             "and so is the inner one, which is the whole difference")))))
 
+(test equalize-walks-up-past-a-tab-stack-to-the-split-above-it
+  "The immediate parent is a STACK when the focused pane is one of a group of
+tabs.  EQUALIZE-CONTAINER has nothing to even out on a stack and answers NIL,
+which makes the command a silent no-op unless it keeps walking up to the
+nearest containing container that can be equalized -- the split above it."
+  (let ((world (fresh-world)))
+    (setf (c:world-root world)
+          (c:make-stack
+           (list (c:make-split :horizontal
+                               (list (leaf-with "a")
+                                     (c:make-stack (list (leaf-with "b")
+                                                         (leaf-with "c"))
+                                                   0))
+                               '(3 1)))
+           0))
+    (setf (c:world-cursor world) '(0 1 0))
+    (let ((r:*world* world) (p:*policy* (policy)) (p:*seat* nil))
+      (r:equalize)
+      (let* ((root (c:world-root world))
+             (outer (c:child-at root 0))
+             (tabs (c:child-at outer 1)))
+        (is (equal '(1 1) (c:weights outer))
+            "the split above the tab stack was equalized")
+        (is (equal '(0 2) (list (c:stack-selected tabs) (c:container-count tabs)))
+            "the tab stack itself keeps its selection and children")))))
+
 (test describing-things-puts-them-on-the-help-overlay
   "DESCRIBE-* and APROPOS are how a user reads the corpus the project brags
 about, and they are all one call to the overlay."

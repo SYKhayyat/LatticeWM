@@ -650,8 +650,15 @@ the command people reach for after ten minutes of resizing."
   (with-relayout
     (let* ((root (c:world-root *world*))
            (path (current-path))
-           (parent (c:resolve-path root (c:parent-path path))))
-      (p:equalize-container (policy) parent))))
+           (policy (policy)))
+      ;; Walk up from the leaf's parent to the nearest container that can be
+      ;; equalized.  A stack (tabs) or another container that shows one child
+      ;; at a time cannot be equalized — EQUALIZE-CONTAINER answers NIL for
+      ;; it — and the nearest enclosing split is then an ancestor above it.
+      (loop for depth from (1- (length path)) downto 1
+            for parent = (c:resolve-path root (subseq path 0 (1- depth)))
+            when parent
+              thereis (p:equalize-container policy parent)))))
 
 (defcommand equalize-all ()
   "Give every pane in the whole workspace an equal share."
