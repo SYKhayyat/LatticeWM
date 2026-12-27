@@ -369,7 +369,15 @@ reader can tell from `no anchor'."
     (let* ((window (car entry))
            (anchor-path (cdr entry))
            (float (c:float-of-window world window))
-           (anchor (and float (c:resolve-path root anchor-path))))
+           (anchor (and float
+                        ;; :ROOT is the sentinel FLOAT-ANCHOR-PATH writes for a
+                        ;; float pinned to the root node (whose empty path is
+                        ;; indistinguishable from NIL).  RESOLVE-PATH walks a
+                        ;; list of addresses, so hand it the root node here
+                        ;; instead of the keyword.
+                        (if (eq anchor-path :root)
+                            root
+                            (c:resolve-path root anchor-path)))))
       (when float
         (cond
           (anchor

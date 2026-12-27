@@ -173,6 +173,55 @@ emergency saves for that session.  A session started with `--no-save` alone
 still restores the saved layout and never writes it.  To replace the saved
 layout, start without `--no-restore` (or remove `state.lisp` yourself).
 
+Crossing to another monitor with plain motion, and `focus-output`, now move the
+workspace stack's selection with the cursor.  They moved the cursor into the
+other screen's workspace but left the selection on the workspace they came
+from, so the echo line reported the old number and `next-workspace`,
+`new-workspace` and `send-next-workspace` stepped from the wrong one.
+
+`equalize` now walks up from the focused pane's parent to the nearest enclosing
+container that can be equalized.  When the pane sat inside a tab stack its
+immediate parent was the stack, which has no weights, so the command was a
+silent no-op instead of evening out the split above the tabs.
+
+`resize` now grows the focused pane in the direction asked for.  `:left` and
+`:up` used to shrink the focused pane (and give the space to its right-hand or
+lower neighbour), and `:right`/`:down` shrank it at the far edge of the split;
+the weight is now transferred from the correct adjacent sibling into the pane
+you are resizing, and growing into an edge with no sibling on that side is a
+no-op.
+
+A float anchored to the root node is saved with the `:ROOT` sentinel and now
+restores as root-anchored again.  The restore path used to hand that keyword to
+`resolve-path` as though it were a path list, which signalled and was swallowed
+at that entry, leaving the float unanchored, its offset rectangle read as
+screen coordinates, and every later anchored float in the file unanchored too.
+
+`send-to-workspace`, `send-next-workspace` and `send-to-output` with `:follow`
+now show the target workspace on the current output (through the same
+`show-workspace` path as a workspace switch, including any trade with another
+monitor and the `:workspace-changed` hook).  They moved the pane and the cursor
+into the target workspace but left the output displaying the source one, so on
+one monitor the moved window simply vanished from view.
+
+`tab-next` / `tab-previous` at the root workspace stack now switch through
+`show-workspace`: the output's displayed workspace, any trade with another
+monitor and the `:workspace-changed` hook move too.  They used to change only
+the stack selection and the cursor, leaving the screen on the old workspace
+while the echo line reported the new one.  Nested tab stacks keep their
+selection-only behaviour.
+
+`tree-transplant` now captures the source parent by identity and re-derives its
+path after reinsertion, the way `tree-move` already did.  When the insertion
+landed before the source parent, the old literal path named a different node,
+so the emptied one-child split was never simplified out of the tree.
+
+`untab` now refuses to dissolve the root workspace stack and says "no tabs
+here".  With no nested tab stack it used to collect the workspaces and replace
+the world root with a horizontal split, removing the workspace layer from the
+session: every workspace verb silently no-opped and every workspace was laid
+out side by side.  A nested tab stack still dissolves as before.
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each
