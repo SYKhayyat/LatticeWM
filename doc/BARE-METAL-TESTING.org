@@ -67,7 +67,9 @@ Before each session:
 - =nix-shell --run 'make check'= passes on the commit being tested.  Note the
   sha at the top of the session's notes.
 - Decide whether to restore the last layout.  Restoring carries old trees and
-  viewports along (#157, #163); =--no-restore= gives a clean start.
+  viewports along (#157, #163); =--no-restore= gives a clean start and also
+  stops saving (=--no-save=), so the layout you chose to skip is not written
+  over at exit.  Delete =state.lisp= if you want it replaced.
 - The hardware log (=tools/hardware-check.lisp=, loaded by init.lisp) appends
   to =~/latticewm-hardware.txt=.  It is skipped with =--no-config=.
 

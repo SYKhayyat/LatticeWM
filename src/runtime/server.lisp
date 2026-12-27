@@ -17,6 +17,23 @@ At a REPL this is the thing to look at:
 (defvar *server* nil
   "The live SERVER, or NIL when not connected.")
 
+(defvar *layout-saving-enabled* t
+  "True while this session may automatically write its saved layout.
+
+Set by START from its :SAVE argument, which the command line sets to NIL
+for --no-save and for --no-restore, before the emergency thunk exists and
+for the whole process (so a save from any thread obeys it).  The second is
+the point of #202: a
+session that refused to read the saved layout, started from an empty one,
+and then wrote that empty trial layout over the file on exit destroyed
+exactly what the flag exists to keep.  Declared here, beside the other
+session-wide flags, because SEQUENCE and STATE both consult it and this file
+loads before either.
+
+Gates the automatic saves -- the debounced one, the shutdown one and the
+emergency one.  An explicit SAVE-STATE call (a command like session-dump, or
+a test) still writes: asking for it by name is not what this refuses.")
+
 (defvar *restart-on-exit* nil
   "Set by RESTART-WM, read by MAIN once the compositor connection is closed.
 

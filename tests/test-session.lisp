@@ -45,6 +45,27 @@ session running."
 
 ;;; ------------------------------------------------------ command line validation
 
+(test no-restore-implies-no-save-and-no-save-is-its-own-flag
+  "The command line's half of #202.  --no-restore starts from an empty layout,
+so its session must not save that trial layout over the saved one; --no-save
+is the explicit switch for a session that restores but must not write.  The
+flag is accepted like every other one, and --help names both."
+  (is-true (r::layout-saves-enabled '())
+           "a plain session restores and saves")
+  (is-true (r::layout-saves-enabled '("--no-config"))
+           "an unrelated flag leaves saving on")
+  (is-false (r::layout-saves-enabled '("--no-restore"))
+            "--no-restore does not save over the layout it refused")
+  (is-false (r::layout-saves-enabled '("--no-save"))
+            "--no-save says it explicitly")
+  (is-false (r::layout-saves-enabled '("--no-restore" "--no-save")))
+  (multiple-value-bind (unknown problems)
+      (r::validate-arguments '("--no-save" "--no-restore"))
+    (is (null unknown) "--no-save is an accepted flag")
+    (is (null problems)))
+  (is (search "--no-save" r::+usage+) "and --help names it")
+  (is (search "--no-restore" r::+usage+)))
+
 (test command-line-validation-rejects-missing-and-malformed-values
   "Unknown flags were already refused, but a missing value or a malformed one
 slipped through: --eval with no form exited 0, --swank-port abc disabled

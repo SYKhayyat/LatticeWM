@@ -99,6 +99,12 @@ long key list overflowed both sides past the rectangle `overlay-drew`
 recorded, and the next frame's erase left the overflow pixels on screen.  The
 hint is now truncated to the box.
 
+`--no-restore` no longer saves its empty trial layout over the saved one at
+exit: it implies the new `--no-save`, which stops the debounced, shutdown and
+emergency saves for that session.  A session started with `--no-save` alone
+still restores the saved layout and never writes it.  To replace the saved
+layout, start without `--no-restore` (or remove `state.lisp` yourself).
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each

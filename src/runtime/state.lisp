@@ -944,13 +944,19 @@ idle moment, at most once per *SAVE-INTERVAL-SECONDS*.
 MARK-DIRTY calls this, which is the whole fix.  A window manager that saves
 only at a clean shutdown loses the layout on exactly the paths where you most
 want it back — and given a debugger hook that used to exit rather than unwind,
-the crash path was reachable and had no save on it at all."
-  (when *world* (setf (c:prop *world* :needs-save) t))
+the crash path was reachable and had no save on it at all.
+
+Does nothing when the session is not allowed to save its layout (#202):
+leaving the world unmarked means nothing downstream believes a save is owed."
+  (when (and *layout-saving-enabled* *world*)
+    (setf (c:prop *world* :needs-save) t))
   nil)
 
 (defun save-state-if-needed (&key force)
-  "Write the state out if it has changed and enough time has passed."
-  (when (and *world* (c:prop *world* :needs-save))
+  "Write the state out if it has changed and enough time has passed.
+
+Does nothing when the session is not allowed to save its layout (#202)."
+  (when (and *layout-saving-enabled* *world* (c:prop *world* :needs-save))
     (let ((now (get-internal-real-time))
           (interval (and *save-interval-seconds*
                          (* *save-interval-seconds*
