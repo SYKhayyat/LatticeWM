@@ -460,3 +460,53 @@ tell the window manager being full from the window manager being gone, and
           (is (wait-until (lambda () (not (bt:thread-alive-p thread))) :timeout 5)
               "and the accepting thread ends without being destroyed"))
         (is (not (probe-file path)) "and the socket file is gone")))))
+
+;;; ------------------------------------- #?: a multi-line --eval is refused
+
+(test a-multiline-eval-form-is-refused-before-anything-is-sent
+  "THE REGRESSION TEST FOR the multi-line --eval family.
+
+IPC-EVALUATE writes each form with WRITE-LINE, so one --eval containing a
+newline became several protocol lines.  The server answered the first (an
+incomplete form) with an error while the inner complete line still ran, and
+with more than one --eval every later reply belonged to the wrong form.  A form
+the one-line protocol cannot carry must be refused before it is written, with
+the run failing and no part of it evaluated."
+  (let* ((path (merge-pathnames (format nil "latticewm-test-~d.sock"
+                                        (sb-posix:getpid))
+                                (uiop:temporary-directory)))
+         (r::*ipc-socket* path))
+    ;; The global, not a binding: the form runs on the connection thread,
+    ;; which does not share this thread's dynamic bindings.
+    (setf *ipc-mark* nil)
+    (setf r::*ipc-connections* 0)
+    (is (r::start-ipc-server) "the control socket opens at ~a" path)
+    (unwind-protect
+         (progn
+           ;; The form the issue names: three wire lines, the middle one a
+           ;; complete SETF that used to mutate the session.
+           (let ((output (make-string-output-stream)))
+             (let ((status (r::ipc-evaluate
+                            (list (format nil "(progn~%  (setq latticewm/tests::*ipc-mark* 99)~%) "))
+                            :path path :stream output)))
+               (is (null status) "a refused form makes the run fail")
+               (is (null *ipc-mark*)
+                   "no line of the refused form was sent or evaluated")
+               (let ((text (get-output-stream-string output)))
+                 (is (search "newline" text))
+                 (is (search "PROGN" text)))))
+           ;; The connection is still usable and a one-line form after the
+           ;; refused one runs and gets its own reply, not a shifted one.
+           (let ((output (make-string-output-stream)))
+             (let ((status (r::ipc-evaluate
+                            (list (format nil "(progn~%  (setq latticewm/tests::*ipc-mark* 99)~%)")
+                                  "(setq latticewm/tests::*ipc-mark* :after)")
+                            :path path :stream output)))
+               (is (null status) "the run with the refused form is not a success")
+               (is (eq :after *ipc-mark*)
+                   "only the one-line form ran")
+               (is (search "(:ok :AFTER)" (get-output-stream-string output))
+                   "the one-line form's own reply arrived, unshifted"))))
+      (ignore-errors (r::stop-ipc-server))
+      (ignore-errors (delete-file path))
+      (setf *ipc-mark* nil))))

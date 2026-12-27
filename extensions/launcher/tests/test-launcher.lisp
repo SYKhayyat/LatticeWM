@@ -280,3 +280,21 @@ idempotently, and DISABLE no longer discards the user's extra sources (#170)."
     (is-true (l:enabled-p) "enabling a second time after disable works")
     (is (= 1 (length l:*extra-sources*)) "and they are still there")
     (l:disable)))
+
+(test the-launcher-entry-candidates-are-a-list-not-a-function
+  "THE REGRESSION TEST FOR the candidate-function arity family in the launcher.
+
+DEFINE-ARGUMENT-TYPE already wraps the candidate form in a thunk, so a
+\":candidates (lambda () ...)\" makes the thunk return a function which
+COMPLETION-LIST then calls with the input string -- a program-error swallowed
+into an empty prompt.  The form must evaluate to the list of titles."
+  (with-launcher
+    (let ((l:*enable-desktop-source* nil)
+          (l:*enable-path-source* nil))
+      (l:define-action "note" "a note" (lambda () nil))
+      (let ((candidates (funcall (p:argument-type-candidates
+                                  (p:argument-type :launcher-entry)))))
+        (is (listp candidates))
+        (is (not (functionp candidates)))
+        (is-true (find "note" candidates :test #'string=)
+                 "the action's title is offered: ~s" candidates)))))

@@ -646,6 +646,18 @@ FOR-IPC always writes a line, so silence is a failure whatever caused it."
          (or (string= text "(:ok)")
              (and (> (length text) 4) (string= "(:ok " (subseq text 0 5)))))))
 
+(defun ipc-form-line (form)
+  "FORM as the single wire line that carries it, or NIL if it cannot be one.
+
+A form holding a newline cannot be sent: the protocol is one form per line,
+and WRITE-LINE would split it into several lines the server reads as separate
+forms -- the later ones would be evaluated even though the client reports the
+first as an error, and every reply after that is attributed to the wrong form."
+  (let ((text (if (stringp form) form (prin1-to-string form))))
+    (if (or (find #\Newline text) (find #\Return text))
+        nil
+        text)))
+
 (defun ipc-evaluate (forms &key (path (ipc-socket-path)) (stream *standard-output*))
   "Send FORMS to a running LatticeWM and print what comes back.
 
@@ -682,15 +694,27 @@ run, not about the first casualty."
                                   :external-format :utf-8)))
           (unwind-protect
                (dolist (form forms ok)
-                 (write-line (if (stringp form) form (prin1-to-string form))
-                             connection)
-                 (force-output connection)
-                 (let ((answer (read-line connection nil nil)))
-                   (unless (answer-ok-p answer) (setf ok nil))
-                   (format stream "~&~a~%"
-                           (if answer
-                               (restore-newlines answer)
-                               "(:error \"no answer\")"))))
+                 (let ((line (ipc-form-line form)))
+                   (cond
+                     ((null line)
+                      ;; Refused before anything is written: writing it would
+                      ;; split one --eval into several wire lines, and the
+                      ;; server would evaluate the inner lines even though the
+                      ;; client reports the form failed.
+                      (setf ok nil)
+                      (format stream "~&(:error \"the --eval form contains a ~
+                                     newline; the control socket is one form ~
+                                     per line -- put the form on one line, or ~
+                                     wrap it in PROGN\")~%"))
+                     (t
+                      (write-line line connection)
+                      (force-output connection)
+                      (let ((answer (read-line connection nil nil)))
+                        (unless (answer-ok-p answer) (setf ok nil))
+                        (format stream "~&~a~%"
+                                (if answer
+                                    (restore-newlines answer)
+                                    "(:error \"no answer\")")))))))
             (ignore-errors (close connection))
             (ignore-errors (sb-bsd-sockets:socket-close socket)))))
     (error (condition)

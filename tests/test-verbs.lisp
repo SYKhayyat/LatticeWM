@@ -1018,6 +1018,43 @@ would attribute to this command."
         (r:with-window second "not-a-command")
         (is-true (search "no such command" (car p:*echo-message*)))))))
 
+(test with-window-keeps-its-override-while-the-argument-is-typed
+  "THE REGRESSION TEST FOR the argument branch of WITH-WINDOW.
+
+WITH-FOCUS-ON is a dynamic binding, and READ-ARGUMENTS returns as soon as the
+prompt opens.  The callback that runs the inner command fires on a later event
+loop turn, after the binding around the prompt has unwound, so the command acted
+on whatever was focused then rather than the named window.  The named window
+must remain the subject across the prompt."
+  (multiple-value-bind (world first)
+      (a-window-in-a-world "first")
+    (let* ((second (make-instance 'c:window :app-id "second" :identifier "second"))
+           (r:*world* world)
+           (p:*policy* (policy))
+           (p:*seat* nil)
+           (r::*prompt* nil)
+           (r::*input* "")
+           (r::*point* 0)
+           (r::*completions* '())
+           (r::*prompt-callback* nil)
+           (r::*history-name* nil)
+           (r::*history-index* nil)
+           (r::*history-saved* nil)
+           (p:*echo-message* nil))
+      (p:on-window-open (policy) world second)
+      (r:focus-existing-window second)
+      (is (eq second (r:focused-window)) "the other window has the keyboard")
+      (r:with-window first "snap")
+      (is-true (r::reading-p) "snap's place prompt is up")
+      ;; The answer arrives on a later turn, as Return does.
+      (r::end-prompt "left")
+      (is-true (c:float-of-window world first)
+               "the named window was snapped")
+      (is (null (c:float-of-window world second))
+          "the focused window was left alone")
+      (is (equal '(:tiled) (c:window-state world second)))
+      (is (null r:*focus-override*) "and the override did not leak"))))
+
 ;;; -------------------------------------------------------------- focus mode
 ;;;
 ;;; #27.  Two options that decide whether the pointer moves the keyboard.  The

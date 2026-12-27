@@ -141,11 +141,10 @@ group is confirmed, not duplicated."
 
 (p:define-argument-type :live-app-id "tab-add: "
   :documentation "A live window, by application id, to pull into the group."
-  :candidates (lambda ()
-                (sort (delete-duplicates
-                       (mapcar #'c:window-app-id (r:all-windows))
-                       :test #'equal)
-                      #'string<)))
+  :candidates (sort (delete-duplicates
+                     (mapcar #'c:window-app-id (r:all-windows))
+                     :test #'equal)
+                    #'string<))
 
 (r:defcommand tab-add (&optional app-id)
   "Pull a live window into the focused pane's tab group, creating the group

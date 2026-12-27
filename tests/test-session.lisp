@@ -96,3 +96,28 @@ all three before MAIN acts on any of them."
       (is (equal '("--bogus") unknown))
       (is (null problems))
       (is (null (problems '("--swank-port" "0" "--log-level" "none")))))))
+
+(test log-level-spellings-the-validator-accepts-mean-the-same-thing
+  "THE REGRESSION TEST FOR --log-level NONE.
+
+OPTION-VALUE-PROBLEM accepts the level names with STRING-EQUAL, but MAIN used
+STRING= to recognize `none'.  `--log-level NONE' therefore interned :NONE,
+which LOGMSG treats as an unknown keyword and gives the default INFO threshold,
+so asking for no logging turned logging on.  Every accepted spelling must map
+to the same value as its lowercase form."
+  (multiple-value-bind (unknown problems)
+      (r::validate-arguments '("--log-level" "NONE"))
+    (is (null unknown))
+    (is (null problems) "validation accepts NONE"))
+  (dolist (pair '(("NONE" . nil) ("none" . nil)
+                  ("DeBuG" . :debug) ("INFO" . :info)
+                  ("Warn" . :warn) ("ERROR" . :error)))
+    (is (eq (cdr pair) (r::log-level-named (car pair)))
+        "~s names ~s" (car pair) (cdr pair)))
+  (let ((p:*log-level* (r::log-level-named "NONE"))
+        (p:*log-file* nil)
+        (p:*log-stream* (make-string-output-stream)))
+    (is (null p:*log-level*))
+    (p:logmsg :error "this must not be written")
+    (is (string= "" (get-output-stream-string p:*log-stream*))
+        "--log-level NONE silences logging at every level")))

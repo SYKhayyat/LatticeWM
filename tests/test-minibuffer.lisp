@@ -190,6 +190,79 @@ the non-printing keys."
              (r::split-words "  firefox  --new-window ")))
   (is (null (r::split-words "   "))))
 
+;;; ------------------------------------------------ candidate arities
+
+(defun prompt-completions-for-type (type)
+  "Open the real argument prompt for TYPE and return what it offers.
+
+Values: (values PROMPT-COMPLETIONS COMPLETION-LIST-OUTPUT).  The first is the
+raw *COMPLETIONS* READ-ARGUMENTS stored, the second is what COMPLETION-LIST
+makes of it when the prompt draws or completes."
+  (let ((r::*prompt* nil)
+        (r::*input* "")
+        (r::*point* 0)
+        (r::*completions* '())
+        (r::*prompt-callback* nil)
+        (r::*history-name* nil)
+        (r::*history-index* nil)
+        (r::*history-saved* nil)
+        (p:*echo-message* nil))
+    (r::read-arguments
+     (r::find-command "snap")
+     (list (list 'value type :required))
+     (lambda (values) (declare (ignore values))))
+    (values r::*completions* (r::completion-list ""))))
+
+(test every-argument-type-offers-candidates-as-a-list
+  "THE REGRESSION TEST FOR the candidate-function arity family.
+
+DEFINE-ARGUMENT-TYPE wraps every :CANDIDATES form in a thunk, so a form that
+itself evaluates to a function makes COMPLETION-LIST call a zero-argument
+function with the input string: SBCL signals a program-error, GUARDED swallows
+it, and the prompt is permanently empty.  Check every registered type, not just
+the ones a fixture happened to name: the family is every candidate form, and a
+new one written as a function would reintroduce the same silent failure."
+  (let ((r:*world* (c:make-world))
+        (r:*server* (make-instance 'r::server))
+        (p:*policy* (policy))
+        (p:*seat* nil)
+        (r::*scratchpad-claims* '())
+        (r::*scratchpad-claims-loaded-p* t))
+    (loop for name being the hash-keys of p::*argument-types*
+          for type = (p:argument-type name)
+          do (let ((candidates (funcall (p:argument-type-candidates type))))
+               (is (not (functionp candidates))
+                   "~s's candidates form evaluates to a function" name)
+               (is (listp candidates)
+                   "~s's candidates form does not evaluate to a list: ~s"
+                   name candidates)))))
+
+(test the-function-valued-candidate-types-complete-through-the-prompt
+  "THE REGRESSION TEST FOR the five shipped types whose candidate form was a
+function: :OUTPUT, :APP-ID, :SCRATCHPAD-WITH-CLAIM, and the launcher's
+:LAUNCHER-ENTRY and tabs' :LIVE-APP-ID.  Each must offer its candidates in the
+real READ-ARGUMENTS prompt, through COMPLETION-LIST, with no program-error
+swallowed into an empty list."
+  (let* ((output (make-instance 'c:output :name "eDP-1"
+                                :rect (c:make-rect 0 0 1280 720)))
+         (world (c:make-world))
+         (server (make-instance 'r::server))
+         (window (win "firefox")))
+    (setf (c:world-outputs world) (list output))
+    (setf (gethash 'proxy (r::server-windows server)) window)
+    (let ((r:*world* world)
+          (r:*server* server)
+          (r::*scratchpad-claims* '(("notes" . "firefox")))
+          (r::*scratchpad-claims-loaded-p* t)
+          (p:*echo-message* nil))
+      (dolist (type '(:output :app-id :scratchpad-with-claim))
+        (multiple-value-bind (raw candidates)
+            (prompt-completions-for-type type)
+          (is (not (functionp raw))
+              "~s stored a function where the prompt expected a list" type)
+          (is-true candidates
+                   "~s offered no completions through the real prompt" type))))))
+
 ;;; ------------------------------------------------------------- help
 
 (test documentation-wraps-and-keeps-its-paragraphs

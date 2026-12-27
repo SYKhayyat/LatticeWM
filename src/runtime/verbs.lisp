@@ -418,7 +418,12 @@ rather than a change to the focus model."
                    (read-arguments
                     inner arguments
                     (lambda (values)
-                      (apply #'run-command (command-name inner) values)
+                      ;; The prompt's answer arrives keys later, after the
+                      ;; binding around the prompt setup above has unwound.
+                      ;; Bind the override again around the command run, or
+                      ;; the inner command acts on whatever is focused then.
+                      (with-focus-on window
+                        (apply #'run-command (command-name inner) values))
                       (after-command)))))))))))
 
 ;;; ------------------------------------------------------------ focus history

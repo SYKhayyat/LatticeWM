@@ -370,8 +370,11 @@ plausible wrong value.")
       :parse (lambda (text) (or (direction-named text) (error \"...\"))))
 
 CANDIDATES is a form evaluated *each time the prompt goes up*, so it may name
-things that did not exist at load time.  PARSE turns the typed string into the
-value the command receives."
+things that did not exist at load time.  It must evaluate to a list of
+candidate strings -- the form is already wrapped in a thunk, so writing a
+function here makes the prompt's COMPLETION-LIST meet a function returned where
+a list was expected.  PARSE turns the typed string into the value the command
+receives."
   `(setf (gethash ,name *argument-types*)
          (make-instance 'argument-type
                         :name ,name
