@@ -103,6 +103,21 @@ runs: tool reuse, safety, prompts, results file and the Session 3 wording.")
       (is (search (format nil "| ~a " name) doc)
           "the formerly load-only ~a is in the Session 3 table" name))))
 
+(test ctrl-c-stops-the-whole-run-274
+  (let ((script (bare-metal-script)))
+    (is (search "class RunAborted" script)
+        "Ctrl+C has its own abort signal, not a skipped answer")
+    (is (search "raise RunAborted" script)
+        "a prompt aborts the run when Ctrl+C is pressed")
+    (is (null (search "except (EOFError, KeyboardInterrupt)" script))
+        "Ctrl+C at a prompt is no longer swallowed as a skip")
+    (is (search "INTERRUPTED[\"seen\"]" script)
+        "the SIGINT seen by run_until is remembered for main")
+    (is (search "exit_code = 130" script)
+        "an interrupted run exits 130")
+    (is (search "remaining questions and sessions skipped" script)
+        "the interview and the remaining sessions are skipped")))
+
 (test the-guided-run-selftest-passes
   (let ((python (find-if (lambda (name)
                            (eql 0 (ignore-errors

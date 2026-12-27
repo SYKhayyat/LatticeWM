@@ -54,6 +54,15 @@ REPO = HERE.parent
 UINPUT_DEVICE = "/dev/uinput"
 
 
+class RunAborted(Exception):
+    """Ctrl+C was pressed: stop the whole run, write the report, exit 130."""
+
+
+# Set by the SIGINT handler (or a Ctrl+C at a prompt) so every loop and every
+# remaining question sees that the run is over (#274).
+INTERRUPTED = {"seen": False}
+
+
 def load_module(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -146,12 +155,19 @@ def ask(report, group, question, instruction="", default="skip"):
     print("[%s] %s" % (group, question))
     if instruction:
         print("  DO: %s" % instruction)
+    if INTERRUPTED["seen"]:
+        raise RunAborted("Ctrl+C")
     while True:
         try:
             raw = input("  [y]es/pass  [n]o/finding  [s]kip > ")
-        except (EOFError, KeyboardInterrupt):
+        except EOFError:
             raw = "s"
             print()
+        except KeyboardInterrupt:
+            # A deliberate Ctrl+C is not a deliberate "skip": abort the run.
+            INTERRUPTED["seen"] = True
+            print()
+            raise RunAborted("Ctrl+C at a prompt")
         answer = raw.strip().lower()
         if answer in ("", "s", "skip"):
             value = "skip"
@@ -296,10 +312,11 @@ class ActiveSession:
 
     def stop(self, why="clean stop"):
         """Stop what we started, without touching anything we did not start."""
-        if getattr(self, "_stopped", False):
+        if getattr(self, "_stopped", False) or getattr(self, "_stopping", False):
             return
-        self._stopped = True
+        self._stopping = True
         if not self.proc:
+            self._stopped = True
             return
         if self.proc.poll() is None:
             self.report.line("STOPPING %s (%s)" % (self.group, why))
@@ -334,6 +351,7 @@ class ActiveSession:
                 pass
             self.out = None
         self.report.line("ENDED    %s status=%s" % (self.group, self.proc.returncode))
+        self._stopped = True
 
     def run_until(self, body):
         """Run BODY while enforcing the hard timeout and Ctrl+C escape."""
@@ -341,6 +359,7 @@ class ActiveSession:
 
         def on_sigint(signum, frame):
             interrupted["value"] = "interrupted"
+            INTERRUPTED["seen"] = True
             raise KeyboardInterrupt()
 
         old = signal.getsignal(signal.SIGINT)
@@ -360,8 +379,13 @@ class ActiveSession:
         finally:
             if time.time() > deadline and outcome == "finished":
                 outcome = "timeout"
-            self.stop("timeout" if outcome == "timeout" else outcome)
-            signal.signal(signal.SIGINT, old)
+            # A second impatient Ctrl+C while stopping the WM must not leave
+            # the screen stuck: ignore SIGINT until our own process is gone.
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            try:
+                self.stop("timeout" if outcome == "timeout" else outcome)
+            finally:
+                signal.signal(signal.SIGINT, old)
         return outcome
 
 
@@ -781,6 +805,8 @@ def dorm(deadline, seconds):
 def interview(report, group, items):
     """Ask the human-only questions for one session, after the VT is back."""
     for question, instruction in items:
+        if INTERRUPTED["seen"]:
+            raise RunAborted("Ctrl+C")
         ask(report, group, question, instruction)
 
 
@@ -1313,7 +1339,11 @@ def run_session_phase(report, args, user, number, desktop, before_vt, log_dir):
         report.result(group, "session ended cleanly", "PASS")
     elif outcome == "interrupted":
         report.result(group, "session stopped by Ctrl+C", "NOTE",
-                      "stopped safely; partial results follow")
+                      "stopped safely; remaining questions and sessions skipped")
+        if active.display:
+            wm_log = newest_file(log_dir, "wm-*.log", start_time)
+            check_wm_log(report, group, wm_log, active.display)
+        return "interrupted"
     else:
         report.result(group, "session ended cleanly", "FAIL", outcome)
 
@@ -1335,7 +1365,7 @@ def run_session_phase(report, args, user, number, desktop, before_vt, log_dir):
         interview(report, group, SESSION4_QUESTIONS)
     elif number == "5":
         interview(report, group, SESSION5_QUESTIONS)
-
+    return "finished"
 
 # -------------------------------------------- issue #204: lattice-go watchdog
 
@@ -1427,6 +1457,10 @@ def run_watchdog_phase(report, args, user, desktop, before_vt, log_dir):
         active.stop()
     if outcome == "finished":
         report.result(group, "watchdog test completed", "PASS")
+    elif outcome == "interrupted":
+        report.result(group, "watchdog test stopped by Ctrl+C", "NOTE",
+                      "stopped safely; remaining questions and sessions skipped")
+        return "interrupted"
     else:
         report.result(group, "watchdog test completed", "FAIL", outcome)
     check_vt_and_runner(report, group, active.out_path, before_vt, desktop, user)
@@ -1434,6 +1468,7 @@ def run_watchdog_phase(report, args, user, desktop, before_vt, log_dir):
         "Did the watchdog test return you to this terminal without a stuck screen?",
         "The session should be gone. If not, press Shift+Super+Escape or Ctrl+C, "
         "then Ctrl+Alt+F%d and answer." % (before_vt if before_vt is not None else 3))
+    return "finished"
 
 
 # ------------------------------------------------------------------- main
@@ -1451,6 +1486,7 @@ def expand_sessions(values):
 
 
 def selftest():
+    import builtins
     import io
     import tempfile
 
@@ -1476,6 +1512,40 @@ def selftest():
     finally:
         sys.stdin = old_stdin
     report.result("selftest", "a check", "PASS", "detail")
+
+    # Issue #274: Ctrl+C at a prompt aborts the whole run, not a silent skip.
+    old_input = builtins.input
+
+    def interrupt(_prompt=""):
+        raise KeyboardInterrupt()
+
+    builtins.input = interrupt
+    aborted = False
+    try:
+        try:
+            ask(report, "selftest", "interrupt?", "press Ctrl+C")
+        except RunAborted:
+            aborted = True
+    finally:
+        builtins.input = old_input
+        INTERRUPTED["seen"] = False
+    assert aborted, "Ctrl+C at a prompt must raise RunAborted, not record a skip"
+    assert "interrupt?" not in path.read_text(encoding="utf-8"), \
+        "an aborted prompt records no HUMAN answer"
+
+    # Issue #274: SIGINT inside a session ends it and leaves the flag main uses
+    # to skip the remaining questions and sessions.
+    active = ActiveSession(report, "selftest", [], 5, temporary)
+
+    def interrupted_body(deadline):
+        os.kill(os.getpid(), signal.SIGINT)
+        return "finished"
+
+    outcome = active.run_until(interrupted_body)
+    assert outcome == "interrupted", "SIGINT inside a session must end it"
+    assert INTERRUPTED["seen"], "SIGINT must be remembered so main stops the run"
+    INTERRUPTED["seen"] = False
+
     report.close()
     text = path.read_text(encoding="utf-8")
     assert "HUMAN    [selftest] pass?: YES" in text
@@ -1552,13 +1622,24 @@ def main():
                     % (", ".join(sessions), args.timeout,
                        args.extension_seconds, args.pair_seconds))
         for number in sessions:
+            if INTERRUPTED["seen"]:
+                raise RunAborted("Ctrl+C")
             if number == "watchdog":
-                run_watchdog_phase(report, args, user, desktop, before_vt, log_dir)
+                outcome = run_watchdog_phase(report, args, user, desktop,
+                                             before_vt, log_dir)
             else:
-                run_session_phase(report, args, user, number, desktop,
-                                  before_vt, log_dir)
+                outcome = run_session_phase(report, args, user, number, desktop,
+                                            before_vt, log_dir)
+            if outcome == "interrupted" or INTERRUPTED["seen"]:
+                report.note("Ctrl+C: the remaining sessions and questions are skipped")
+                exit_code = 130
+                break
             # Every session can switch the VT / log elsewhere; refresh.
             before_vt = active_vt() or before_vt
+    except RunAborted as exc:
+        report.note("run stopped by Ctrl+C (%s); no further questions or sessions"
+                    % exc)
+        exit_code = 130
     except KeyboardInterrupt:
         report.note("script interrupted by Ctrl+C")
         exit_code = 130
