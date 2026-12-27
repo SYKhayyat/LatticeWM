@@ -382,13 +382,12 @@ characters at any scale without this function knowing how wide a glyph is."
 
 (define-argument-type :output "screen: "
   :documentation "The name of a screen, or a direction from the one you are on."
-  :candidates (lambda ()
-                (let ((world latticewm/runtime::*world*))
-                  (if world
-                      (mapcar (lambda (output)
-                                (or (c:output-name output) "?"))
-                              (c:world-outputs world))
-                      '())))
+  :candidates (let ((world latticewm/runtime::*world*))
+                (if world
+                    (mapcar (lambda (output)
+                              (or (c:output-name output) "?"))
+                            (c:world-outputs world))
+                    '()))
   :parse (lambda (text)
            (let* ((world latticewm/runtime::*world*)
                   (keyword (and world (keyword-named text)))
@@ -446,11 +445,10 @@ characters at any scale without this function knowing how wide a glyph is."
 
 (define-argument-type :app-id "application: "
   :documentation "A program's application id, as its windows announce it."
-  :candidates (lambda ()
-                (sort (delete-duplicates
-                       (remove nil (mapcar #'c:window-app-id (all-windows)))
-                       :test #'string=)
-                      #'string<))
+  :candidates (sort (delete-duplicates
+                     (remove nil (mapcar #'c:window-app-id (all-windows)))
+                     :test #'string=)
+                    #'string<)
   :parse (lambda (text)
            (let ((name (string-trim " " text)))
              (if (zerop (length name))
@@ -459,7 +457,7 @@ characters at any scale without this function knowing how wide a glyph is."
 
 (define-argument-type :scratchpad-with-claim "scratchpad claimed: "
   :documentation "A scratchpad that claims a window."
-  :candidates #'scratchpad-claim-names)
+  :candidates (scratchpad-claim-names))
 
 (define-argument-type :snap-place "place: "
   :documentation "left, right, top, bottom, a corner, maximize or center."
@@ -495,7 +493,7 @@ characters at any scale without this function knowing how wide a glyph is."
 
 (define-argument-type :profile "profile: "
   :documentation "one of the profiles in ~/.config/latticewm/profiles/."
-  :candidates (lambda (input) (declare (ignore input)) (profile-names))
+  :candidates (profile-names)
   :parse (lambda (text)
            (let ((name (string-trim " " text)))
              (if (profile-exists-p name)

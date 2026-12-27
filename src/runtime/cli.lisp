@@ -185,6 +185,17 @@ made in a session file — where the consequence is a desktop that comes up
 subtly not as configured, with no line anywhere saying why.  A program whose
 command line silently accepts anything has no command line.")
 
+(defun log-level-named (name)
+  "The *LOG-LEVEL* value NAME names: NIL for none, a keyword otherwise.
+
+Case-insensitive, because OPTION-VALUE-PROBLEM accepts the level names with
+STRING-EQUAL.  Comparing case-sensitively here interned `:NONE' for
+--log-level NONE, and LOGMSG gives an unknown keyword the INFO threshold --
+so asking for no logging turned logging on at info level."
+  (if (string-equal name "none")
+      nil
+      (intern (string-upcase name) :keyword)))
+
 (defun option-value-problem (flag value)
   "A sentence saying why VALUE is not a valid value for FLAG, or NIL.
 
@@ -333,9 +344,7 @@ useful if a non-zero exit means what it says."
       (let ((level (argument-value arguments "--log-level"))
             (file (argument-value arguments "--log-file")))
         (when level
-          (setf *log-level* (if (string= level "none")
-                                nil
-                                (intern (string-upcase level) :keyword))))
+          (setf *log-level* (log-level-named level)))
         (when file
           (setf p:*log-file* (if (string= file "-") nil (pathname file)))))
       (cond

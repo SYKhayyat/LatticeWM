@@ -669,8 +669,7 @@ answer by failing to copy it is worse than one that says the number."
 
 (p:define-argument-type :launcher-entry "run: "
   :documentation "Something the launcher can start."
-  :candidates (lambda ()
-                (mapcar (lambda (record) (getf record :title)) (entries))))
+  :candidates (mapcar (lambda (record) (getf record :title)) (entries)))
 
 (r:defcommand (launcher "launcher") ()
   "Open the launcher: type part of a name, press Return.

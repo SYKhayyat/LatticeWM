@@ -405,3 +405,18 @@ upgrades: an old file has no :EXTRA, and a leaf reads back as an ordinary pane."
         (let ((leaf (first (c:node-leaves (r:read-node form index)))))
           (is (eq w1 (tb:visible-window leaf)))
           (is (null (tb:group-of leaf))))))))
+
+(test the-live-app-id-candidates-are-a-list-not-a-function
+  "THE REGRESSION TEST FOR the candidate-function arity family in tabs.
+
+A :CANDIDATES form that is itself a zero-argument lambda makes the wrapped
+thunk return a function, and COMPLETION-LIST's one-argument call fails into an
+empty prompt.  The form must evaluate to the app-id list directly."
+  (let ((r:*server* (make-instance 'r::server))
+        (window (make-window "firefox")))
+    (setf (gethash 'proxy (r::server-windows r:*server*)) window)
+    (let ((candidates (funcall (p:argument-type-candidates
+                                (p:argument-type :live-app-id)))))
+      (is (listp candidates))
+      (is (not (functionp candidates)))
+      (is (equal '("firefox") candidates)))))

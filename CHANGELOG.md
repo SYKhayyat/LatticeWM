@@ -26,6 +26,24 @@ be able to do before anyone else can depend on it.
 
 ## Unreleased
 
+Four IPC, completion and configuration fixes.  Argument prompts whose
+`:candidates` form returned a function (`:output`, `:app-id`,
+`:scratchpad-with-claim`, launcher's `:launcher-entry` and tabs' `:live-app-id`)
+offered no completions at all: `read-arguments` stored the function and
+`completion-list` called it with one argument where the thunk was
+zero-argument, and the resulting error was swallowed into an empty list.  All
+of those candidate forms now evaluate to candidate lists, and
+`define-argument-type` documents that contract.  `latticewm --eval` refuses a
+form containing a newline or return before writing anything, because
+`write-line` split it into several protocol lines and the server evaluated the
+inner complete lines while the client reported the form as failed and
+desynchronised later replies.  `--log-level NONE` (and the other accepted
+spellings) now maps case-insensitively, so it really silences logging instead
+of interning `:NONE` and falling back to the info threshold.
+`with-window` rebinds its focus override around the command run inside the
+argument-prompt callback, so a command that takes an argument acts on the
+named window after the prompt's dynamic binding has unwound.
+
 Four window-runtime fixes.  Closing a focused floating window now clears every
 seat's focused-float slot for a float that is no longer on the world's float
 list (#207), so the real tiled focus is no longer drawn as a cursor pane and
