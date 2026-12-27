@@ -659,23 +659,27 @@ sent to the neighbour the space has to come from."
     (let ((r:*world* world) (p:*policy* (policy)) (p:*seat* nil))
       ;; The left pane has no neighbour to its left: growing left is a no-op,
       ;; never a shrink.
-      (setf (c:world-cursor world) '(0 0))
-      (r:resize :left 1/10)
+      ;; FRESH LISTS, not quoted literals, wherever a value is written into
+      ;; the world: ADJUST-WEIGHT mutates the weights list in place, and a
+      ;; literal shared with another test in the compiled file (a tail, the
+      ;; element next to it) was changed under the test that came after.
+      (setf (c:world-cursor world) (list 0 0))
+      (r:resize-pane :left 1/10)
       (is (equal '(1 1) (c:weights outer))
           "the left edge has nothing to take from")
       ;; Growing the left pane to the right takes from its next sibling.
-      (r:resize :right 1/10)
+      (r:resize-pane :right 1/10)
       (is (equal '(6/5 4/5) (c:weights outer))
           "the left pane grows right and the right pane gives it the share")
       ;; Growing the last (right) pane to the right takes from the previous.
-      (setf (c:weights outer) '(1 1)
-            (c:world-cursor world) '(0 1))
-      (r:resize :right 1/10)
+      (setf (c:weights outer) (list 1 1)
+            (c:world-cursor world) (list 0 1))
+      (r:resize-pane :right 1/10)
       (is (equal '(4/5 6/5) (c:weights outer))
           "the far edge grows the focused pane from the previous sibling")
       ;; Growing the right pane to the left takes from the previous one too.
-      (setf (c:weights outer) '(1 1))
-      (r:resize :left 1/10)
+      (setf (c:weights outer) (list 1 1))
+      (r:resize-pane :left 1/10)
       (is (equal '(4/5 6/5) (c:weights outer))
           "growing left takes the share from the previous sibling"))))
 
@@ -688,9 +692,9 @@ divider on its left, not its right."
                                     (leaf-with "c"))
                               '(1 1 1))))
     (setf (c:world-root world) (c:make-stack (list outer) 0))
-    (setf (c:world-cursor world) '(0 1))
+    (setf (c:world-cursor world) (list 0 1))
     (let ((r:*world* world) (p:*policy* (policy)) (p:*seat* nil))
-      (r:resize :left 1/10)
+      (r:resize-pane :left 1/10)
       (is (equal '(7/10 13/10 1) (c:weights outer))
           "only the previous sibling gave weight, and to the focused child"))))
 
@@ -703,13 +707,13 @@ are adjacent, not which way the weight moves."
                               '(1 1))))
     (setf (c:world-root world) (c:make-stack (list outer) 0))
     (let ((r:*world* world) (p:*policy* (policy)) (p:*seat* nil))
-      (setf (c:world-cursor world) '(0 0))
-      (r:resize :down 1/10)
+      (setf (c:world-cursor world) (list 0 0))
+      (r:resize-pane :down 1/10)
       (is (equal '(6/5 4/5) (c:weights outer))
           "the top pane grows down into the bottom pane")
-      (setf (c:weights outer) '(1 1)
-            (c:world-cursor world) '(0 1))
-      (r:resize :up 1/10)
+      (setf (c:weights outer) (list 1 1)
+            (c:world-cursor world) (list 0 1))
+      (r:resize-pane :up 1/10)
       (is (equal '(4/5 6/5) (c:weights outer))
           "the bottom pane grows up into the top pane"))))
 

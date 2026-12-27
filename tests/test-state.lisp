@@ -525,9 +525,13 @@ entry — leaving the float unanchored and abandoning every anchor after it."
              (again-root (win "rootpip"))
              (again-pane (win "panepip"))
              (r::*world* new-world)
-             (r:*server* (state-server-holding (list again-root again-pane))))
+             (r:*server* nil))
+        ;; The identifiers before the server: STATE-SERVER-HOLDING keys its
+        ;; window table on them, and built first both windows still had NIL,
+        ;; so the table collapsed to one entry and the other float was lost.
         (setf (c:window-identifier again-root) "rootpip"
-              (c:window-identifier again-pane) "panepip")
+              (c:window-identifier again-pane) "panepip"
+              r:*server* (state-server-holding (list again-root again-pane)))
         (is-true (r:load-state path) "the layout came back")
         (let ((root-float (c:float-of-window new-world again-root))
               (pane-float (c:float-of-window new-world again-pane))

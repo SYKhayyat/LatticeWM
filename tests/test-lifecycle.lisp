@@ -339,7 +339,10 @@ method."))
       (let ((w (win "foot")))
         (setf (c:window-title w) "user@host: LatticeWM — terminal")
         (p:on-window-open pol world w)
-        (is (equal '(:stack 0 (:leaf nil) (:leaf "foot"))
+        ;; The stack's selection is 1, not 0: the new window takes the cursor
+        ;; onto the workspace the rule sent it to, and the selection follows
+        ;; the cursor (#214).
+        (is (equal '(:stack 1 (:leaf nil) (:leaf "foot"))
                    (shape (c:world-root world)))
             "the terminal landed in workspace two")))))
 
@@ -388,7 +391,8 @@ method."))
            '(((:app-id "firefox") :float t)
              ((:app-id-glob "^firefox-") :priority 10 :workspace 2))))
       (p:on-window-open pol world (win "firefox-beta"))
-      (is (equal '(:stack 0 (:leaf nil) (:leaf "firefox-beta"))
+      ;; Selection 1: the cursor followed the window into workspace two (#214).
+      (is (equal '(:stack 1 (:leaf nil) (:leaf "firefox-beta"))
                  (shape (c:world-root world)))
           "the later, higher-priority glob rule placed it, not the float rule"))))
 

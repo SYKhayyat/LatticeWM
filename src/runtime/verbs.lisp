@@ -665,8 +665,7 @@ the command people reach for after ten minutes of resizing."
       ;; it — and the nearest enclosing split is then an ancestor above it.
       (loop for depth from (length path) downto 1
             for parent = (c:resolve-path root (subseq path 0 (1- depth)))
-            when parent
-              thereis (p:equalize-container policy parent)))))
+            thereis (and parent (p:equalize-container policy parent))))))
 
 (defcommand equalize-all ()
   "Give every pane in the whole workspace an equal share."
