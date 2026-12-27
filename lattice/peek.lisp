@@ -194,18 +194,22 @@ preview is loaded after this file."
   (preview-end))
 
 (defmethod p:watched-modifiers ((policy lattice-mixin))
-  "Super: the modifier the default bindings use, and hold-to-peek holds."
+  "The configured *MODIFIER*: the modifier the default bindings use, and the
+one hold-to-peek holds."
   (declare (ignore policy))
-  (p:modifier-mask '(:super)))
+  (p:modifier-mask (list p:*modifier*)))
 
 (defmethod p:modifiers-changed ((policy lattice-mixin) world old new)
-  "Hold Super to peek; a key pressed while Super is down dismisses it first.
+  "Hold the configured modifier to peek; a key pressed while it is down
+dismisses the glance first.
 
 OLD and NEW carry the complete modifier state, so the test is membership:
-another modifier changing while Super stays held must not disturb the glance."
+another modifier changing while the configured one stays held must not
+disturb the glance."
   (declare (ignore policy world))
-  (let ((was (and (member :mod4 old) t))
-        (now (and (member :mod4 new) t)))
+  (let* ((modifier (first (p:modifier-mask (list p:*modifier*))))
+         (was (and (member modifier old) t))
+         (now (and (member modifier new) t)))
     (cond ((and (not was) now) (hold-view-begin))
           ((and was (not now)) (hold-view-end))
           (t nil))))

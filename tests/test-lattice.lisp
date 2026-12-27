@@ -3053,6 +3053,21 @@ when the manage sequence runs."
       (r::process-modifier-changes)
       (is-false (l:peek-active-p) "and the release"))))
 
+(test a-held-remapped-modifier-peeks-and-super-is-left-alone
+  "#279: the hold follows the configured *MODIFIER* rather than a hard-coded
+Super, so remapping *MODIFIER* moves the gesture with the rest of the keymap."
+  (with-lattice-world ((l:*peek* nil) (p:*modifier* :alt))
+    (let ((grid (l:current-grid)))
+      (setf (c:child-at grid (l:cell 3 0)) (leaf "far"))
+      (is (equal '(:mod1) (p:watched-modifiers p:*policy*))
+          "the lattice watches the configured modifier, Alt, in canonical form")
+      (p:modifiers-changed p:*policy* r:*world* '() '(:mod4))
+      (is-false (l:peek-active-p) "holding Super no longer opens the peek")
+      (p:modifiers-changed p:*policy* r:*world* '() '(:mod1))
+      (is-true (l:peek-active-p) "holding Alt opens it")
+      (p:modifiers-changed p:*policy* r:*world* '(:mod1) '())
+      (is-false (l:peek-active-p) "releasing Alt closes it"))))
+
 (test the-design-record-no-longer-says-hold-to-peek-was-never-built
   "#278: DESIGN.org said hold-to-peek was never built after the same merge
 shipped it; the note now records that it was built and points at the code."
