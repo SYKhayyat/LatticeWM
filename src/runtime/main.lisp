@@ -631,7 +631,6 @@ failure during startup — obeys it too, wherever the failure happens."
   ;; command-line flag still wins, because it arrives as a real value.
   (start-swank (if (eq swank-port :default) *swank-port* swank-port))
   (unless (eq ipc :default) (setf *ipc-socket* ipc))
-  (start-ipc-server)
   (let ((display (handler-case (connect-to-compositor)
                    (cannot-start (condition)
                      (report-cannot-start condition)
@@ -651,6 +650,11 @@ failure during startup — obeys it too, wherever the failure happens."
                ;; for a session that cannot manage anything.
                (unless (server-running *server*)
                  (return-from start nil))
+               ;; #293: the control socket is opened only once the compositor
+               ;; has accepted this client as its window manager.  A second
+               ;; instance refused here therefore never touches the running
+               ;; session's socket, not even on its cleanup path.
+               (start-ipc-server)
                (apply-cursor-theme)
                ;; HERE, AND NOT BEFORE THE CONNECT.  A startup hook exists to
                ;; do something with the session, and above the LET there is no
