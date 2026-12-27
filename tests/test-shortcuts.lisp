@@ -313,3 +313,63 @@ the ones it creates."
                               (p:key-to-string (car entry)))))))
           (dolist (pair saved)
             (setf (symbol-function (car pair)) (cdr pair))))))))
+
+(test a-second-seat-gets-its-own-armed-capture-bindings
+  "Issue #307: a prompt or submap must read keys from every seat, so arm-capture
+has to create and enable capture bindings on each seat and ask each seat's
+bindings object for the eaten key."
+  (let* ((server (make-instance 'r::server :display nil))
+         (first (make-instance 'r::seat :proxy :proxy-1))
+         (second (make-instance 'r::seat :proxy :proxy-2))
+         (enabled (make-hash-table :test #'eq))
+         (ensured '())
+         (saved '()))
+    (setf (r::server-seats server) (list first second)
+          (r::server-default-seat server) first
+          (r::seat-bindings-seat first) :bindings-1
+          (r::seat-bindings-seat second) :bindings-2
+          (r::server-bindings server) :fake-bindings)
+    (setf p:*log-level* nil
+          p:*policy* (policy)
+          p:*help-visible* nil
+          r::*prompt* nil
+          p:*pending-keymap* (p:make-keymap :name "chord"))
+    (labels ((stub (name replacement)
+               (push (cons name (symbol-function name)) saved)
+               (setf (symbol-function name) replacement)))
+      (unwind-protect
+           (progn
+             (stub 'w:bindings-get-xkb-binding
+                   (lambda (bindings proxy keysym modifiers)
+                     (declare (ignore bindings))
+                     (make-instance 'fake-xkb-binding
+                                    :data (list proxy keysym modifiers))))
+             (stub 'w:binding-enable
+                   (lambda (binding)
+                     (setf (gethash binding enabled) t)))
+             (stub 'w:binding-disable
+                   (lambda (binding)
+                     (setf (gethash binding enabled) nil)))
+             (stub 'w:bindings-seat-ensure-next-key-eaten
+                   (lambda (bindings-seat)
+                     (push bindings-seat ensured)
+                     nil))
+             (stub 'w:bindings-seat-cancel-ensure-next-key-eaten
+                   (lambda (bindings-seat)
+                     (declare (ignore bindings-seat))
+                     nil))
+             (let ((r:*server* server)
+                   (r:*world* (c:make-world)))
+               (r::arm-capture)
+               (let ((second-bindings (c:prop second :capture-bindings)))
+                 (is-true second-bindings
+                          "the second seat has capture bindings at all")
+                 (is-true (c:prop second :capture-armed)
+                          "and they are armed for the prompt or submap")
+                 (is-true (every (lambda (entry) (gethash (cdr entry) enabled))
+                                 second-bindings)
+                          "and every one of them was enabled"))
+               (is-true (member :bindings-2 ensured :test #'equal)
+                        "the eaten-key request went to the second seat too")))
+        (dolist (pair saved)
+          (setf (symbol-function (car pair)) (cdr pair)))))))

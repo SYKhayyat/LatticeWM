@@ -436,12 +436,17 @@ state — which is the sort of `works on the second try' that costs an afternoon
                              (w:bindings-get-xkb-binding
                               bindings (seat-proxy seat) keysym modifiers))))
               (when binding
-                (push (let ((keysym keysym) (modifiers modifiers))
+                (push (let ((seat seat) (keysym keysym) (modifiers modifiers))
                         (lambda (event &rest arguments)
                           (declare (ignore arguments))
                           (with-abandon
                             (when (eq event :pressed)
-                              (handle-captured-key keysym modifiers)))))
+                              ;; AS THIS SEAT (#307): the key belongs to the
+                              ;; keyboard whose binding fired, so a prompt or
+                              ;; submap reads it and runs on that person's
+                              ;; cursor.
+                              (let ((p:*seat* (seat-key seat)))
+                                (handle-captured-key keysym modifiers))))))
                       (wl:wl-proxy-hooks binding))
                 (push (cons (cons keysym modifiers) binding)
                       (c:prop seat :capture-bindings))
@@ -490,33 +495,37 @@ state — which is the sort of `works on the second try' that costs an afternoon
 
 Manage sequence only: enable and disable are window-management state.  Diffed,
 because this runs on every manage sequence and there are ninety-eight of them."
-  (let* ((seat (primary-seat))
-         (bindings-seat (and seat (seat-bindings-seat seat))))
-    (when bindings-seat
-      ;; #303: THE EATEN-KEY REQUEST MUST NOT OUTLIVE THE SUBMAP.  Asking
-      ;; river to deliver the next unbound key is a standing request until
-      ;; either a key arrives or it is cancelled; a chord whose pending
-      ;; keymap went away with no key pressed (jump-label expiry, a second
-      ;; press of the command) would otherwise leave that request armed and
-      ;; eat the next ordinary keystroke.  Remember that we asked, and
-      ;; cancel it on the first manage sequence with nothing pending.
-      (if *pending-keymap*
-          (progn
-            (best-effort "ensure_next_key_eaten"
-              (w:bindings-seat-ensure-next-key-eaten bindings-seat))
-            (setf (c:prop seat :ensure-next-key-eaten) t))
-          (when (c:prop seat :ensure-next-key-eaten)
-            (best-effort "cancel_ensure_next_key_eaten"
-              (w:bindings-seat-cancel-ensure-next-key-eaten bindings-seat))
-            (setf (c:prop seat :ensure-next-key-eaten) nil)))
-      (let ((wanted (capture-armed-now-p)))
-        (ensure-capture-bindings seat)
-        (unless (eq wanted (c:prop seat :capture-armed))
-          (setf (c:prop seat :capture-armed) wanted)
-          (loop for (nil . binding) in (c:prop seat :capture-bindings)
-                do (best-effort "capture binding"
-                     (if wanted (w:binding-enable binding)
-                         (w:binding-disable binding)))))))))
+  ;; #307: EVERY SEAT READS, NOT ONLY THE DEFAULT ONE.  A prompt, a submap
+  ;; or an empty pane belongs to the window manager as a whole, so a second
+  ;; keyboard must have its own capture bindings armed and must send
+  ;; ensure_next_key_eaten on its own bindings seat.
+  (dolist (seat (server-seats *server*))
+    (let ((bindings-seat (seat-bindings-seat seat)))
+      (when bindings-seat
+        ;; #303: THE EATEN-KEY REQUEST MUST NOT OUTLIVE THE SUBMAP.  Asking
+        ;; river to deliver the next unbound key is a standing request until
+        ;; either a key arrives or it is cancelled; a chord whose pending
+        ;; keymap went away with no key pressed (jump-label expiry, a second
+        ;; press of the command) would otherwise leave that request armed and
+        ;; eat the next ordinary keystroke.  Remember that we asked, and
+        ;; cancel it on the first manage sequence with nothing pending.
+        (if *pending-keymap*
+            (progn
+              (best-effort "ensure_next_key_eaten"
+                (w:bindings-seat-ensure-next-key-eaten bindings-seat))
+              (setf (c:prop seat :ensure-next-key-eaten) t))
+            (when (c:prop seat :ensure-next-key-eaten)
+              (best-effort "cancel_ensure_next_key_eaten"
+                (w:bindings-seat-cancel-ensure-next-key-eaten bindings-seat))
+              (setf (c:prop seat :ensure-next-key-eaten) nil)))
+        (let ((wanted (capture-armed-now-p)))
+          (ensure-capture-bindings seat)
+          (unless (eq wanted (c:prop seat :capture-armed))
+            (setf (c:prop seat :capture-armed) wanted)
+            (loop for (nil . binding) in (c:prop seat :capture-bindings)
+                  do (best-effort "capture binding"
+                       (if wanted (w:binding-enable binding)
+                           (w:binding-disable binding))))))))))
 
 (defun spawn-for-empty-pane (character)
   "Run the command CHARACTER names, if the cursor is still on an empty pane.
