@@ -103,6 +103,15 @@ because a half-entered chord that silently ran a global binding is the single
 most confusing thing a keymap can do."
   (when (and (p:keys-suspended-p) (not (equal key (p:way-back-key))))
     (return-from handle-key nil))
+  ;; THE WAY BACK IS THE COMMAND IT SAYS IT IS.  While suspended river sends
+  ;; us this one key (BINDABLE-KEYS registers it with the target
+  ;; "resume-keys"), but the shipped keymap does not bind it and HANDLE-KEY
+  ;; only consulted the keymap -- so the advertised chord did nothing.  Run
+  ;; the target directly rather than relying on a keymap binding a real
+  ;; session only installed by the test fixture.
+  (when (p:keys-suspended-p)
+    (reporting-sequence-violations (p:run-command "resume-keys"))
+    (return-from handle-key t))
   (let ((policy (p:current-policy))
         ;; #160: the chord, for the command log.  Inside a submap the second
         ;; key alone says nothing, so it is logged after the submap's name.

@@ -373,3 +373,22 @@ bindings object for the eaten key."
                         "the eaten-key request went to the second seat too")))
         (dolist (pair saved)
           (setf (symbol-function (car pair)) (cdr pair)))))))
+
+(test the-advertised-way-back-resumes-with-the-shipped-keymap
+  "Issue #309: suspend-keys says Super+Escape resumes the keys, but the shipped
+keymap binds no such chord; pressing the way-back key while suspended must run
+resume-keys itself rather than look for a binding that is not there."
+  (with-the-keys-restored
+    (let ((p:*keymap* (p:make-keymap))
+          (p:*pending-keymap* nil)
+          (p:*help-visible* nil)
+          (r::*prompt* nil)
+          (p:*echo-message* nil))
+      (p:install-default-keymap p:*keymap*)
+      (is (null (p:lookup-key p:*keymap* (p:way-back-key)))
+          "the shipped map has no binding for the way-back chord")
+      (p:give-keys-away)
+      (is-true (r::handle-key (p:way-back-key))
+               "pressing the advertised chord is handled")
+      (is-false (p:keys-suspended-p)
+                "and it takes the keyboard back"))))
