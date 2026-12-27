@@ -1326,6 +1326,210 @@ region selection yet."
       t)))
 
 ;;; ==================================================================
+;;; COMPACT — DESIGN D13's explicit closing of gaps
+;;; ==================================================================
+;;
+;; D13 says closing a window leaves a hole and nothing shifts on its own; the
+;; gaps are closed only when asked.  COMPACT is that ask.  It moves cells (not
+;; windows: every subtree travels whole) toward an edge, preserving their order
+;; within each row or column, and a movement is an ordinary coordinate change.
+
+(r:define-argument-type :compact-direction "direction: "
+  :documentation "left, right, up, down, or a diagonal corner such as up-left."
+  :candidates '("left" "right" "up" "down"
+                "up-left" "up-right" "down-left" "down-right")
+  :parse (lambda (text)
+           (let ((keyword (intern (string-upcase (string-trim " " text)) :keyword)))
+             (unless (member keyword '(:left :right :up :down
+                                       :up-left :up-right :down-left :down-right))
+               (error "~a is not a compact direction" text))
+             keyword)))
+
+(r:define-argument-type :compact-scope "scope: "
+  :documentation "plane, row, column or region."
+  :candidates '("plane" "row" "column" "region")
+  :parse (lambda (text)
+           (let ((keyword (intern (string-upcase (string-trim " " text)) :keyword)))
+             (unless (member keyword '(:plane :row :column :region))
+               (error "~a is not a compact scope" text))
+             keyword)))
+
+(defun compact-addresses (grid scope here bounds)
+  "The cells of GRID that SCOPE puts inside this compact."
+  (let ((all (loop for address being the hash-keys of (grid-cells grid)
+                   collect address)))
+    (case scope
+      (:plane all)
+      (:row (remove-if-not (lambda (address)
+                             (= (cell-y address) (cell-y here)))
+                           all))
+      (:column (remove-if-not (lambda (address)
+                                (= (cell-x address) (cell-x here)))
+                              all))
+      (:region (remove-if-not (lambda (address)
+                                (cell-in-bounds-p address bounds))
+                              all))
+      (t all))))
+
+(defun pack-pairs (entries horizontal direction moves)
+  "Add to MOVES the packing of ENTRIES along one line each.
+
+ENTRIES are (CURRENT . ORIGINAL) pairs; a two-pass diagonal compact needs the
+original address to update even after the first pass has moved the cell."
+  (let ((buckets (make-hash-table)))
+    (dolist (entry entries)
+      (push entry (gethash (if horizontal
+                               (cell-y (car entry))
+                               (cell-x (car entry)))
+                           buckets)))
+    (maphash (lambda (ignored bucket)
+               (declare (ignore ignored))
+               (let* ((sorted (sort (copy-list bucket) #'<
+                                    :key (lambda (entry)
+                                           (if horizontal
+                                               (cell-x (car entry))
+                                               (cell-y (car entry))))))
+                      (n (length sorted))
+                      (first (car (first sorted)))
+                      (last (car (car (last sorted))))
+                      (low (if horizontal (cell-x first) (cell-y first)))
+                      (high (if horizontal (cell-x last) (cell-y last)))
+                      (toward-low (member direction '(:left :down)))
+                      (start (if toward-low low (- high (1- n)))))
+                 (loop for entry in sorted
+                       for i from 0
+                       for to = (if horizontal
+                                    (cell (+ start i) (cell-y (car entry)))
+                                    (cell (cell-x (car entry)) (+ start i)))
+                       do (unless (cell-equal to (car entry))
+                            (setf (gethash (cdr entry) moves) to)))))
+             buckets)
+    moves))
+
+(defun compact-moves (grid direction scope here bounds)
+  "The moves COMPACT would make, as a GETHASH-able address -> address map."
+  (let ((moves (make-hash-table :test #'equal))
+        (addresses (compact-addresses grid scope here bounds)))
+    (flet ((pack (entries horizontal dir)
+             (pack-pairs entries horizontal dir moves)))
+      (case direction
+        ((:left :right)
+         (pack (mapcar (lambda (address) (cons address address)) addresses)
+               t direction))
+        ((:up :down)
+         (pack (mapcar (lambda (address) (cons address address)) addresses)
+               nil direction))
+        (t
+         ;; A diagonal is the horizontal pack then the vertical one, which is
+         ;; what closes gaps toward a corner while keeping order in each line.
+         (let ((horizontal (if (member direction '(:up-left :down-left))
+                               :left :right))
+               (vertical (if (member direction '(:up-left :up-right))
+                             :up :down)))
+           (pack (mapcar (lambda (address) (cons address address)) addresses)
+                 t horizontal)
+           (pack (mapcar (lambda (address)
+                           (cons (gethash address moves address) address))
+                         addresses)
+                 nil vertical)))))
+    moves))
+
+(defun moves-problem (grid moves)
+  "An address MOVES would collide at, or NIL when the move is safe."
+  (let ((seen (make-hash-table :test #'equal)))
+    (maphash (lambda (from to)
+               (declare (ignore from))
+               (cond
+                 ((gethash to seen) (return-from moves-problem to))
+                 ((and (gethash to (grid-cells grid))
+                       (not (nth-value 1 (gethash to moves))))
+                  (return-from moves-problem to))))
+             moves)
+    nil))
+
+(defun apply-cell-moves (grid moves)
+  "Move every cell of GRID whose address is a key in MOVES to its value.
+
+A cell's scale and name travel with it, and the movement is the ordinary
+set-grid-cell write, so the epoch and the derived order are invalidated."
+  (let ((old-cells '()) (new-cells '())
+        (old-scales '()) (new-scales '())
+        (names (make-hash-table :test #'equal))
+        (destination (lambda (address) (gethash address moves address))))
+    (maphash (lambda (address node)
+               (push address old-cells)
+               (push (cons (funcall destination address) node) new-cells))
+             (grid-cells grid))
+    (maphash (lambda (address scale)
+               (push address old-scales)
+               (push (cons (funcall destination address) scale) new-scales))
+             (grid-cell-scales grid))
+    (maphash (lambda (name address)
+               (setf (gethash name names) (funcall destination address)))
+             (grid-names grid))
+    (dolist (address old-cells) (forget-grid-cell grid address))
+    (dolist (entry new-cells) (set-grid-cell grid (car entry) (cdr entry)))
+    (clrhash (grid-cell-scales grid))
+    (dolist (entry new-scales)
+      (setf (gethash (car entry) (grid-cell-scales grid)) (cdr entry)))
+    (clrhash (grid-names grid))
+    (maphash (lambda (name address)
+               (setf (gethash name (grid-names grid)) address))
+             names)
+    grid))
+
+(r:defcommand compact (direction &optional (scope :plane) x0 y0 x1 y1)
+  "Close the gaps between cells, toward an edge and within a scope.
+
+DESIGN D13's explicit command: closing a window leaves a hole and nothing
+moves on its own, so this is how gaps are deliberately closed up.  DIRECTION
+is one of left, right, up, down, or a diagonal corner (up-left, up-right,
+down-left, down-right) — a diagonal compacts toward that corner by packing
+each row and then each column.  SCOPE is :plane (the default, every cell),
+:row (the cursor's row), :column (the cursor's column), or :region (the
+rectangle X0 Y0 X1 Y1, or the plane's bounding box when they are omitted).
+Within a line the cells keep their relative order — the leftmost stays
+leftmost — and only the gaps between them close.  No window is closed or lost:
+the whole subtree moves with its cell, and the cursor follows the pane it was
+standing on."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :compact-direction :compact-scope :number :number :number :number)
+  (with-grid (grid)
+    (let* ((here (current-cell))
+           (bounds (if (and x0 y0 x1 y1)
+                       (region-bounds x0 y0 x1 y1)
+                       (plane-bounds grid)))
+           (diagonal (member direction '(:up-left :up-right :down-left :down-right))))
+      (cond
+        ((and (member scope '(:row :column)) (null here))
+         (r:notify "the cursor is not in a cell"))
+        ((and diagonal (member scope '(:row :column)))
+         (r:notify "a diagonal compact needs :plane or :region"))
+        ((and (eq scope :row) (member direction '(:up :down)))
+         (r:notify "a row compacts left or right"))
+        ((and (eq scope :column) (member direction '(:left :right)))
+         (r:notify "a column compacts up or down"))
+        (t
+         (let ((standing (c:resolve-path (c:world-root r:*world*)
+                                         (c:world-cursor r:*world*)))
+               (moves (compact-moves grid direction scope here bounds)))
+           (cond
+             ((zerop (hash-table-count moves))
+              (r:notify "there is nothing to compact"))
+             (t
+              (let ((problem (moves-problem grid moves)))
+                (cond
+                  (problem
+                   (r:notify "cannot compact: ~a is in the way"
+                             (cell-string problem)))
+                  (t
+                   (apply-cell-moves grid moves)
+                   (after-transform standing)
+                   (r:notify "compacted ~d cell~:p ~a"
+                             (hash-table-count moves) direction)
+                   (hash-table-count moves))))))))))))
+
+;;; ==================================================================
 ;;; SPREADSHEET GEOMETRY — D8 and D12
 ;;; ==================================================================
 
