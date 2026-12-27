@@ -346,6 +346,36 @@ method."))
                    (shape (c:world-root world)))
             "the terminal landed in workspace two")))))
 
+(test a-float-rule-with-minimize-opens-hidden-on-the-scratchpad
+  "#301: ON-WINDOW-OPEN returned NIL for a floating window before consulting
+:minimize, so a dialog or :float t rule paired with :minimize appeared on
+screen (and usually took the keyboard) instead of going to the scratchpad."
+  (let* ((world (fresh-world))
+         (pol (policy))
+         (server (make-instance 'r::server))
+         (window (win "popup"))
+         (r:*world* world)
+         (r:*server* server)
+         (p:*policy* pol)
+         (p:*seat* nil)
+         (p:*focus-new-windows* t)
+         (p:*window-rules* '(((:app-id "popup") :float t :minimize t)))
+         (p:*echo-message* nil)
+         (p:*log-level* nil)
+         (r::*unplaced* (list window))
+         (r::*placement-attempts* (make-hash-table :test #'eq)))
+    (r::place-unplaced-windows)
+    (is-true (c:window-floating-p window) "the rule floated it")
+    (is-true (c:window-minimized-p window)
+             "and the :minimize override still applied")
+    (is (member window (c:world-scratchpad world)) "it is on the scratchpad")
+    (is-true (c:float-of-window world window)
+             "with a float record, so restoring it can bring it back")
+    (is (null (c:world-focused-float world nil))
+        "and it did not take the keyboard")
+    (is (null (c:leaf-holding (c:world-root world) window))
+        "it is not in the tiling tree")))
+
 (test parent-app-id-rule-floats-dialogs-of-an-app
   (let* ((world (fresh-world)) (pol (policy))
          (parent (win "gimp"))

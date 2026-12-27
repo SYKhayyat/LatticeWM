@@ -449,13 +449,22 @@ Every documented rule key is honoured here, which took three of them from
     ;; rectangle -- and the float slot would otherwise be handed out by
     ;; FLOAT-WINDOW-NOW on its own judgement.  One decision, one place; the
     ;; runtime reads this prop rather than repeating the question.
-    (let ((take-focus (if (member :focus rule)
-                          (and (getf rule :focus) t)
-                          (and *focus-new-windows*
-                               (may-take-focus-p policy world window)))))
+    ;; A WINDOW RULED TO MINIMIZE OPENS PUT AWAY, FLOATING OR NOT (#301).  The
+    ;; floating branch used to return before the :minimize override below, and
+    ;; the runtime's FLOAT-WINDOW-NOW then focused it because FOCUS-ON-OPEN was
+    ;; still true.  The rule says scratchpad, so it takes neither the cursor nor
+    ;; the keyboard.
+    (let ((take-focus (and (not (getf rule :minimize))
+                           (if (member :focus rule)
+                               (and (getf rule :focus) t)
+                               (and *focus-new-windows*
+                                    (may-take-focus-p policy world window))))))
       (setf (c:prop window :focus-on-open) take-focus))
     (cond
-      ((c:window-floating-p window) nil)
+      ((c:window-floating-p window)
+       (when (getf rule :minimize)
+         (on-minimize policy world window))
+       nil)
       (t
        (multiple-value-bind (path disposition) (spawn-target policy world window)
          ;; :WORKSPACE names a workspace by the number written on the key that
