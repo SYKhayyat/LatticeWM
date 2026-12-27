@@ -628,6 +628,34 @@ the screen it is pinned to, because you asked for the workspace.  A pin to a
 screen that is not plugged in is not a pin: the workspace behaves as if unpinned,
 which is #8's answer for an output that went away.")
 
+(defun shift-workspace-references (index)
+  "Shift every output and pin after a workspace is inserted at INDEX.
+
+An output's :WORKSPACE PROP and a *WORKSPACE-PINS* key are both raw
+positions in the workspace stack.  Inserting a workspace in the middle of the
+stack renumbers every child at or after INDEX, so leaving those positions
+alone makes them name a different workspace: the other screen silently jumps
+to the new empty workspace (or swaps with it in SHOW-WORKSPACE-ON) and a pin
+points at the wrong workspace.  Keep them naming the same nodes they did."
+  (dolist (output (all-outputs))
+    (let ((showing (c:prop output :workspace)))
+      (when (and (integerp showing) (>= showing index))
+        (setf (c:prop output :workspace) (1+ showing)))))
+  ;; Pins are keyed by 1-based workspace number, so the 0-based INDEX is
+  ;; number (1+ index): entries at or past it move up by one.
+  (let ((number (1+ index)))
+    (when (some (lambda (entry)
+                  (and (integerp (car entry)) (>= (car entry) number)))
+                *workspace-pins*)
+      (setf *workspace-pins*
+            (sort (mapcar (lambda (entry)
+                            (if (and (integerp (car entry))
+                                     (>= (car entry) number))
+                                (cons (1+ (car entry)) (cdr entry))
+                                entry))
+                          *workspace-pins*)
+                  #'< :key #'car)))))
+
 (defun pinned-output-name (index)
   "The output NAME the workspace at internal INDEX is pinned to, or NIL.
 

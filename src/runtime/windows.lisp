@@ -14,6 +14,10 @@
 
 (in-package #:latticewm/runtime)
 
+;; Defined in runtime/outputs.lisp, which loads after this file; a restore
+;; shows a restored window's workspace there.
+(declaim (ftype (function (t t) t) show-workspace-on))
+
 ;;; *UNPLACED* is declared in runtime/server.lisp, with the rest of the state
 ;;; that loads before the things that consult it.
 
@@ -588,10 +592,25 @@ placed and there is nothing to bring back."
      (request-manage)
      window)
     (t
-     (guarded "on-restore" (p:on-restore (p:current-policy) *world* window))
-     (mark-dirty)
-     (request-manage)
-     window)))
+     (let ((output (current-output)))
+       (guarded "on-restore" (p:on-restore (p:current-policy) *world* window))
+       ;; A RESTORE CAN LAND ON ANOTHER WORKSPACE.  ON-RESTORE puts the window
+       ;; back in its remembered home slot and jumps the cursor there, but a
+       ;; cursor move does not switch the screen: the output stayed on the
+       ;; workspace you were looking at while the window (and the keyboard
+       ;; focus with it) was on a workspace no output displayed.  Show the
+       ;; restored window's workspace through the one writer of :WORKSPACE, so
+       ;; a two-monitor trade and a pin still work.
+       (let* ((root (c:world-root *world*))
+              (leaf (c:leaf-holding root window))
+              (path (and leaf (c:node-path-to root leaf))))
+         (when (and path (integerp (first path)))
+           (let ((stack (c:world-workspaces *world*)))
+             (when stack (setf (c:container-selection stack) (first path))))
+           (show-workspace-on output (first path))))
+       (mark-dirty)
+       (request-manage)
+       window))))
 
 ;;; ------------------------------------------------------------ keyboard focus
 

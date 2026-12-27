@@ -306,3 +306,73 @@ down."
       (is (equal '(:stack 0 (:h (:leaf "a") (:h (:leaf "b") (:leaf "c"))))
                  (shape (c:world-root world)))
           "the nested tab stack became a horizontal split of its tabs"))))
+
+;;; ------------------------------------------- sending a workspace's only pane
+
+(test sending-a-sole-pane-leaves-its-workspace-standing
+  "A workspace holding one leaf has no path inside it to move: that leaf is the
+workspace node itself, and TREE-MOVE would delete the workspace from the stack.
+It used to be swallowed silently instead.  The window must arrive on the target
+workspace while the source survives in place as an empty pane (D19)."
+  (let* ((window (win "a"))
+         (world (c:make-world
+                 :root (c:make-stack (list (c:make-leaf window)
+                                           (c:make-leaf))
+                                     0)))
+         (output (make-instance 'c:output :name "DP-1"
+                                :rect (c:make-rect 0 0 1000 800)))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*echo-message* nil)
+         (p:*workspace-nav* :wrap))
+    (setf (c:world-outputs world) (list output)
+          (c:prop output :workspace) 0
+          (c:world-cursor world) '(0))
+    (is (not (null (r:send-to-workspace 2)))
+        "the send did something rather than silently returning NIL")
+    (is (= 2 (stack-count)) "the source workspace was not deleted from the stack")
+    (is (null (c:leaf-window (c:child-at (c:world-workspaces world) 0)))
+        "and it stands empty in place at its index")
+    (is (equal '("a") (windows-in 1))
+        "with the window arrived on the target workspace")))
+
+(test sending-a-sole-pane-with-follow-shows-the-target
+  (let* ((window (win "a"))
+         (world (c:make-world
+                 :root (c:make-stack (list (c:make-leaf window)
+                                           (c:make-leaf))
+                                     0)))
+         (output (make-instance 'c:output :name "DP-1"
+                                :rect (c:make-rect 0 0 1000 800)))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*echo-message* nil)
+         (p:*workspace-nav* :wrap))
+    (setf (c:world-outputs world) (list output)
+          (c:prop output :workspace) 0
+          (c:world-cursor world) '(0))
+    (r:send-to-workspace 2 :follow t)
+    (is (= 1 (c:prop output :workspace))
+        "the screen follows the sent window to the target workspace")
+    (is (eq window (r:current-window))
+        "and the cursor stands on it there")))
+
+(test batch-sending-a-sole-pane-counts-it
+  (let* ((window (win "a"))
+         (world (c:make-world
+                 :root (c:make-stack (list (c:make-leaf window)
+                                           (c:make-leaf))
+                                     0)))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*echo-message* nil)
+         (r:*selection* '()))
+    (setf (c:world-cursor world) '(0))
+    (is (eq window (r:current-window)))
+    (r:mark-selected window)
+    (is (= 1 (r:batch-send-to-workspace 2))
+        "the marked sole pane was sent, not quietly skipped")
+    (is (equal '("a") (windows-in 1)))))
