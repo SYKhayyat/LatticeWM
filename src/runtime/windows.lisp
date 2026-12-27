@@ -429,11 +429,21 @@ tree when the snapshot was taken, which is not something a restore can improve
 on, so that float keeps whatever anchor it has."
   (let ((tiled (c:node-windows (c:world-root world)))
         (out '()))
+    ;; THE FLAG IS DERIVED FROM THE RESTORED LIST (#300).  Rebuilding
+    ;; WORLD-FLOATS without updating WINDOW-FLOATING-P left an undone float
+    ;; tiled and still reported as floating, and an undone unfloat floating
+    ;; with its flag false.  A window the tree now holds is not floating -- and
+    ;; it may have no record in RECORDS at all, which is exactly the undone
+    ;; float, so the tree is swept as well as the records.
+    (dolist (window tiled)
+      (when (c:window-live-p window)
+        (setf (c:window-floating-p window) nil)))
     (dolist (record records)
       (let ((window (c:float-window record)))
         (when (and window
                    (not (member window tiled))
                    (c:window-live-p window))
+          (setf (c:window-floating-p window) t)
           (let* ((live (c:float-of-window world window))
                  (entry (assoc window anchor-paths))
                  ;; A path of NIL is the root, which is why the entry is a list:

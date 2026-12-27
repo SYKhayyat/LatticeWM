@@ -1825,6 +1825,44 @@ WORLD-WINDOWS deduplicated it into invisibility (#141)."
     (is (= 1 (float-count world)) "redo floats it again")
     (is (not (member b (c:node-windows (c:world-root world)))) "and takes it out of the tree")))
 
+(test undo-of-a-float-keeps-the-floating-flag-in-step
+  "#300: RECONCILE-FLOATS rebuilt WORLD-FLOATS from the snapshot but never
+updated WINDOW-FLOATING-P, so a tiled window kept saying it was floating and
+could be put into the tree twice."
+  (let* ((world (fresh-world))
+         (pol (policy))
+         (r (find-package "LATTICEWM/RUNTIME"))
+         (a (win "a"))
+         (b (win "b")))
+    (setf (symbol-value (find-symbol "*WORLD*" r)) world)
+    (fresh-undo-state world)
+    (p:on-window-open pol world a)
+    (p:on-window-open pol world b)
+    (settle "start")
+    (funcall (find-symbol "FLOAT-AWAY-FROM-TREE" r) pol b)
+    (settle "float")
+    (is (c:window-floating-p b) "b floats before the undo")
+    (funcall (find-symbol "UNDO" r))
+    (settle "undo")
+    (is (member b (c:node-windows (c:world-root world)))
+        "undo puts b back in the tree")
+    (is (not (c:window-floating-p b))
+        "and clears the floating flag with the float record")
+    (is (equal '(:tiled) (c:window-state world b))
+        "so b is honestly reported as tiled, not floating")
+    ;; The other direction: undo an unfloat, which restores a float record.
+    (funcall (find-symbol "REDO" r))
+    (settle "redo")
+    (is (c:window-floating-p b) "redo floats b again")
+    (funcall (find-symbol "UNFLOAT-WINDOW" r) b)
+    (settle "unfloat")
+    (is (not (c:window-floating-p b)) "unfloat tiles b")
+    (funcall (find-symbol "UNDO" r))
+    (settle "undo unfloat")
+    (is (= 1 (float-count world)) "undo puts b back on the float list")
+    (is (c:window-floating-p b)
+        "and restores the floating flag the restored record implies")))
+
 (defun float-rect-values (world window)
   "The rectangle WORLD has WINDOW floating at, as four numbers, or NIL."
   (let ((float (c:float-of-window world window)))
