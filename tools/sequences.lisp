@@ -264,16 +264,17 @@ most of the time, and two of the three bugs live elsewhere."
 (defun reset-session ()
   "Back to one empty workspace with nothing on: what a trial starts from.
 
-Closing the windows the way a person would (a close request each, then waiting
-for the clients to go) rather than killing anything, so a client that ignores
-the request is found here and not later."
+The windows go through CLOSE-ALL-WINDOWS (tools/integration.lisp): a close
+request each, and then, for a client that has not answered it, termination by
+pid.  Waiting for the client to obey was a race against an asynchronous
+program -- river's `close' says the window may ignore the request or answer it
+late -- and on a loaded runner it lost: a foot still there after fifteen
+seconds stopped the whole run with `1 window would not close'."
   (when (wm (lambda () (extension-on-p "lattice")))
     (wm (lambda () (late-call "lattice:disable"))))
   (when (wm (lambda () (extension-on-p "master-stack")))
     (wm (lambda () (late-call "master-stack:disable"))))
-  (wm (lambda () (dolist (window (all-windows)) (close-window-later window))))
-  (unless (poll-until (lambda () (zerop (window-total))) 15)
-    (error "~d window~:p would not close" (window-total)))
+  (close-all-windows)
   (wm (lambda ()
         (let ((root (c:make-stack (list (c:make-leaf)) 0)))
           (setf (c:world-root *world*) root
