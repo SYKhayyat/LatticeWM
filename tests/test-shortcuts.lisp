@@ -18,6 +18,16 @@ later suite's key test a lie."
         (progn (p:take-keys-back) ,@body)
      (p:take-keys-back)))
 
+(defclass fake-xkb-binding ()
+  ((hooks :initform nil :accessor fake-xkb-binding-hooks)
+   (data :initarg :data :reader fake-xkb-binding-data)))
+
+(defmethod wl:wl-proxy-hooks ((binding fake-xkb-binding))
+  (fake-xkb-binding-hooks binding))
+
+(defmethod (setf wl:wl-proxy-hooks) (hooks (binding fake-xkb-binding))
+  (setf (fake-xkb-binding-hooks binding) hooks))
+
 (defmacro with-a-keymap (&body body)
   "Run BODY over a keymap that exists.
 
@@ -178,3 +188,207 @@ of the command's documentation is what the report shows."
           "the first line, not the first paragraph")))
   (is (string= "" (r:shortcut-first-line nil))
       "a command that was never found has no line rather than signalling"))
+
+(test leaving-a-submap-cancels-the-eaten-key-request
+  "Issue #303: an ensure_next_key_eaten request must be cancelled when the
+pending keymap goes away without a key press, or the next ordinary keystroke
+is eaten by the compositor."
+  (let* ((server (make-instance 'r::server :display nil))
+         (seat (make-instance 'r::seat :proxy nil))
+         (ensured 0)
+         (cancelled 0)
+         (saved '()))
+    (setf (r::server-seats server) (list seat)
+          (r::server-default-seat server) seat
+          (r::seat-bindings-seat seat) :fake-bindings-seat
+          (r::server-bindings server) :fake-bindings)
+    (setf p:*log-level* nil
+          p:*policy* (policy)
+          p:*help-visible* nil
+          r::*prompt* nil
+          p:*pending-keymap* (p:make-keymap :name "chord"))
+    (labels ((stub (name replacement)
+               (push (cons name (symbol-function name)) saved)
+               (setf (symbol-function name) replacement)))
+      (unwind-protect
+           (progn
+             (stub 'w:bindings-get-xkb-binding
+                   (lambda (&rest arguments)
+                     (declare (ignore arguments))
+                     nil))
+             (stub 'w:bindings-seat-ensure-next-key-eaten
+                   (lambda (bindings-seat)
+                     (declare (ignore bindings-seat))
+                     (incf ensured)
+                     nil))
+             (stub 'w:bindings-seat-cancel-ensure-next-key-eaten
+                   (lambda (bindings-seat)
+                     (declare (ignore bindings-seat))
+                     (incf cancelled)
+                     nil))
+             (let ((r:*server* server)
+                   (r:*world* (c:make-world)))
+               (r::arm-capture)
+               (is (plusp ensured) "the pending submap asked for its next key")
+               (setf p:*pending-keymap* nil)
+               (r::arm-capture)
+               (is (= 1 cancelled)
+                   "and leaving the submap without a key cancelled the request")
+               (r::arm-capture)
+               (is (= 1 cancelled)
+                   "the cancel is sent once, not on every later sequence")))
+        (dolist (pair saved)
+          (setf (symbol-function (car pair)) (cdr pair)))))))
+
+(test the-help-chord-is-shift-slash-as-river-delivers-it
+  "Issue #304: river delivers Shift+slash as the unshifted keysym `slash' with
+Shift still in the modifier set, so that is the binding the shipped keymap must
+register, not the shifted keysym `question'."
+  (with-a-keymap
+    (let ((p:*pending-keymap* nil)
+          (p:*help-visible* nil)
+          (r::*prompt* nil))
+      (is-true (typep (p:lookup-key p:*keymap* (p:kbd "super+shift+slash"))
+                      'p:keymap)
+               "Shift+Super+slash is the help submap")
+      (is-true (r::handle-key (cons #x2f '(:shift :mod4)))
+               "and pressing it opens the submap")
+      (is-true (typep p:*pending-keymap* 'p:keymap)
+               "the help submap is now pending"))))
+
+(test resuming-keys-re-enables-the-bindings-suspending-disabled
+  "Issue #306: suspend-keys disables the ordinary bindings and enables only
+the way back; resume-keys must enable the surviving objects again, not only
+the ones it creates."
+  (with-the-keys-restored
+    (let* ((server (make-instance 'r::server :display nil))
+           (seat (make-instance 'r::seat :proxy nil))
+           (bindings-table (make-hash-table :test #'equal))
+           (enabled (make-hash-table :test #'eq))
+           (saved '()))
+      (setf (r::server-seats server) (list seat)
+            (r::server-default-seat server) seat
+            (r::server-bindings server) :fake-bindings)
+      (setf p:*log-level* nil
+            p:*policy* (policy)
+            p:*keymap* (p:make-keymap)
+            p:*pending-keymap* nil)
+      (labels ((stub (name replacement)
+                 (push (cons name (symbol-function name)) saved)
+                 (setf (symbol-function name) replacement)))
+        (unwind-protect
+             (progn
+               (stub 'w:bindings-get-xkb-binding
+                     (lambda (bindings proxy keysym modifiers)
+                       (declare (ignore bindings proxy))
+                       (let ((key (cons keysym modifiers)))
+                         (or (gethash key bindings-table)
+                             (setf (gethash key bindings-table)
+                                   (make-instance 'fake-xkb-binding
+                                                  :data (list keysym modifiers)))))))
+               (stub 'w:binding-enable
+                     (lambda (binding)
+                       (setf (gethash binding enabled) t)))
+               (stub 'w:binding-disable
+                     (lambda (binding)
+                       (setf (gethash binding enabled) nil)))
+               (let ((r:*server* server))
+                 (p:install-default-keymap p:*keymap*)
+                 (r::register-bindings seat)
+                 (is (> (hash-table-count bindings-table) 20)
+                     "the shipped map registered its chords")
+                 (p:give-keys-away)
+                 (r::register-bindings seat)
+                 (let ((way-back (gethash (p:way-back-key) bindings-table)))
+                   (is-true way-back)
+                   (is-true (gethash way-back enabled)
+                            "the way back is enabled while suspended"))
+                 (p:take-keys-back)
+                 (r::register-bindings seat)
+                 (dolist (entry (p:bindable-keys))
+                   (let ((binding (gethash (car entry) bindings-table)))
+                     (is-true binding)
+                     (is-true (gethash binding enabled)
+                              "~a is enabled again after resuming"
+                              (p:key-to-string (car entry)))))))
+          (dolist (pair saved)
+            (setf (symbol-function (car pair)) (cdr pair))))))))
+
+(test a-second-seat-gets-its-own-armed-capture-bindings
+  "Issue #307: a prompt or submap must read keys from every seat, so arm-capture
+has to create and enable capture bindings on each seat and ask each seat's
+bindings object for the eaten key."
+  (let* ((server (make-instance 'r::server :display nil))
+         (first (make-instance 'r::seat :proxy :proxy-1))
+         (second (make-instance 'r::seat :proxy :proxy-2))
+         (enabled (make-hash-table :test #'eq))
+         (ensured '())
+         (saved '()))
+    (setf (r::server-seats server) (list first second)
+          (r::server-default-seat server) first
+          (r::seat-bindings-seat first) :bindings-1
+          (r::seat-bindings-seat second) :bindings-2
+          (r::server-bindings server) :fake-bindings)
+    (setf p:*log-level* nil
+          p:*policy* (policy)
+          p:*help-visible* nil
+          r::*prompt* nil
+          p:*pending-keymap* (p:make-keymap :name "chord"))
+    (labels ((stub (name replacement)
+               (push (cons name (symbol-function name)) saved)
+               (setf (symbol-function name) replacement)))
+      (unwind-protect
+           (progn
+             (stub 'w:bindings-get-xkb-binding
+                   (lambda (bindings proxy keysym modifiers)
+                     (declare (ignore bindings))
+                     (make-instance 'fake-xkb-binding
+                                    :data (list proxy keysym modifiers))))
+             (stub 'w:binding-enable
+                   (lambda (binding)
+                     (setf (gethash binding enabled) t)))
+             (stub 'w:binding-disable
+                   (lambda (binding)
+                     (setf (gethash binding enabled) nil)))
+             (stub 'w:bindings-seat-ensure-next-key-eaten
+                   (lambda (bindings-seat)
+                     (push bindings-seat ensured)
+                     nil))
+             (stub 'w:bindings-seat-cancel-ensure-next-key-eaten
+                   (lambda (bindings-seat)
+                     (declare (ignore bindings-seat))
+                     nil))
+             (let ((r:*server* server)
+                   (r:*world* (c:make-world)))
+               (r::arm-capture)
+               (let ((second-bindings (c:prop second :capture-bindings)))
+                 (is-true second-bindings
+                          "the second seat has capture bindings at all")
+                 (is-true (c:prop second :capture-armed)
+                          "and they are armed for the prompt or submap")
+                 (is-true (every (lambda (entry) (gethash (cdr entry) enabled))
+                                 second-bindings)
+                          "and every one of them was enabled"))
+               (is-true (member :bindings-2 ensured :test #'equal)
+                        "the eaten-key request went to the second seat too")))
+        (dolist (pair saved)
+          (setf (symbol-function (car pair)) (cdr pair)))))))
+
+(test the-advertised-way-back-resumes-with-the-shipped-keymap
+  "Issue #309: suspend-keys says Super+Escape resumes the keys, but the shipped
+keymap binds no such chord; pressing the way-back key while suspended must run
+resume-keys itself rather than look for a binding that is not there."
+  (with-the-keys-restored
+    (let ((p:*keymap* (p:make-keymap))
+          (p:*pending-keymap* nil)
+          (p:*help-visible* nil)
+          (r::*prompt* nil)
+          (p:*echo-message* nil))
+      (p:install-default-keymap p:*keymap*)
+      (is (null (p:lookup-key p:*keymap* (p:way-back-key)))
+          "the shipped map has no binding for the way-back chord")
+      (p:give-keys-away)
+      (is-true (r::handle-key (p:way-back-key))
+               "pressing the advertised chord is handled")
+      (is-false (p:keys-suspended-p)
+                "and it takes the keyboard back"))))

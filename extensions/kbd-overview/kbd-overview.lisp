@@ -239,11 +239,12 @@ lifetime.  RET gathers, ESC cancels."
           ;; GO: jump to the window and snap back.
           (r:define-key map letter
                         (lambda () (go-to-window window)))
-          ;; PULL: mark or unmark, staying armed.  A letter that IS its own
-          ;; uppercase -- there are none in a letter layout, but a custom
-          ;; one might -- would collide with its own GO binding.
+          ;; PULL: mark or unmark, staying armed.  River reports the
+          ;; *unshifted* keysym with Shift in the modifier set, so the mark
+          ;; binding is the lowercase keysym plus Shift -- not the uppercase
+          ;; keysym `define-key' would parse "B" into, which never matches.
           (unless (string= letter upper)
-            (r:define-key map upper
+            (r:define-key map (format nil "Shift+~a" letter)
                           (lambda () (toggle-marked window)))))))
     (r:define-key map "Return"
                   (lambda ()

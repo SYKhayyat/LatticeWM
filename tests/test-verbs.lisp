@@ -541,6 +541,31 @@ layer and leaves it, which is why there is no mode to be stuck in."
       (is (null (c:world-focused-float world nil))
           "FOCUS-TILED gives the keyboard back to the cursor"))))
 
+(test focus-float-skips-a-minimized-float
+  "#297: a minimized float is hidden by EMIT-FLOATS, so it must not be a
+FOCUS-FLOAT candidate and WORLD-FOCUS-WINDOW must not let a stale focused-float
+slot give the keyboard to a window nobody can see."
+  (let* ((world (c:make-world))
+         (pol (policy))
+         (hidden (win "hidden"))
+         (visible (win "visible"))
+         (hidden-float (make-instance 'c:floating-window :window hidden
+                                      :rect (c:make-rect 10 10 200 200)))
+         (visible-float (make-instance 'c:floating-window :window visible
+                                       :rect (c:make-rect 30 30 200 200))))
+    (setf (c:window-floating-p hidden) t
+          (c:window-floating-p visible) t
+          (c:world-floats world) (list hidden-float visible-float))
+    (p:on-minimize pol world hidden)
+    (let ((r:*world* world) (p:*policy* pol) (p:*seat* nil))
+      (setf (c:world-focused-float world nil) nil)
+      (is (eq visible-float (r:focus-float))
+          "FOCUS-FLOAT goes to the visible float, not the minimized one")
+      (is (null (r:focus-float)) "and one more press returns focus to the tree")
+      (setf (c:world-focused-float world nil) hidden-float)
+      (is (null (c:world-focus-window world nil))
+          "a minimized float does not win keyboard focus from a stale slot"))))
+
 (test raising-a-float-moves-it-to-the-top-of-the-pile
   "Order in WORLD-FLOATS is stacking order, so `raise' is a list operation and
 nothing more."

@@ -222,19 +222,23 @@ button -- the lattice's map has nothing to drag and everything to click -- and
 P:POINTER-PRESS is how it says so.  Claimed means the drag never starts, which
 is the whole point: a press that both jumped the cursor and began a drag would
 leave the window it grabbed stuck to the pointer."
-  (when (guarded "pointer-press"
-          (p:pointer-press (p:current-policy) *world*
-                           (seat-pointer-x seat) (seat-pointer-y seat) kind))
-    (return-from pointer-binding-pressed :claimed))
-  (let ((window (or (seat-pointer-window seat)
-                    (window-under-pointer seat))))
-    (when window
-      (guarded "pointer focus" (focus-window-from-pointer window))
-      (start-pointer-op seat kind window
-                        :edges (when (eq kind :resize)
-                                 (p:pointer-resize-edges
-                                  (p:current-policy) window
-                                  (seat-pointer-x seat) (seat-pointer-y seat)))))))
+  ;; #308: AS THE SEAT THAT PRESSED.  The policy hook and the focus call both
+  ;; read p:*seat*; without binding it here a chord on a second person's
+  ;; pointer focused the default seat's cursor and float.
+  (let ((p:*seat* (seat-key seat)))
+    (when (guarded "pointer-press"
+            (p:pointer-press (p:current-policy) *world*
+                             (seat-pointer-x seat) (seat-pointer-y seat) kind))
+      (return-from pointer-binding-pressed :claimed))
+    (let ((window (or (seat-pointer-window seat)
+                      (window-under-pointer seat))))
+      (when window
+        (guarded "pointer focus" (focus-window-from-pointer window))
+        (start-pointer-op seat kind window
+                          :edges (when (eq kind :resize)
+                                   (p:pointer-resize-edges
+                                    (p:current-policy) window
+                                    (seat-pointer-x seat) (seat-pointer-y seat))))))))
 
 (defun pointer-binding-released (seat kind)
   "A bound pointer button came up."

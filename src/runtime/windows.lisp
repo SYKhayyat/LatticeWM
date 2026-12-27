@@ -218,11 +218,26 @@ legal."
       ;; (#142).  One window, one place.
       (when (and (c:window-live-p window) (not (window-placed-p window)))
         (declare-window-capabilities policy window)
-        (let ((path (guarded "on-window-open"
-                      (p:on-window-open policy *world* window))))
+        (let* ((output (current-output))
+               (path (guarded "on-window-open"
+                       (p:on-window-open policy *world* window))))
           (when (and (null path) (c:window-floating-p window))
             (float-window-now policy window
                               :focus (and (c:prop window :focus-on-open t) t)))
+          ;; A WINDOW RULE'S :WORKSPACE / :PATH MOVES THE CURSOR TO THE PLACE
+          ;; THE WINDOW LANDED (#302).  ON-WINDOW-OPEN's JUMP-CURSOR changes the
+          ;; stack's selection, not the output's :WORKSPACE, so the rule could
+          ;; give the keyboard to a window on a workspace no screen displayed.
+          ;; Show it through the one writer, exactly as RESTORE-WINDOW does.
+          (when (and path (c:prop window :focus-on-open)
+                     (integerp (first path)))
+            (let* ((index (first path))
+                   (stack (c:world-workspaces *world*))
+                   (switched (and output
+                                  (not (eql (c:prop output :workspace) index)))))
+              (when stack (setf (c:container-selection stack) index))
+              (when output (show-workspace-on output index))
+              (when switched (run-hooks :workspace-changed index))))
           (if (window-placed-p window)
               (progn
                 (remhash window *placement-attempts*)
@@ -249,6 +264,22 @@ legal."
       (setf *unplaced* (nreverse requeued)))
     (when (or pending requeued) (mark-dirty))
     (when requeued (request-manage))))
+
+(defun place-unlisted-window (policy world window)
+  "Give WINDOW a place when a restored layout does not mention it (#299).
+
+RESTORE-SNAPSHOT and LOAD-STATE call P:ON-WINDOW-OPEN for a live window the
+restored layout does not list.  For a window the policy floats that answer is
+NIL, which is only half a placement: the runtime path follows it with
+FLOAT-WINDOW-NOW.  A floating window with no float record is placed nowhere,
+so EMIT-FLOATS never sees it and HIDE-UNPLACED-WINDOWS hides it for ever."
+  (let ((path (guarded "replace unlisted window"
+                (p:on-window-open policy world window))))
+    (when (and (null path) (c:window-floating-p window))
+      (guarded "float unlisted window"
+        (float-window-now policy window
+                          :focus (and (c:prop window :focus-on-open t) t))))
+    path))
 
 (defun declare-window-capabilities (policy window)
   "Tell river which window-menu buttons to draw, and who decorates.
@@ -429,11 +460,21 @@ tree when the snapshot was taken, which is not something a restore can improve
 on, so that float keeps whatever anchor it has."
   (let ((tiled (c:node-windows (c:world-root world)))
         (out '()))
+    ;; THE FLAG IS DERIVED FROM THE RESTORED LIST (#300).  Rebuilding
+    ;; WORLD-FLOATS without updating WINDOW-FLOATING-P left an undone float
+    ;; tiled and still reported as floating, and an undone unfloat floating
+    ;; with its flag false.  A window the tree now holds is not floating -- and
+    ;; it may have no record in RECORDS at all, which is exactly the undone
+    ;; float, so the tree is swept as well as the records.
+    (dolist (window tiled)
+      (when (c:window-live-p window)
+        (setf (c:window-floating-p window) nil)))
     (dolist (record records)
       (let ((window (c:float-window record)))
         (when (and window
                    (not (member window tiled))
                    (c:window-live-p window))
+          (setf (c:window-floating-p window) t)
           (let* ((live (c:float-of-window world window))
                  (entry (assoc window anchor-paths))
                  ;; A path of NIL is the root, which is why the entry is a list:

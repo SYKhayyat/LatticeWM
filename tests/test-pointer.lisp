@@ -376,3 +376,20 @@ would drag with the wrong pointer."
         "an unknown proxy falls back to the primary seat")
     (is (eq one (r::default-seat)) "and the default seat is the recorded one")
     (is (eq one (r::primary-seat)))))
+
+(test a-pointer-binding-on-a-second-seat-focuses-that-seats-float
+  "Issue #308: the pointer-binding handler never bound p:*seat*, so a Super+drag
+on a second seat focused the default seat's cursor and float."
+  (with-a-dragable-float (world window float seat)
+    (let ((second (a-fake-seat)))
+      (push second (r:server-seats r:*server*))
+      (setf (r:seat-pointer-window second) window)
+      (let ((p:*click-to-focus* t)
+            (p:*seat* nil))
+        (r::pointer-binding-pressed second :move)
+        (is (eq float (c:world-focused-float world second))
+            "the second seat's own float was focused")
+        (is (null (c:world-focused-float world))
+            "and the default seat's float was left alone")
+        (is-true (r:seat-pointer-op second)))
+      (r::end-pointer-op second))))

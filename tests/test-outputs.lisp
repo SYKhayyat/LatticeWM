@@ -217,6 +217,34 @@ used to move the cursor without updating the workspace stack's selection."
 
 ;;; --------------------------------- insertion keeps outputs on their workspace
 
+(test unplugging-an-output-releases-a-fullscreen-window-on-it
+  "#298: river treats the window as if exit_fullscreen were requested when the
+output it was fullscreen on goes away.  The model has to agree, or the window
+keeps WINDOW-FULLSCREEN-P true, dimension work skips it for ever, and the
+recorded :FULLSCREEN diff sends no exit request."
+  (with-two-screens
+    (let* ((world r:*world*)
+           (right (second (c:world-outputs world)))
+           (window (win "full"))
+           (server (make-instance 'r::server))
+           (r:*server* server)
+           (p:*log-level* nil)
+           (r::*unannounced-outputs* '())
+           (r::*wm-thread-queue* '()))
+      (setf (gethash window (r::server-windows server)) window
+            (c:window-fullscreen-p window) t
+            (c:window-rect window) (c:make-rect 1200 50 400 300))
+      ;; What a previous manage sequence had recorded while fullscreen.
+      (setf (r::emitted window :fullscreen) t
+            (r::emitted window :dimensions) '(800 600))
+      (r::detach-output right nil)
+      (is (null (c:window-fullscreen-p window))
+          "the model no longer calls the rehomed window fullscreen")
+      (is (eq :none (r::emitted window :fullscreen))
+          "the :FULLSCREEN diff is forgotten so exit_fullscreen can be sent")
+      (is (eq :none (r::emitted window :dimensions))
+          "and stale dimensions are forgotten so new ones are proposed"))))
+
 (test new-workspace-in-the-middle-keeps-outputs-and-pins-on-their-workspace
   "Workspace indices are raw stack positions, and INSERT-CHILD in the middle
 renumbers every later position.  Output :WORKSPACE props and *WORKSPACE-PINS*

@@ -583,6 +583,43 @@ entry — leaving the float unanchored and abandoning every anchor after it."
           (is (eq (c:child-at new-root 0) (c:float-anchor pane-float))
               "and the anchor restoration did not stop at the first entry"))))))
 
+(test an-unlisted-live-float-gets-a-float-record-on-load-state
+  "#299: LOAD-STATE called P:ON-WINDOW-OPEN for a live window the file did not
+list and discarded the NIL a floating window returns, without the
+FLOAT-WINDOW-NOW half the runtime placement path uses.  The window was marked
+floating but had no float record, so nothing ever emitted it."
+  (with-state-file (path)
+    ;; Save a layout with only the tiled window A in it.
+    (let* ((source (fresh-world))
+           (a (win "a")))
+      (setf (c:window-identifier a) "a")
+      (p:on-window-open (policy) source a)
+      (let ((r::*world* source)
+            (r:*server* (state-server-holding (list a))))
+        (r:save-state path)))
+    ;; Now A and an unlisted dialog are live, and the dialog's rule floats it.
+    (let* ((world (fresh-world))
+           (a (win "a"))
+           (dialog (win "dialog"))
+           (output (make-instance 'c:output :name "DP-1"))
+           (p:*policy* (policy))
+           (p:*window-rules* '(((:app-id "dialog") :float t)))
+           (p:*seat* nil)
+           (p:*echo-message* nil)
+           (p:*log-level* nil)
+           (r::*world* world))
+      (setf (c:window-identifier a) "a"
+            (c:window-identifier dialog) "dialog"
+            (c:window-parent-window dialog) a
+            (c:world-outputs world) (list output)
+            (c:prop output :workspace) 0)
+      (let ((r:*server* (state-server-holding (list a dialog))))
+        (is-true (r:load-state path) "the saved layout came back")
+        (is-true (c:float-of-window world dialog)
+                 "the unlisted floating window got a float record")
+        (is-true (c:window-floating-p dialog)
+                 "and stays marked floating")))))
+
 (test a-shared-workspace-is-saved-and-restored
   "#295: the state file recorded only output workspace indices, so two screens
 sharing one plane came back as two strangers on one index and the first

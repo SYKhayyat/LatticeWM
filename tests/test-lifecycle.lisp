@@ -346,6 +346,65 @@ method."))
                    (shape (c:world-root world)))
             "the terminal landed in workspace two")))))
 
+(test a-float-rule-with-minimize-opens-hidden-on-the-scratchpad
+  "#301: ON-WINDOW-OPEN returned NIL for a floating window before consulting
+:minimize, so a dialog or :float t rule paired with :minimize appeared on
+screen (and usually took the keyboard) instead of going to the scratchpad."
+  (let* ((world (fresh-world))
+         (pol (policy))
+         (server (make-instance 'r::server))
+         (window (win "popup"))
+         (r:*world* world)
+         (r:*server* server)
+         (p:*policy* pol)
+         (p:*seat* nil)
+         (p:*focus-new-windows* t)
+         (p:*window-rules* '(((:app-id "popup") :float t :minimize t)))
+         (p:*echo-message* nil)
+         (p:*log-level* nil)
+         (r::*unplaced* (list window))
+         (r::*placement-attempts* (make-hash-table :test #'eq)))
+    (r::place-unplaced-windows)
+    (is-true (c:window-floating-p window) "the rule floated it")
+    (is-true (c:window-minimized-p window)
+             "and the :minimize override still applied")
+    (is (member window (c:world-scratchpad world)) "it is on the scratchpad")
+    (is-true (c:float-of-window world window)
+             "with a float record, so restoring it can bring it back")
+    (is (null (c:world-focused-float world nil))
+        "and it did not take the keyboard")
+    (is (null (c:leaf-holding (c:world-root world) window))
+        "it is not in the tiling tree")))
+
+(test a-rule-workspace-switches-the-screen-with-the-keyboard
+  "#302: ON-WINDOW-OPEN's JUMP-CURSOR moves the cursor to the rule's workspace
+but does not change the output's :WORKSPACE, so the new window and the keyboard
+focus sat on a workspace no screen displayed."
+  (let* ((world (fresh-world))
+         (output (make-instance 'c:output :name "one"
+                                :rect (c:make-rect 0 0 1000 800)))
+         (window (win "firefox"))
+         (r:*world* world)
+         (r:*server* (make-instance 'r::server))
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*focus-new-windows* t)
+         (p:*window-rules* '(((:app-id "firefox") :workspace 2)))
+         (p:*echo-message* nil)
+         (p:*log-level* nil)
+         (r::*unplaced* (list window))
+         (r::*placement-attempts* (make-hash-table :test #'eq)))
+    (setf (c:world-outputs world) (list output)
+          (c:prop output :workspace) 0
+          (c:world-cursor world) '(0 0))
+    (r::place-unplaced-windows)
+    (is (eql 1 (first (c:world-cursor world)))
+        "the cursor followed the rule to workspace two")
+    (is (= 1 (c:prop output :workspace))
+        "and the screen switched with it rather than hiding the focus")
+    (is (eq window (c:world-window-at world (c:world-cursor world)))
+        "so the new window is both visible and focused")))
+
 (test parent-app-id-rule-floats-dialogs-of-an-app
   (let* ((world (fresh-world)) (pol (policy))
          (parent (win "gimp"))
@@ -1824,6 +1883,80 @@ WORLD-WINDOWS deduplicated it into invisibility (#141)."
     (settle "redo")
     (is (= 1 (float-count world)) "redo floats it again")
     (is (not (member b (c:node-windows (c:world-root world)))) "and takes it out of the tree")))
+
+(test undo-of-a-float-keeps-the-floating-flag-in-step
+  "#300: RECONCILE-FLOATS rebuilt WORLD-FLOATS from the snapshot but never
+updated WINDOW-FLOATING-P, so a tiled window kept saying it was floating and
+could be put into the tree twice."
+  (let* ((world (fresh-world))
+         (pol (policy))
+         (r (find-package "LATTICEWM/RUNTIME"))
+         (a (win "a"))
+         (b (win "b")))
+    (setf (symbol-value (find-symbol "*WORLD*" r)) world)
+    (fresh-undo-state world)
+    (p:on-window-open pol world a)
+    (p:on-window-open pol world b)
+    (settle "start")
+    (funcall (find-symbol "FLOAT-AWAY-FROM-TREE" r) pol b)
+    (settle "float")
+    (is (c:window-floating-p b) "b floats before the undo")
+    (funcall (find-symbol "UNDO" r))
+    (settle "undo")
+    (is (member b (c:node-windows (c:world-root world)))
+        "undo puts b back in the tree")
+    (is (not (c:window-floating-p b))
+        "and clears the floating flag with the float record")
+    (is (equal '(:tiled) (c:window-state world b))
+        "so b is honestly reported as tiled, not floating")
+    ;; The other direction: undo an unfloat, which restores a float record.
+    (funcall (find-symbol "REDO" r))
+    (settle "redo")
+    (is (c:window-floating-p b) "redo floats b again")
+    (funcall (find-symbol "UNFLOAT-WINDOW" r) b)
+    (settle "unfloat")
+    (is (not (c:window-floating-p b)) "unfloat tiles b")
+    (funcall (find-symbol "UNDO" r))
+    (settle "undo unfloat")
+    (is (= 1 (float-count world)) "undo puts b back on the float list")
+    (is (c:window-floating-p b)
+        "and restores the floating flag the restored record implies")))
+
+(test undo-refloats-an-unlisted-dialog-instead-of-losing-it
+  "#299: a live floating window the restored snapshot did not list lost its
+float record in RECONCILE-FLOATS and was then skipped by the unlisted-window
+loop because WINDOW-FLOATING-P was still true.  It was alive, in no tree and
+on no float list, so EMIT-FLOATS never emitted it and HIDE-UNPLACED-WINDOWS
+hid it for ever."
+  (let* ((world (fresh-world))
+         (pol (policy))
+         (server (make-instance 'r::server))
+         (a (win "a"))
+         (dialog (win "dialog"))
+         (r:*world* world)
+         (r:*server* server)
+         (p:*policy* pol)
+         (p:*seat* nil)
+         (p:*echo-message* nil)
+         (p:*log-level* nil)
+         (r::*placement-attempts* (make-hash-table :test #'eq)))
+    (fresh-undo-state world)
+    (p:on-window-open pol world a)
+    (settle "start")
+    (setf (c:window-parent-window dialog) a)
+    (is (null (p:on-window-open pol world dialog))
+        "the dialog floats, so the policy answers with no tiled path")
+    (r:float-window-now pol dialog)
+    (setf (gethash a (r::server-windows server)) a
+          (gethash dialog (r::server-windows server)) dialog)
+    (settle "dialog")
+    (funcall (find-symbol "UNDO" (find-package "LATTICEWM/RUNTIME")))
+    (let ((float (c:float-of-window world dialog)))
+      (is-true float "the unlisted dialog got its float record back")
+      (is-true (c:window-floating-p dialog)
+               "with the floating flag the restored record implies")
+      (is (member :floating (c:window-state world dialog))
+          "so WINDOW-STATE reports it as floating, not unplaced"))))
 
 (defun float-rect-values (world window)
   "The rectangle WORLD has WINDOW floating at, as four numbers, or NIL."

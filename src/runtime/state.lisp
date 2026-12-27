@@ -961,10 +961,13 @@ deleted by the program that failed to read it."
                       (c:repair-path root nil)))
             (dolist (window (all-windows))
               (unless (or (member window restored)
-                          (c:window-floating-p window)
+                          ;; A WINDOW WITH A FLOAT RECORD IS ALREADY PLACED; a
+                          ;; floating window the file did not list has none,
+                          ;; and ON-WINDOW-OPEN alone left it hidden (#299).
+                          (and (c:window-floating-p window)
+                               (c:float-of-window *world* window))
                           (c:window-minimized-p window))
-                (guarded "replace unlisted window"
-                  (p:on-window-open (p:current-policy) *world* window)))))
+                (place-unlisted-window (p:current-policy) *world* window))))
           ;; After the tree is installed, because this is what a path is
           ;; resolved against (#151).
           (guarded "restore float anchors"

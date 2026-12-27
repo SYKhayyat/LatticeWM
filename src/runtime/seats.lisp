@@ -266,41 +266,49 @@ window-management state."
     ;; `stop taking it'.  Disabled rather than destroyed, because resuming is
     ;; the same set coming back and a destroyed object cannot be re-enabled.
     (dolist (entry wanted)
-      (let ((key (car entry)))
-        (unless (gethash key (seat-bound-keys seat))
-          (let ((binding (best-effort "get_xkb_binding"
-                           (w:bindings-get-xkb-binding
-                            bindings (seat-proxy seat) (car key) (cdr key)))))
-            (when binding
-              (setf (gethash key (seat-bound-keys seat)) binding)
-              (push (let ((key key))
-                      (progn
-                        (load-time-value
-                         (declare-handled-events "river_xkb_binding_v1"
-                                                 '(:pressed))
-                         t)
-                        (lambda (event &rest arguments)
-                          (declare (ignore arguments))
-                          (with-abandon
-                            (case event
-                              ;; AS THIS SEAT.  Every command a key press
-                              ;; runs is that person's command: it moves their
-                              ;; cursor and focuses their window, which is the
-                              ;; whole of what a second seat is for.
-                              (:pressed (let ((p:*seat* (seat-key seat)))
-                                          (p:note-user-activity)
-                                          (when (handle-key key)
-                                            (after-command))))
-                              (t nil))))))
-                    (wl:wl-proxy-hooks binding))
-              (best-effort "enable binding" (w:binding-enable binding))))))
+      (let* ((key (car entry))
+             (binding (gethash key (seat-bound-keys seat))))
+        (unless binding
+          (setf binding
+                (best-effort "get_xkb_binding"
+                  (w:bindings-get-xkb-binding
+                   bindings (seat-proxy seat) (car key) (cdr key))))
+          (when binding
+            (setf (gethash key (seat-bound-keys seat)) binding)
+            (push (let ((key key))
+                    (progn
+                      (load-time-value
+                       (declare-handled-events "river_xkb_binding_v1"
+                                               '(:pressed))
+                       t)
+                      (lambda (event &rest arguments)
+                        (declare (ignore arguments))
+                        (with-abandon
+                          (case event
+                            ;; AS THIS SEAT.  Every command a key press
+                            ;; runs is that person's command: it moves their
+                            ;; cursor and focuses their window, which is the
+                            ;; whole of what a second seat is for.
+                            (:pressed (let ((p:*seat* (seat-key seat)))
+                                        (p:note-user-activity)
+                                        (when (handle-key key)
+                                          (after-command))))
+                            (t nil))))))
+                  (wl:wl-proxy-hooks binding))))
+        ;; #306: RE-ENABLE WHAT SUSPENDING DISABLED.  Disabling rather than
+        ;; destroying is only useful if resuming enables the same objects
+        ;; again; this call used to live inside the "create a new binding"
+        ;; branch above, so every binding that survived a suspension stayed
+        ;; disabled at the compositor for the rest of the session.
+        (when binding
+          (best-effort "enable binding" (w:binding-enable binding)))))
     (maphash (lambda (key binding)
                (unless (assoc key wanted :test #'equal)
                  (best-effort "disable binding" (w:binding-disable binding))))
              (seat-bound-keys seat))
     (logmsg :info "~d key~:p bound~@[, ~d held back~]"
             (hash-table-count (seat-bound-keys seat))
-            (when (p:keys-suspended-p) (length wanted))))))
+            (when (p:keys-suspended-p) (length wanted)))))
 
 (defun rebind-keys ()
   "Re-register bindings after the keymap changed at a REPL.
@@ -428,12 +436,17 @@ state — which is the sort of `works on the second try' that costs an afternoon
                              (w:bindings-get-xkb-binding
                               bindings (seat-proxy seat) keysym modifiers))))
               (when binding
-                (push (let ((keysym keysym) (modifiers modifiers))
+                (push (let ((seat seat) (keysym keysym) (modifiers modifiers))
                         (lambda (event &rest arguments)
                           (declare (ignore arguments))
                           (with-abandon
                             (when (eq event :pressed)
-                              (handle-captured-key keysym modifiers)))))
+                              ;; AS THIS SEAT (#307): the key belongs to the
+                              ;; keyboard whose binding fired, so a prompt or
+                              ;; submap reads it and runs on that person's
+                              ;; cursor.
+                              (let ((p:*seat* (seat-key seat)))
+                                (handle-captured-key keysym modifiers))))))
                       (wl:wl-proxy-hooks binding))
                 (push (cons (cons keysym modifiers) binding)
                       (c:prop seat :capture-bindings))
@@ -482,20 +495,37 @@ state — which is the sort of `works on the second try' that costs an afternoon
 
 Manage sequence only: enable and disable are window-management state.  Diffed,
 because this runs on every manage sequence and there are ninety-eight of them."
-  (let* ((seat (primary-seat))
-         (bindings-seat (and seat (seat-bindings-seat seat))))
-    (when bindings-seat
-      (when *pending-keymap*
-        (best-effort "ensure_next_key_eaten"
-          (w:bindings-seat-ensure-next-key-eaten bindings-seat)))
-      (let ((wanted (capture-armed-now-p)))
-        (ensure-capture-bindings seat)
-        (unless (eq wanted (c:prop seat :capture-armed))
-          (setf (c:prop seat :capture-armed) wanted)
-          (loop for (nil . binding) in (c:prop seat :capture-bindings)
-                do (best-effort "capture binding"
-                     (if wanted (w:binding-enable binding)
-                         (w:binding-disable binding)))))))))
+  ;; #307: EVERY SEAT READS, NOT ONLY THE DEFAULT ONE.  A prompt, a submap
+  ;; or an empty pane belongs to the window manager as a whole, so a second
+  ;; keyboard must have its own capture bindings armed and must send
+  ;; ensure_next_key_eaten on its own bindings seat.
+  (dolist (seat (server-seats *server*))
+    (let ((bindings-seat (seat-bindings-seat seat)))
+      (when bindings-seat
+        ;; #303: THE EATEN-KEY REQUEST MUST NOT OUTLIVE THE SUBMAP.  Asking
+        ;; river to deliver the next unbound key is a standing request until
+        ;; either a key arrives or it is cancelled; a chord whose pending
+        ;; keymap went away with no key pressed (jump-label expiry, a second
+        ;; press of the command) would otherwise leave that request armed and
+        ;; eat the next ordinary keystroke.  Remember that we asked, and
+        ;; cancel it on the first manage sequence with nothing pending.
+        (if *pending-keymap*
+            (progn
+              (best-effort "ensure_next_key_eaten"
+                (w:bindings-seat-ensure-next-key-eaten bindings-seat))
+              (setf (c:prop seat :ensure-next-key-eaten) t))
+            (when (c:prop seat :ensure-next-key-eaten)
+              (best-effort "cancel_ensure_next_key_eaten"
+                (w:bindings-seat-cancel-ensure-next-key-eaten bindings-seat))
+              (setf (c:prop seat :ensure-next-key-eaten) nil)))
+        (let ((wanted (capture-armed-now-p)))
+          (ensure-capture-bindings seat)
+          (unless (eq wanted (c:prop seat :capture-armed))
+            (setf (c:prop seat :capture-armed) wanted)
+            (loop for (nil . binding) in (c:prop seat :capture-bindings)
+                  do (best-effort "capture binding"
+                       (if wanted (w:binding-enable binding)
+                           (w:binding-disable binding))))))))))
 
 (defun spawn-for-empty-pane (character)
   "Run the command CHARACTER names, if the cursor is still on an empty pane.
