@@ -250,10 +250,18 @@ FORGET-EMPTY-CELL."
 
 Never dissolves into its single child: a plane with one cell on it is still a
 plane, and collapsing it would silently throw away the viewport, the column
-widths and the names."
+widths and the names.
+
+THE FRESH PANE GOES AT THE VIEWPORT'S ORIGIN, AND THE VIEWPORT DOES NOT MOVE.
+It used to be put at (0,0) and the origin reset there, so floating or
+minimizing the last window on a plane away from (0,0) panned the camera home
+on its own — against D18's rule that nothing ever moves the viewport except
+the user.
+It also broke the #162 rule that a viewport change exits fullscreen first: a
+fullscreen window stayed fullscreen while the origin jumped from (-1,-1) to
+(0,0) (nightly sequences, seq-174)."
   (when (zerop (hash-table-count (grid-cells grid)))
-    (set-grid-cell grid (cell 0 0) (c:make-leaf))
-    (setf (viewport-origin (grid-viewport grid)) (cell 0 0)))
+    (set-grid-cell grid (viewport-origin (grid-viewport grid)) (c:make-leaf)))
   grid)
 
 (defmethod c:container-alternatives-p ((grid grid))

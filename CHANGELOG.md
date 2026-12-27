@@ -37,6 +37,52 @@ instead of stranding it forever.  Restoring a minimized floating window clears
 only its minimized/scratchpad facts and does not add a second tree leaf (#213),
 so the emitter no longer places the same window as both a tile and a float.
 
+Floating (or minimizing, closing or tidying away) the last window on a plane
+no longer moves the viewport home to (0,0) under a fullscreen window.  The
+plane's `simplify-node` used to put the fresh empty pane at (0,0) *and reset
+the viewport origin there*, so a plane the user had panned to (-1,-1) jumped
+back to the origin when its last cell emptied; the nightly sequences run
+(seed 2609243618, seq-174) caught a fullscreen window left fullscreen across
+that jump, breaking the fullscreen-through-zoom rule (#162).  The fresh pane
+now goes at the viewport's own origin and the camera stays where the user put
+it, which also keeps D18's ruling that nothing moves the viewport except the
+user; floating a fullscreen window still keeps it fullscreen, since fullscreen
+is a second axis.  `tests/test-lattice.lisp` reproduces the sequence as a
+regression test.
+
+`make sequences` no longer waits on a client to obey a close request.  Its
+`reset-session` asked every window to close and then waited fifteen seconds
+for `foot` to go; river's own description of `close` says a window may ignore
+the request or answer it late, so on a loaded runner one did and the nightly
+stopped with `1 window would not close`.  The reset now goes through
+`close-all-windows` (tools/integration.lisp), which sends the same request and
+then terminates by pid (river's `unreliable_pid`, exact for the harness's own
+clients) any client still there, TERM first and KILL for a process that will
+not read it; what is waited on after that is only the window manager
+forgetting the window.  The integration suite gained a section that stops a
+client with SIGSTOP, so the late client is deterministic, and requires the
+reset to end it.
+
+That reset's termination step was itself a no-op, and the nightly still
+stopped with `1 window would not close' (seed 2163284872, sequence 28):
+`close-all-windows` called `sb-posix:kill` with the keywords `:sigterm` and
+`:sigkill`, which takes the integer signals `sb-posix:sigterm` /
+`sb-posix:sigkill`.  Every call signalled a type error that `ignore-errors`
+swallowed (the compiler warned about it: `(MEMBER :SIGKILL)` against
+`(SIGNED-BYTE 32)`), so no client was ever terminated and the reset sat out
+its whole grace and patience before failing.  The call now passes the real
+signals, and the same correction is made to the SIGSTOP the new integration
+section uses to make the late client deterministic.  `close-all-windows`
+also no longer calls the session tool's `window-total`, which does not exist
+in the integration suite that shares the fixture; it counts `all-windows`
+itself, and `wm` is declared before the earlier caller.
+
+An `:overlay` journal entry's `:MS` now measures the whole frame: from when
+`ensure-overlay` hands out the canvas, through the drawer's work, to the commit.
+It used to start inside `overlay-commit`, so a help screen that spent 136 ms
+laying out and drawing its text was recorded as 0.0 ms while the render
+sequence around it showed the real cost (#203).
+
 Two integration flakes fixed at the root, and one real race behind them.
 `mark-dirty` called from a thread other than the window manager's (the harness's
 `settle` does) read `*sequence*` and set `SERVER-DIRTY` in place; caught between

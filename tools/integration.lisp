@@ -570,6 +570,82 @@ command to run instead makes the window's lifetime ours."
                 (find app-id (all-windows) :key #'c:window-app-id :test #'equal))
               seconds))
 
+(defun client-pid (window)
+  "The pid of WINDOW's client, from river's UNRELIABLE_PID, or NIL.
+
+Exact for the clients this harness starts -- each of them owns the connection
+its window arrived on -- and NIL when river did not say (it reports -1 for
+unknown)."
+  (let ((pid (ignore-errors (c:prop window :pid))))
+    (and (integerp pid) (plusp pid) pid)))
+
+;; WM is defined under "driving the program" below; declared here so this
+;; earlier caller compiles without an undefined-function warning.
+(declaim (ftype (function (t &key (:timeout t)) *) wm))
+
+(defun close-all-windows (&key (grace 2) (patience 10))
+  "Close every window, without depending on the client to obey.
+
+A close request each first, the way a person does it: CLOSE-WINDOW-LATER
+queues them and the next manage sequence drains the queue.  Whether the WINDOW
+then goes is the CLIENT's decision, and the protocol says so in as many words:
+river's description of `close' reads \"The window may ignore this request or
+only close after some delay\".  Waiting for the windows to disappear is
+therefore a race against another program -- and it was the one `make
+sequences' lost on a loaded runner: a foot that had not answered its close
+request within reset-session's fifteen seconds aborted a whole nightly run with
+`1 window would not close'.
+
+The windows here are the harness's own clients (a foot that `spawn' or
+LAUNCH-CLIENT started), so river's unreliable_pid names the process exactly.
+A window still here after GRACE seconds has its client terminated: TERM first,
+so a slow reader can still leave cleanly, then KILL for a process that will
+never act on it (a stopped one).  The same loop catches a client whose window
+shows up late.  What is waited on after that is only the window manager
+forgetting the window, which is ours and takes one manage sequence.
+
+TERM AND KILL ARE THE INTEGER SIGNALS, SB-POSIX:SIGTERM AND SB-POSIX:SIGKILL.
+This first named them as the keywords :SIGTERM and :SIGKILL, which SB-POSIX:KILL
+does not take: every call signalled a type error, IGNORE-ERRORS swallowed it,
+and no client was ever terminated -- so the reset waited out its whole patience
+and the nightly still stopped with `1 window would not close'.  The compiler
+said so as well (a WARNING on each call, derived (MEMBER :SIGKILL) against
+(SIGNED-BYTE 32)) and it was read as noise beside the two undefined functions
+below; they, at least, are only out of order in this file.
+
+Returns how many clients were terminated."
+  (wm (lambda ()
+        (dolist (window (copy-list (all-windows)))
+          (close-window-later window))))
+  (let ((terminated 0))
+    (unless (poll-until (lambda () (zerop (length (all-windows)))) grace)
+      (let ((deadline (+ (get-internal-real-time)
+                         (* patience internal-time-units-per-second)))
+            (asked (make-hash-table :test #'eq))   ; window -> when TERM went
+            (killed (make-hash-table :test #'eq)))
+        (loop
+          for windows = (all-windows)
+          for now = (get-internal-real-time)
+          while (and windows (< now deadline))
+          do (dolist (window windows)
+               (let ((pid (client-pid window))
+                     (since (gethash window asked)))
+                 (when pid
+                   (cond
+                     ((null since)
+                      (ignore-errors (sb-posix:kill pid sb-posix:sigterm))
+                      (incf terminated)
+                      (setf (gethash window asked) now))
+                     ((and (not (gethash window killed))
+                           (> (- now since)
+                              (* grace internal-time-units-per-second)))
+                      (ignore-errors (sb-posix:kill pid sb-posix:sigkill))
+                      (setf (gethash window killed) t))))))
+             (sleep 0.05))))
+    (unless (poll-until (lambda () (zerop (length (all-windows)))) patience)
+      (error "~d window~:p would not close" (length (all-windows))))
+    terminated))
+
 ;;; -------------------------------------------------- reaching a later system
 ;;;
 ;;; THE LATTICE IS NOT LOADED IN THIS IMAGE UNTIL ONE SECTION LOADS IT, and it
@@ -2932,6 +3008,37 @@ a cell of ~d window~:p"
               ;; invisible to the hook documented for status bars.
               (check (fired :focus-changed)
                      "and the focus that had to move announced itself")))))
+
+       ;; ------------------------------------------------------------------
+       ;; A RESET MUST NOT DEPEND ON THE CLIENT OBEYING A CLOSE REQUEST.
+       ;; `make sequences' resets the session between sequences by closing
+       ;; every window and waiting for it to go; the protocol says a window
+       ;; may ignore `close' or answer it late, and on a loaded runner one
+       ;; foot did: the nightly stopped with `1 window would not close'.  A
+       ;; stopped process can never answer -- SIGSTOP makes the late client
+       ;; deterministic -- and CLOSE-ALL-WINDOWS ends it and waits only for
+       ;; the window manager to forget the window.
+       (section "a reset does not depend on the client obeying a close request"
+         (let ((window (open-window "latticewm-deaf")))
+           (cond
+             ((null window)
+              (missing "no terminal emulator on PATH, so there is no client to stop"))
+             (t
+              (let ((pid (poll-until (lambda () (client-pid window)) 5)))
+                (check pid "river named the client's pid: ~a" pid)
+                ;; Deaf on purpose: a stopped process reads no events, so the
+                ;; close request is delivered and never answered.
+                (when pid (ignore-errors (sb-posix:kill pid sb-posix:sigstop)))
+                (let ((started (get-internal-real-time))
+                      (terminated 0))
+                  (setf terminated (close-all-windows :grace 1))
+                  (check (zerop (length (all-windows)))
+                         "no window was left, though the client never answered")
+                  (check (plusp terminated)
+                         "and the stopped client was ended, not waited on")
+                  (check (< (- (get-internal-real-time) started)
+                            (* 10 internal-time-units-per-second))
+                         "and the reset did not wait out the client's silence")))))))
 
        ;; ------------------------------------------------------------------
        ;; SHUTDOWN RUNS ONCE.  QUIT and RESTART-WM each ran the hooks and saved
