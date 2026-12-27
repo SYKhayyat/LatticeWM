@@ -237,7 +237,26 @@ the compositor's side."
           (w:layer-output-destroy layer))
         (setf (c:prop output :layer-shell) nil)))
     (remhash proxy (server-outputs *server*))
-    (setf (c:world-outputs *world*) (remove output (c:world-outputs *world*)))
+    ;; A FULLSCREEN WINDOW WHOSE OUTPUT WAS UNPLUGGED (#298).  River's protocol
+    ;; says that when the output a window is fullscreen on is removed, the
+    ;; window's state becomes as if exit_fullscreen were requested in the same
+    ;; manage sequence.  Leaving WINDOW-FULLSCREEN-P true left the model and
+    ;; the compositor disagreeing: DIMENSION work skipped the window, and the
+    ;; :FULLSCREEN diff already recorded T sent no exit request.  Clear the
+    ;; flag on every live window that was fullscreen on this output and forget
+    ;; the requests sent while it was fullscreen, so the next manage sequence
+    ;; can give it its rehomed tiled or floating geometry.
+    (let ((fullscreen-on-output
+            (loop for window in (all-windows)
+                  when (and (c:window-live-p window)
+                            (c:window-fullscreen-p window)
+                            (eq (output-of-window window) output))
+                  collect window)))
+      (setf (c:world-outputs *world*) (remove output (c:world-outputs *world*)))
+      (dolist (window fullscreen-on-output)
+        (setf (c:window-fullscreen-p window) nil)
+        (dolist (property '(:fullscreen :dimensions :position :borders :clip))
+          (forget-emitted-property window property))))
     ;; A SHARED GROUP LOSES ITS DEAD MEMBER (#212).  The group list is stored on
     ;; every member, and removing the output from WORLD-OUTPUTS alone left the
     ;; dead output in it: a surviving follower of a removed leader was skipped
