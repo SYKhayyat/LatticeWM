@@ -725,9 +725,14 @@ def check_wm_log(report, group, path, display=None):
     report.check(group, "log has no 'may only be sent during' warning (#155)",
                  "may only be sent during" not in text,
                  "found %d occurrence(s)" % text.count("may only be sent during"))
-    report.check(group, "log has no :INVARIANT entry",
-                 ":INVARIANT" not in text,
-                 "found %d occurrence(s)" % text.count(":INVARIANT"))
+    # #277: the log never contains the keyword :INVARIANT; these are the
+    # strings the WM actually writes (src/runtime/journal.lisp,
+    # src/runtime/emit.lisp).
+    live = text.count("live invariant broken")
+    tree = text.count("tree invariant")
+    report.check(group, "log has no live invariant violation",
+                 live == 0 and tree == 0,
+                 "live invariant broken: %d, tree invariant: %d" % (live, tree))
     report.attach("WM log tail (%s)" % Path(path).name, tail_text(path, 120))
 
 
@@ -1672,6 +1677,28 @@ def selftest():
                            ["do the thing"], "Selftest", step=0.01)
     assert verdict2 == "timeout", "the guide never runs past the hard deadline"
     guide_report.close()
+
+    # Issue #277: a live or tree invariant violation written to the WM log
+    # turns the log check FAIL; a log without one stays PASS.
+    clean_log = Path(temporary) / "wm-clean.log"
+    clean_log.write_text("INFO startup ok\n", encoding="utf-8")
+    live_log = Path(temporary) / "wm-live.log"
+    live_log.write_text("WARN live invariant broken: cursor names a non-leaf\n",
+                        encoding="utf-8")
+    tree_log = Path(temporary) / "wm-tree.log"
+    tree_log.write_text("ERROR tree invariant: 2 windows in more than one leaf\n",
+                        encoding="utf-8")
+    for log_path, expected in ((clean_log, "PASS"), (live_log, "FAIL"),
+                               (tree_log, "FAIL")):
+        log_report = Report(Path(temporary) / ("log-" + log_path.stem + ".txt"))
+        check_wm_log(log_report, "selftest", log_path)
+        log_report.close()
+        log_text = (Path(temporary) / ("log-" + log_path.stem + ".txt")).read_text(
+            encoding="utf-8")
+        marker = "%s     [selftest] log has no live invariant violation" % expected
+        assert marker in log_text, \
+            "%s should make the invariant log row %s, got:\n%s" \
+            % (log_path.name, expected, log_text)
 
     report.close()
     text = path.read_text(encoding="utf-8")

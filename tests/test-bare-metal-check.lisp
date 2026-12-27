@@ -143,6 +143,14 @@ runs: tool reuse, safety, prompts, results file and the Session 3 wording.")
     (is (search "Shift+Super+Escape to quit the WM when you are done" script)
         "the owner is told how to end the held session")))
 
+(test the-wm-log-check-searches-the-text-the-wm-writes-277
+  (let ((script (bare-metal-script)))
+    (is (null (search "log has no :INVARIANT entry" script))
+        "the vacuous :INVARIANT log check is gone")
+    (is (search "log has no live invariant violation" script))
+    (is (search "text.count(\"live invariant broken\")" script))
+    (is (search "text.count(\"tree invariant\")" script))))
+
 (test the-guided-run-selftest-passes
   (let ((python (find-if (lambda (name)
                            (eql 0 (ignore-errors
