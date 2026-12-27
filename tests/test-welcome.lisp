@@ -33,7 +33,7 @@ the saved layout")
 (test the-first-run-writes-the-marker-and-shows-the-page-once
   (with-a-fresh-state-directory (directory)
     (unwind-protect
-         (let ((p:*welcome-on-first-run* t)
+         (let ((r:*welcome-on-first-run* t)
                (r::*wakeup-pending* nil))
            (r:stop-all-animations)
            (setf p:*help-visible* nil)
@@ -57,6 +57,6 @@ the saved layout")
   "Turning the welcome off must not record that it was shown: turning it back
 on later should show it once, not find a marker that says it already did."
   (with-a-fresh-state-directory (directory)
-    (let ((p:*welcome-on-first-run* nil))
+    (let ((r:*welcome-on-first-run* nil))
       (is (null (r:maybe-show-welcome)))
       (is (not (probe-file (r:welcome-marker)))))))
