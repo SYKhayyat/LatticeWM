@@ -8,9 +8,11 @@ interception at a single choke point rather than input synthesis:
 
     (load-extension \"keyboard-macros\")
     (keyboard-macros:enable)
-    (define-key *keymap* \"Super+x (\" '(\"start-macro\"))
-    (define-key *keymap* \"Super+x )\" '(\"stop-macro\"))
-    (define-key *keymap* \"Super+x p\" '(\"play-macro\"))
+    (let ((macro-map (make-keymap :name \"macro\")))
+      (define-key macro-map \"(\" '(\"start-macro\"))
+      (define-key macro-map \")\" '(\"stop-macro\"))
+      (define-key macro-map \"p\" '(\"play-macro\"))
+      (define-key *keymap* \"Super+x\" macro-map))
 
 Do things between the parens; =Super+x p= does them again.  Sequences over
 arbitrary commands, prompts included -- the prompt's answer is part of the

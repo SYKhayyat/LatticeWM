@@ -359,3 +359,14 @@ pending path resolves to the pane the skeleton built."
                "the first cell's path resolves")
       (is-true (c:resolve-path (c:world-root r:*world*) firefox)
                "the second cell's path resolves"))))
+
+(test load-session-is-the-registered-command-name
+  "The README tells the reader M-x load-session; the registry must know that
+name and dispatch it to the extension's function (#249)."
+  (let ((command (r:find-command "load-session")))
+    (is-true command "M-x load-session finds a command")
+    (is (string= "load-session" (r:command-name command))))
+  (with-sessions
+    (write-session "work" "(workspace 1 (app \"foot\"))")
+    (is (equal "work" (r:run-command "load-session" "work"))
+        "and running it through the registry loads the manifest")))

@@ -183,7 +183,7 @@ letters are what you use on your hundredth.
 #+CLAIM:          ("Super+bracketright" "tab-next") ("Super+z" "undo")
 #+CLAIM:          ("Super+Shift+z" "redo")))
 
-Floating windows stack, and you are in charge of the pile: =M-x raise-window=
+Floating windows stack, and you are in charge of the pile: =M-x raise-float=
 and =M-x lower-float= move the focused one to the top and bottom, and =M-x
 pin-window= keeps it above everything else — the window you pinned is the
 reference you are working against. =M-x toggle-pin= flips it. Tiled windows do
@@ -334,8 +334,8 @@ half becomes a grid while the other half keeps whatever it had.  Any module that
 defines a container kind registers it, so =M-x container-kinds= lists what this
 session can make.  =M-x my-container= says what you are standing in.
 
-=M-x with-window= runs any command with the window *you name* as the one it acts
-on — =M-x with-window=, choose the window, choose =close-window=. It works for
+=M-x with= runs any command with the window *you name* as the one it acts
+on — =M-x with=, choose the window, choose =close=. It works for
 verbs an extension adds, because every one of them asks "who am I acting on",
 and it does not move the keyboard: the named window is the subject, not the
 focus.

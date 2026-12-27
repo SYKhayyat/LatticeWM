@@ -406,3 +406,16 @@ through C:RESOLVE-PATH."
           "the lattice cell is addressed by its cons")
       (is-true (c:resolve-path (c:world-root r:*world*) path)
                "and that path resolves to the promised pane"))))
+
+;;; ------------------------------------------------------- documentation
+
+(test the-readme-nickname-ar-names-the-package
+  "The README tells the reader to type `ar:' in front of the extension's
+names; an :LOCAL-NICKNAME aliases another package inside AUTO-RESPAWN, it is
+not a name AUTO-RESPAWN answers to.  The package must actually have the
+nickname (#248)."
+  (is (eq (find-package "AUTO-RESPAWN") (find-package "AR"))
+      "AR is the package's nickname")
+  (is (eq 'auto-respawn:respawn-session
+          (read-from-string "ar:respawn-session"))
+      "so the reader can type the prefix the README prints"))

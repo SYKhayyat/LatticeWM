@@ -74,7 +74,7 @@ programs fighting over one brightness key."
   (when (and *enabled*
              (not (c:prop r:*world* :locked)))
     (let ((quiet (idle-seconds)))
-      (dolist (step *idle-steps*)
+      (dolist (step (stable-sort (copy-list *idle-steps*) #'< :key #'car))
         (destructuring-bind (seconds . command) step
           (when (and (<= seconds quiet)
                      (not (member seconds *fired-steps* :test #'=)))

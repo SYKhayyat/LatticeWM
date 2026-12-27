@@ -28,10 +28,10 @@ plus any overrides the shipped rule language understands: =:float=,
 =:workspace=, =:focus=, =:fullscreen=, =:minimize=.  The queue is consulted
 BEFORE anything permanent; entries are consumed by the consult that placement
 itself makes, so one entry fires exactly once.  The most recently added
-matching entry wins.  =clear-rules= disarms everything.
+matching entry wins.  =clear-transient-rules= disarms everything.
 
 Commands: =float-next= (prompt for an app-id), =workspace-next= (app-id and
-workspace), =clear-rules=.  All reachable after =(transient-rules:enable)=.
+workspace), =clear-transient-rules=.  All reachable after =(transient-rules:enable)=.
 
 =disable= stops the queue being consulted without touching it; armed entries
 survive across disable/enable, because arming a rule is the user's statement

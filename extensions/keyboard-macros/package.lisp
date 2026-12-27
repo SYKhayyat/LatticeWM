@@ -8,9 +8,11 @@
   (:documentation
    "Record a sequence of commands; play it back.
 
-    (define-key *keymap* \"Super+x (\" '(\"start-macro\"))
-    (define-key *keymap* \"Super+x )\" '(\"stop-macro\"))
-    (define-key *keymap* \"Super+x p\" '(\"play-macro\"))
+    (let ((macro-map (make-keymap :name \"macro\")))
+      (define-key macro-map \"(\" '(\"start-macro\"))
+      (define-key macro-map \")\" '(\"stop-macro\"))
+      (define-key macro-map \"p\" '(\"play-macro\"))
+      (define-key *keymap* \"Super+x\" macro-map))
 
 One wrapper on the command path is the whole mechanism.")
   (:export #:*macro*

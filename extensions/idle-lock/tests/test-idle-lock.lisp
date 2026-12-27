@@ -198,3 +198,16 @@ enabling twice leaves one timer under the one name, because ADD-TIMER replaces."
              (is (= 1 matches) "still one timer after enabling twice")))
       (il:disable))
     (is-false (gethash "idle-lock" r::*timers*) "disable unwired it")))
+
+(test steps-fire-in-ascending-order-whatever-order-the-list-is-in
+  "The README and *IDLE-STEPS*' own docstring promise steps fire in ascending
+order; tick must sort the configured list rather than trusting the user to
+write it sorted (#250).  TICK pushes each fired threshold, so the recorded
+list is newest-first: ascending firing of 10, 20, 30 leaves (30 20 10)."
+  (with-idle
+    (setf il::*enabled* t
+          il::*idle-steps* '((30 . ("true")) (10 . ("true")) (20 . ("true"))))
+    (age-quiet-period-by 100)
+    (il:tick)
+    (is (equal '(30 20 10) il::*fired-steps*)
+        "the three steps fired in ascending threshold order")))

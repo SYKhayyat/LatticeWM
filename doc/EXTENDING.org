@@ -245,8 +245,8 @@ pinning the ends — ~^firefox-~ is "starts with", a star at each end is "contai
 the parent's app id (~:parent-app-id~), or ~:parent~ for what river reports as
 a child window. A ~:priority~ number orders the rules, higher first, with the
 list order breaking ties. Override ~:float~,
-~:workspace~, ~:path~, ~:focus~, ~:fullscreen~, ~:minimize~, ~:border-color~,
-~:border-width~, ~:decoration~, ~:capabilities~, ~:tags~ and ~:label~.
+~:workspace~, ~:path~, ~:focus~, ~:fullscreen~, ~:minimize~, ~:snap~, ~:pin~,
+~:border-color~, ~:border-width~, ~:decoration~, ~:capabilities~, ~:tags~ and ~:label~.
 
 ~:tags~ takes a name or a list of names, and a tag is compared by *name*: ~:mail~
 in a rule, ~"mail"~ at the prompt and a tag read back from the state file are one

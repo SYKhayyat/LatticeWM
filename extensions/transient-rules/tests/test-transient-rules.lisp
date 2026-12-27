@@ -146,3 +146,16 @@ safe."
     (tr:enable)
     (is-true (tr:enabled-p) "enabling a second time after disable works")
     (tr:disable)))
+
+(test the-readme-names-the-registered-clear-command
+  "The Commands line told the reader M-x clear-rules, but the extension
+registers clear-transient-rules -- clear-rules is only the Lisp function
+behind it (#255)."
+  (let ((readme (t*:read-project-file "extensions/transient-rules/README.org"))
+        (command (r:find-command "clear-transient-rules")))
+    (is-true command "M-x clear-transient-rules finds a command")
+    (is (eq 'tr:clear-transient-rules (r:command-symbol command)))
+    (is-true (search "=clear-transient-rules=" readme)
+             "the README names the registered command")
+    (is-false (search "=clear-rules=" readme)
+              "and no longer tells the reader a name M-x cannot find")))

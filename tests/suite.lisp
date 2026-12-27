@@ -39,7 +39,9 @@
            #:*extension-suites* #:register-extension-suite
            ;; shared fixtures for extension suites (#120)
            #:fresh-temporary-directory #:block-the-replacement
-           #:unblock-the-replacement))
+           #:unblock-the-replacement
+           ;; documents that describe the program, read the way a user reads them
+           #:read-project-file))
 
 (in-package #:latticewm/tests)
 
@@ -349,6 +351,16 @@ once, and its final value is returned."
                      (< (get-universal-time) deadline))
           do (sleep 0.05))
     (funcall predicate)))
+
+(defun read-project-file (relative)
+  "The contents of RELATIVE, a file in this checkout, as a string.
+
+A test that checks a document against the running image has to read the
+document the reader reads; ASDF knows where the system lives, so the walk
+back from this file is not repeated in every suite."
+  (uiop:read-file-string
+   (merge-pathnames relative (asdf:system-source-directory "latticewm"))
+   :external-format :utf-8))
 
 (defun run-all ()
   "Run every suite that is loaded, and return T when they all pass.
