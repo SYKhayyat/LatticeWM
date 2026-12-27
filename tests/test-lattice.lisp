@@ -2273,6 +2273,39 @@ drawn over the whole output underneath the plane, unreachable."
           (is (c:rect-equal cell-rect (third entry))
               "and the leaf's rectangle is its cell's rectangle"))))))
 
+(test floating-the-last-window-does-not-move-the-viewport-under-fullscreen
+  "The emptied-plane path is not a viewport move (sequence seq-174).  Floating
+or minimizing the only window on a plane away from (0,0) used to recreate the
+fresh pane at (0,0) and reset the viewport origin there.  The viewport changed
+while a fullscreen window stayed fullscreen, breaking the fullscreen-through-
+zoom rule; the fresh pane belongs at the viewport's own origin instead."
+  (with-lattice-world ()
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid))
+           (address (l:cell -1 -1))
+           (path (l:cell-path address))
+           (window (t*::win "seq-174"))
+           (leaf (c:make-leaf window)))
+      ;; One window, away from (0,0), with the 1x1 camera already there: the
+      ;; state the sequence reaches after lattice-on, spawn and move-to-cell.
+      (c:remove-child grid (l:cell 0 0))
+      (setf (l:viewport-origin viewport) address
+            (c:child-at grid address) leaf
+            (c:world-cursor world) path)
+      (r:toggle-fullscreen)
+      (is-true (c:window-fullscreen-p window)
+               "toggle-fullscreen made the window fullscreen")
+      (r:toggle-float)
+      (is-true (c:window-floating-p window) "toggle-float floated it")
+      (is (l:cell-equal address (l:viewport-origin viewport))
+          "the viewport stayed at ~s, not reset to 0,0" address)
+      (is-true (c:window-fullscreen-p window)
+               "fullscreen is a second axis: floating left it fullscreen")
+      (is-true (c:child-at grid address)
+               "the emptied plane regained a pane at the viewport's origin")
+      (is-false (c:child-at grid (l:cell 0 0))
+                "not by placing it at 0,0 and moving the camera there"))))
+
 (test zoom-fit-finds-the-rung-that-holds-everything
   "The command exists because the ladder is a list of rungs and the right rung
 for a given plane is a fact about the plane, not something to try by hand."
