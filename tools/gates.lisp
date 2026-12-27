@@ -285,8 +285,8 @@ issues/004 and issues/002 already brought in.  These are verbs over the
 container protocol, not a new core: no file under src/ is edited and no core
 generic learns about a lattice.  The number moves because these decisions
 were shipped, not to pay for moving a boundary; the floor and the reach-in
-check still hold, and the headroom is small against the ~3300 code lines the
-tree now sits at.")
+check still hold, and the headroom is small against the 3460 code lines the
+combined tree now sits at.")
 (defparameter *lattice-method-floor* 12
   "Below this, it is not extending through the protocol -- it is going round it.")
 (if (probe-file "lattice.asd")
