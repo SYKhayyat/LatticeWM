@@ -64,12 +64,8 @@
          (diverged 0)
          (expect-path (cond (expect expect)
                             (expect-given (r::replay-snapshot-file path))
-                            ((uiop:getenv "EXPECT")
-                             (let ((value (uiop:getenv "EXPECT")))
-                               (if (member value '("1" "-" "--expect") :test #'string=)
-                                   (r::replay-snapshot-file path)
-                                   value)))
-                            (t nil))))
+                            (t (r::replay-expect-path
+                                path (uiop:getenv "EXPECT"))))))
     (format t "~&~%======== REPLAY ========~%~a~%~d command line~:p, ~d to run~
                ~[~:;, ~:*~d unreadable and skipped~]~%~%"
             path (length entries) (length runnable) unreadable)

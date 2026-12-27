@@ -575,6 +575,19 @@ write now costs the change it was carrying, not the layout that was on screen."
       (pathname (concatenate 'string (namestring (pathname log))
                              ".state.lisp")))))
 
+(defun replay-expect-path (log value)
+  "The snapshot path an EXPECT environment VALUE asks for, or NIL for none.
+
+NIL and the empty string mean no snapshot was asked for (#292): the Makefile
+exports an empty EXPECT on every replay, and an empty string is non-NIL in
+Common Lisp.  The words \"1\", \"-\" and \"--expect\" ask for the default
+snapshot beside LOG; anything else is a path."
+  (cond ((null value) nil)
+        ((string= value "") nil)
+        ((member value '("1" "-" "--expect") :test #'string=)
+         (replay-snapshot-file log))
+        (t value)))
+
 (defun replay-window-row (window)
   "WINDOW as one comparable row of the replay expectation."
   (let ((rect (c:window-rect window)))
