@@ -52,6 +52,20 @@ forgetting the window.  The integration suite gained a section that stops a
 client with SIGSTOP, so the late client is deterministic, and requires the
 reset to end it.
 
+That reset's termination step was itself a no-op, and the nightly still
+stopped with `1 window would not close' (seed 2163284872, sequence 28):
+`close-all-windows` called `sb-posix:kill` with the keywords `:sigterm` and
+`:sigkill`, which takes the integer signals `sb-posix:sigterm` /
+`sb-posix:sigkill`.  Every call signalled a type error that `ignore-errors`
+swallowed (the compiler warned about it: `(MEMBER :SIGKILL)` against
+`(SIGNED-BYTE 32)`), so no client was ever terminated and the reset sat out
+its whole grace and patience before failing.  The call now passes the real
+signals, and the same correction is made to the SIGSTOP the new integration
+section uses to make the late client deterministic.  `close-all-windows`
+also no longer calls the session tool's `window-total`, which does not exist
+in the integration suite that shares the fixture; it counts `all-windows`
+itself, and `wm` is declared before the earlier caller.
+
 An `:overlay` journal entry's `:MS` now measures the whole frame: from when
 `ensure-overlay` hands out the canvas, through the drawer's work, to the commit.
 It used to start inside `overlay-commit`, so a help screen that spent 136 ms

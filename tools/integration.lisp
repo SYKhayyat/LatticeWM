@@ -579,6 +579,10 @@ unknown)."
   (let ((pid (ignore-errors (c:prop window :pid))))
     (and (integerp pid) (plusp pid) pid)))
 
+;; WM is defined under "driving the program" below; declared here so this
+;; earlier caller compiles without an undefined-function warning.
+(declaim (ftype (function (t &key (:timeout t)) *) wm))
+
 (defun close-all-windows (&key (grace 2) (patience 10))
   "Close every window, without depending on the client to obey.
 
@@ -600,12 +604,21 @@ never act on it (a stopped one).  The same loop catches a client whose window
 shows up late.  What is waited on after that is only the window manager
 forgetting the window, which is ours and takes one manage sequence.
 
+TERM AND KILL ARE THE INTEGER SIGNALS, SB-POSIX:SIGTERM AND SB-POSIX:SIGKILL.
+This first named them as the keywords :SIGTERM and :SIGKILL, which SB-POSIX:KILL
+does not take: every call signalled a type error, IGNORE-ERRORS swallowed it,
+and no client was ever terminated -- so the reset waited out its whole patience
+and the nightly still stopped with `1 window would not close'.  The compiler
+said so as well (a WARNING on each call, derived (MEMBER :SIGKILL) against
+(SIGNED-BYTE 32)) and it was read as noise beside the two undefined functions
+below; they, at least, are only out of order in this file.
+
 Returns how many clients were terminated."
   (wm (lambda ()
         (dolist (window (copy-list (all-windows)))
           (close-window-later window))))
   (let ((terminated 0))
-    (unless (poll-until (lambda () (zerop (window-total))) grace)
+    (unless (poll-until (lambda () (zerop (length (all-windows)))) grace)
       (let ((deadline (+ (get-internal-real-time)
                          (* patience internal-time-units-per-second)))
             (asked (make-hash-table :test #'eq))   ; window -> when TERM went
@@ -620,17 +633,17 @@ Returns how many clients were terminated."
                  (when pid
                    (cond
                      ((null since)
-                      (ignore-errors (sb-posix:kill pid :sigterm))
+                      (ignore-errors (sb-posix:kill pid sb-posix:sigterm))
                       (incf terminated)
                       (setf (gethash window asked) now))
                      ((and (not (gethash window killed))
                            (> (- now since)
                               (* grace internal-time-units-per-second)))
-                      (ignore-errors (sb-posix:kill pid :sigkill))
+                      (ignore-errors (sb-posix:kill pid sb-posix:sigkill))
                       (setf (gethash window killed) t))))))
              (sleep 0.05))))
-    (unless (poll-until (lambda () (zerop (window-total))) patience)
-      (error "~d window~:p would not close" (window-total)))
+    (unless (poll-until (lambda () (zerop (length (all-windows)))) patience)
+      (error "~d window~:p would not close" (length (all-windows))))
     terminated))
 
 ;;; -------------------------------------------------- reaching a later system
@@ -3015,11 +3028,11 @@ a cell of ~d window~:p"
                 (check pid "river named the client's pid: ~a" pid)
                 ;; Deaf on purpose: a stopped process reads no events, so the
                 ;; close request is delivered and never answered.
-                (when pid (ignore-errors (sb-posix:kill pid :sigstop)))
+                (when pid (ignore-errors (sb-posix:kill pid sb-posix:sigstop)))
                 (let ((started (get-internal-real-time))
                       (terminated 0))
                   (setf terminated (close-all-windows :grace 1))
-                  (check (zerop (window-total))
+                  (check (zerop (length (all-windows)))
                          "no window was left, though the client never answered")
                   (check (plusp terminated)
                          "and the stopped client was ended, not waited on")
