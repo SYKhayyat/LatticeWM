@@ -148,6 +148,51 @@ unequally is an arrangement no command can make sense of."
                    (c:split-axis (c:child-at replacement 0))))
           "and the axes alternate, so it reads as a grid of two by two"))))
 
+(test a-split-without-an-axis-defaults-to-horizontal
+  "#267: `M-x restyle split' passes a NIL argument, and the :split constructor
+passed that NIL to BUILD-SPLITS, overriding its :HORIZONTAL default.  The
+root split got a NIL axis (which DIVIDE-RECT draws vertically) and the nested
+level got :HORIZONTAL, swapping the intended axes.  A missing or unrecognised
+argument must mean :HORIZONTAL, and every split in the tree must have one of
+the two real axes."
+  (labels ((axes (node)
+             (typecase node
+               (c:split (cons (c:split-axis node)
+                              (loop for address in (c:container-addresses node)
+                                    for kid = (c:child-at node address)
+                                    append (axes kid))))
+               (c:container (loop for address in (c:container-addresses node)
+                                  for kid = (c:child-at node address)
+                                  append (axes kid)))
+               (t '()))))
+    (with-a-restylable-world (2)
+      (let ((replacement (r:restyle-container (cursor-container) :split)))
+        (is (eq :horizontal (c:split-axis replacement))
+            "no argument means the documented default, not NIL")))
+    (with-a-restylable-world (4)
+      (let ((replacement (r:restyle-container (cursor-container) :split)))
+        (is (eq :horizontal (c:split-axis replacement))
+            "the root is horizontal")
+        (is (equal '(:horizontal :vertical :vertical) (axes replacement))
+            "and the nested splits alternate from it")
+        (is (every (lambda (axis) (member axis '(:horizontal :vertical)))
+                   (axes replacement))
+            "no split anywhere has an axis outside the two the slot documents")))
+    (with-a-restylable-world (2)
+      (let ((replacement (r:restyle-container (cursor-container) :split
+                                              :argument :sideways)))
+        (is (eq :horizontal (c:split-axis replacement))
+            "an unrecognised argument still falls back to :horizontal")))
+    (with-a-restylable-world (2)
+      (let ((replacement (r:restyle-container (cursor-container) :split
+                                              :argument :vertical)))
+        (is (eq :vertical (c:split-axis replacement))
+            "an explicit axis is still honoured")))
+    (with-a-restylable-world (3)
+      (r:restyle "split")
+      (is (eq :horizontal (c:split-axis (cursor-container)))
+          "and the command form M-x restyle split gets the same default"))))
+
 (test a-stack-shows-one
   (with-a-restylable-world (3)
     (let ((replacement (r:restyle-container (cursor-container) :stack)))

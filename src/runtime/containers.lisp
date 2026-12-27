@@ -116,9 +116,13 @@ tiling\"."
  :split
  (lambda (children &key argument)
    ;; The axis alternates by depth as the tree is built below, and an explicit
-   ;; word beats the alternation: (RESTYLE SPLIT :VERTICAL).
-   (let ((axis (and (member argument '(:horizontal :vertical) :test #'eq)
-                    argument)))
+   ;; word beats the alternation: (RESTYLE SPLIT :VERTICAL).  A missing or
+   ;; unrecognised argument means the documented default, :HORIZONTAL; passing
+   ;; NIL through would override BUILD-SPLITS's default and make a split whose
+   ;; axis is NIL, which DIVIDE-RECT lays out vertically.
+   (let ((axis (or (and (member argument '(:horizontal :vertical) :test #'eq)
+                        argument)
+                   :horizontal)))
      (build-splits children axis)))
  :description "every child on screen, tiled")
 

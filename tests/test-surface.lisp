@@ -941,6 +941,18 @@ ter-d28n is fourteen, so the cap refused every size above the smallest."
       (is (= 24 (p:font-text-height big)))
       (is (= 120 (p:font-text-width big "hello" :scale 2))))))
 
+(test a-missing-font-file-names-the-path-that-was-asked-for
+  "#266: READ-FILE-BYTES rebound PATH to (PROBE-FILE PATH), so the error
+when the file was absent said \"No such font file: NIL\" instead of naming
+the path the user mistyped.  The original path must be what the message says."
+  (let* ((asked "/no/such/latticewm-font-file.psf")
+         (why (handler-case (progn (r:read-file-bytes asked) nil)
+                (error (condition) (princ-to-string condition)))))
+    (is-true why "a missing font is an error, not a silent NIL")
+    (is (search asked why) "the message names the path that was asked for: ~a" why)
+    (is (not (search "NIL" why))
+        "and is not the probe's answer standing in for it: ~a" why)))
+
 ;;; ------------------------------------------------------------- hooks
 
 (test a-hook-nobody-runs-is-caught-when-you-attach-to-it
