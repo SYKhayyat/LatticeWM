@@ -417,6 +417,7 @@ the option it puts in its place, each named where somebody would look for it.
 The second half of that was missing until gate 17: the surface said what an
 override removed and never what it added, so the knob this method offers was
 findable only by reading this file."
+  (declare (ignore grid))
   *cell-gap*)
 
 (defun coordinate-hue (address)
@@ -503,7 +504,7 @@ Focus moves *within* the cell; crossing to another cell is
   changes nothing, and the cursor never wanders into an empty cell by
   accident.  The plane is still infinite, but arriving at an empty cell is a
   deliberate jump (`goto`) or the cell-skipping motion, not a side effect."
-  (declare (ignore address direction))
+  (declare (ignore grid address direction))
   nil)
 
 (defmethod p:entry-address ((policy lattice-mixin) (grid grid)
@@ -578,7 +579,7 @@ inside a plane — so the comparison has to survive being handed one of each."
 D6: the lattice is genuinely infinite.  No hard bound, no growable-but-bounded
 compromise — D3's skip motion, the coordinate overlay and zoom-out together
 supply the navigability a bound would have provided."
-  (declare (ignore direction))
+  (declare (ignore grid direction))
   nil)
 
 ;;; ==================================================================

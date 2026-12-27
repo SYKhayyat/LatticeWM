@@ -339,6 +339,7 @@ makes the two rings independent: the tree ring sees only the tree, a zoom is
 not a tree step, and undoing a tree change does not drag the camera with it.
 Two grids with the same cells and the same node identities compare EQUAL here,
 which is exactly the comparison the tree ring needs to make."
+  (declare (ignore grid))
   (list* :lattice/grid
          (call-next-method)))
 

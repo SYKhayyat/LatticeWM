@@ -39,9 +39,15 @@ window rule, and it fails with a confusing message about a stack."
   (append grid-path (list address)))
 
 (defmacro with-grid ((grid) &body body)
-  "Run BODY with GRID bound to the enclosing grid, or do nothing."
+  "Run BODY with GRID bound to the enclosing grid, or do nothing.
+
+Answers what BODY answers, so a caller -- a test, a wrapper, M-x recording
+what happened -- sees the value the command computed rather than the NIL
+MARK-DIRTY happens to return."
   `(let ((,grid (current-grid)))
-     (when ,grid ,@body (r:mark-dirty))))
+     (when ,grid
+       (multiple-value-prog1 (progn ,@body)
+         (r:mark-dirty)))))
 
 ;;; ==================================================================
 ;;; ZOOM
@@ -460,6 +466,7 @@ arbitrary.
 Returns T: once both coordinates hold a cell the exchange is always possible,
 and which coordinates those are is the caller's question rather than this
 function's."
+  (declare (ignore grid))
   (let ((base (grid-path)))
     (multiple-value-bind (root focus)
         (if follow
@@ -469,8 +476,7 @@ function's."
             (c:tree-swap (c:world-root r:*world*)
                          (append base (list here))
                          (append base (list other))
-                         :focus-path (c:world-cursor r:*world*)
-                         :focus-supplied t))
+                         :focus-path (c:world-cursor r:*world*)))
       (setf (c:world-root r:*world*) root)
       (p:repair-cursor (p:current-policy) r:*world* focus)
       t)))
@@ -1210,15 +1216,15 @@ fire.  A check would only hide a transform that was not one."
           (:horizontal
            (transform-plane grid
                             (lambda (address)
-                              (cell (+ min-x max-x (cell-x address)) (cell-y address)))
-                            (lambda (x) (cons :column (+ min-x max-x x)))
+                              (cell (+ min-x (- max-x (cell-x address))) (cell-y address)))
+                            (lambda (x) (cons :column (+ min-x (- max-x x))))
                             (lambda (y) (cons :row y))))
           (:vertical
            (transform-plane grid
                             (lambda (address)
-                              (cell (cell-x address) (+ min-y max-y (cell-y address))))
+                              (cell (cell-x address) (+ min-y (- max-y (cell-y address)))))
                             (lambda (x) (cons :column x))
-                            (lambda (y) (cons :row (+ min-y max-y y))))))))
+                            (lambda (y) (cons :row (+ min-y (- max-y y)))))))))
     grid))
 
 (defun transpose-plane (grid)
@@ -1298,9 +1304,7 @@ The region is the plane's bounding box; there is no region selection yet."
     (let ((standing (c:resolve-path (c:world-root r:*world*)
                                     (c:world-cursor r:*world*)))
           (turns (mod quarter-turns 4)))
-      (dotimes (ignored turns)
-        (declare (ignore ignored))
-        (rotate-plane-once grid))
+      (loop repeat turns do (rotate-plane-once grid))
       (after-transform standing)
       turns)))
 

@@ -399,8 +399,11 @@ user replaces them with methods instead of redefining the module's functions."
           (l:*frecency-file*
             (merge-pathnames "never-written.sexp"
                              (t*:fresh-temporary-directory "lp-frecency"))))
-      (l:define-action "note" "a note" (lambda () :ran))
-      (is (eq :ran (l:run-entry (l:entry-by-title "note"))))
+      (let ((ran nil))
+        (l:define-action "note" "a note" (lambda () (setf ran :ran)))
+        (is (equal "note" (l:run-entry (l:entry-by-title "note")))
+            "RUN-ENTRY answers the title it ran")
+        (is (eq :ran ran) "and the action itself ran"))
       (is (null (probe-file l:*frecency-file*))
           "with frecency off, running an entry writes no state file")
       (is (= 0 (l:frecency-count (list :title "note" :source "action")))
