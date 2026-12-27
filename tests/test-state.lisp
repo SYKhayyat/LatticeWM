@@ -268,6 +268,41 @@ leave a file that was already there byte for byte alone."
             (sb-posix:setenv "XDG_STATE_HOME" old 1)
             (sb-posix:unsetenv "XDG_STATE_HOME"))))))
 
+(test a-start-that-never-restored-does-not-save-over-the-layout
+  "#287: a session REFUSED by river (or one that fails on the protocol
+version) returns from START before LOAD-STATE.  Its unwind-protect still runs
+RUN-SHUTDOWN-ONCE, and that must not write the fresh one-empty-pane world over
+the layout the previous session left in the state file."
+  (with-state-file (scratch-path)
+    (let* ((home (uiop:pathname-directory-pathname scratch-path))
+           (old (uiop:getenv "XDG_STATE_HOME")))
+      (unwind-protect
+           (progn
+             (sb-posix:setenv "XDG_STATE_HOME" (namestring home) 1)
+             (let ((layout (r:state-file))
+                   (r::*layout-saving-enabled* t)
+                   (r::*world* (fresh-world))
+                   (r::*shutdown-run* nil)
+                   (r::*session-restored* nil)
+                   (p:*hooks* (make-hash-table :test #'eq))
+                   (p:*log-file* nil))
+               (ensure-directories-exist layout)
+               (write-text layout "the layout the user kept")
+               (r::run-shutdown-once)
+               (is (equal "the layout the user kept" (read-text layout))
+                   "a failed start leaves the saved layout byte-for-byte alone")
+               (r::emergency-shutdown)
+               (is (equal "the layout the user kept" (read-text layout))
+                   "and the emergency save does too")
+               (let ((r::*shutdown-run* nil)
+                     (r::*session-restored* t))
+                 (r::run-shutdown-once)
+                 (is (not (equal "the layout the user kept" (read-text layout)))
+                     "a restored session still saves on the way out"))))
+        (if old
+            (sb-posix:setenv "XDG_STATE_HOME" old 1)
+            (sb-posix:unsetenv "XDG_STATE_HOME"))))))
+
 ;;; ---------------------------------- a float whose place is an offset (#151)
 
 (defun state-server-holding (windows)
