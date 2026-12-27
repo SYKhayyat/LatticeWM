@@ -318,12 +318,16 @@ T while a float has the keyboard (#143).  Returns WORLD."
 
 The seatless entry is not a mistake: the accessor defaults SEAT to NIL, and a
 program with no seat table at all -- a unit test, a replay -- writes there.  A
-sweep that walked only the table would leave that one stale."
+sweep that walked only the table would leave that one stale.
+
+The enumeration is WORLD-FOCUSED-FLOATS rather than the cursor table: a seat
+that took a float but has no cursor entry in WORLD-CURSORS was not swept, so
+the dead record stayed in its focused-float slot."
   (let ((seats (list nil)))
-    (maphash (lambda (seat cursor)
-               (declare (ignore cursor))
+    (maphash (lambda (seat float)
+               (declare (ignore float))
                (pushnew seat seats))
-             (c:world-cursors world))
+             (c::world-focused-floats world))
     seats))
 
 (defun float-anchor-paths (root floats)
