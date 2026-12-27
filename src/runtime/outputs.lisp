@@ -30,6 +30,8 @@
 ;; stub (the stub is the thing gate 1 exists to catch).
 (declaim (ftype (function (t) t) focus-output))
 
+(declaim (ftype (function (t) t) install-share))
+
 (defun name-outputs ()
   "Give every output the name of the wl_output it named, once both are known.
 
@@ -70,6 +72,26 @@ callers already have one."
         (let ((id (c:prop output :wl-output-id)))
           (and id (gethash id (server-wl-outputs *server*))))))))
 
+(defun note-output-position (output x y)
+  "Record the position river reported for OUTPUT, and that it has reported one.
+
+The output object starts with a placeholder rectangle -- the 1920x1080 default
+in WORLD.LISP -- so the rectangle being non-empty says nothing about whether
+river has spoken yet.  These two notes are what OUTPUT-KNOWABLE-P asks instead
+(#211).  Both call MARK-DIRTY, so the sequence that carries the event also
+collects the layout that depends on it."
+  (setf (c:rect-x (c:output-rect output)) x
+        (c:rect-y (c:output-rect output)) y
+        (c:prop output :position-known) t)
+  (mark-dirty))
+
+(defun note-output-dimensions (output width height)
+  "Record the size river reported for OUTPUT, and that it has reported one."
+  (setf (c:rect-w (c:output-rect output)) width
+        (c:rect-h (c:output-rect output)) height
+        (c:prop output :dimensions-known) t)
+  (mark-dirty))
+
 (defun attach-output (proxy)
   "Register an output and follow its position, size and layer-shell area."
   (let ((output (make-instance 'c:output :proxy proxy)))
@@ -86,13 +108,9 @@ callers already have one."
                  (name-outputs)
                  (adopt-wl-output output))
                 (:position
-                 (setf (c:rect-x (c:output-rect output)) (first arguments)
-                       (c:rect-y (c:output-rect output)) (second arguments))
-                 (mark-dirty))
+                 (note-output-position output (first arguments) (second arguments)))
                 (:dimensions
-                 (setf (c:rect-w (c:output-rect output)) (first arguments)
-                       (c:rect-h (c:output-rect output)) (second arguments))
-                 (mark-dirty))
+                 (note-output-dimensions output (first arguments) (second arguments)))
                 ;; The whole monitor is being recorded, which is what an
                 ;; ordinary screen share is; the per-window count in
                 ;; runtime/windows.lisp is the rarer half of the same event.
@@ -127,12 +145,23 @@ what was missing rather than passing over it.")
   "Has OUTPUT said enough about itself for a hook to act on it?
 
 Its name, because a process per screen is keyed on it and it carries the same
-wl_output join the scale does; and a real size, because a surface per screen
-needs one.  Those are the two facts the hook's documented uses require and the
-two river does not put in the event that announces the monitor."
+wl_output join the scale does; and a size and position river actually reported,
+because a surface per screen needs them.  Those are the facts the hook's
+documented uses require and the ones river does not put in the event that
+announces the monitor.
+
+THE PLACEHOLDER RECTANGLE IS NOT AN ANSWER (#211).  Every output is constructed
+with a default 1920x1080 rectangle, so testing `is the width positive' was
+always true from the moment the object existed and only the name was ever
+checked.  A manage sequence that ran between the name and the :DIMENSIONS event
+fired :OUTPUT-ADDED with the placeholder size at the default origin.  Whether
+river has reported the size and position is recorded by the handlers that
+receive them, and asked here."
   (let ((rect (c:output-rect output)))
     (and (c:output-name output)
          (plusp (length (c:output-name output)))
+         (c:prop output :dimensions-known)
+         (c:prop output :position-known)
          (plusp (c:rect-w rect))
          (plusp (c:rect-h rect)))))
 
@@ -157,12 +186,21 @@ handed at the moment it fired, so `it turned up eventually' cannot pass for it."
           (cond
             ((output-knowable-p output) (run-hooks :output-added output))
             ((>= attempts +announce-attempts+)
-             (logmsg :warn "output ~s never said ~:[what it is called~;how big ~
-                            it is~]; announcing it anyway"
+             (logmsg :warn "output ~s never said ~:[what it is called~;its size ~
+                            and position~]; announcing it anyway"
                      output (c:output-name output))
              (run-hooks :output-added output))
             (t (push (cons output (1+ attempts)) again))))))
-    (setf *unannounced-outputs* again)))
+    (setf *unannounced-outputs* again)
+    ;; THE RETRY DRIVES ITSELF (#210).  Re-queuing an output that is still not
+    ;; knowable only advances its attempt count if another manage sequence
+    ;; comes round; on an idle desktop nothing else asks for one, so a monitor
+    ;; whose name never arrives stayed at attempt 1 for ever and the cap (and
+    ;; its warning) was never reached.  Asking here -- inside a manage sequence,
+    ;; where the flag was cleared at :MANAGE-START -- schedules the next attempt
+    ;; without waiting for a keypress.
+    (when again (request-manage))
+    again))
 
 (defun detach-output (output proxy)
   "A monitor went away.  Take it out of everything and put its work somewhere.
@@ -196,6 +234,20 @@ the compositor's side."
         (setf (c:prop output :layer-shell) nil)))
     (remhash proxy (server-outputs *server*))
     (setf (c:world-outputs *world*) (remove output (c:world-outputs *world*)))
+    ;; A SHARED GROUP LOSES ITS DEAD MEMBER (#212).  The group list is stored on
+    ;; every member, and removing the output from WORLD-OUTPUTS alone left the
+    ;; dead output in it: a surviving follower of a removed leader was skipped
+    ;; by OUTPUT-CONTENTS with no live leader to lay the plane out, and a
+    ;; surviving leader took its union over a rectangle on a monitor that was no
+    ;; longer there.  Dissolve or re-lead the rest and recompute the rectangle
+    ;; from the outputs that are still plugged in.
+    (let ((group (c:output-share-group output)))
+      (when group
+        (dolist (member group)
+          (setf (c:output-share-group member) nil
+                (c:output-share-rect member) nil))
+        (install-share (remove output group :test #'eq))
+        (c:refresh-share-rects *world*)))
     (best-effort "output destroy" (w:output-destroy proxy))
     (setf (c:output-proxy output) nil)
     (rehome-orphaned-workspace was-showing)

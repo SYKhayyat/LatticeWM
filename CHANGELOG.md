@@ -37,6 +37,17 @@ instead of stranding it forever.  Restoring a minimized floating window clears
 only its minimized/scratchpad facts and does not add a second tree leaf (#213),
 so the emitter no longer places the same window as both a tile and a float.
 
+Three output-registration bugs (#210, #211, #212).  An output whose facts did
+not all arrive is re-queued for another manage sequence by
+`announce-new-outputs` itself instead of waiting for an unrelated keystroke,
+so a monitor whose name never arrives reaches the attempt cap and its warning
+(#210).  `:output-added` no longer accepts the default 1920x1080 placeholder
+rectangle as a reported size: the `:dimensions` and `:position` handlers record
+that river actually sent them, and knowability requires both (#211).  And
+`detach-output` removes an unplugged monitor from its shared-workspace group
+and re-leads or dissolves the survivors, so the remaining screen keeps a live
+leader and its layout rectangle is recomputed without the dead output (#212).
+
 Floating (or minimizing, closing or tidying away) the last window on a plane
 no longer moves the viewport home to (0,0) under a fullscreen window.  The
 plane's `simplify-node` used to put the fresh empty pane at (0,0) *and reset
