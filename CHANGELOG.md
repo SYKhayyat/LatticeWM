@@ -339,6 +339,22 @@ layout pass, and `:focus-changed` fires from the cursor move before the
 pass, so during a move the column reported the cell the pane came from —
 cell (0 . 0) while the cursor was at (-4 . 0).
 
+The layer-shell exclusive-zone path is exercised against a real compositor
+now.  `src/runtime/layer.lisp` — river's `non_exclusive_area`, the edges
+derived from it, and the hook the layout insets the tree by — had never been
+asked about a layer surface: the integration suite ended that section in a
+structural skip, and the unit suite had no test of it at all.  A headless
+layer-shell client (`tools/layer-shell-client/`, its own small system under
+`tools/`) connects on a second display connection, makes one top-edge
+surface with a 40px exclusive zone and maps it with a `wl_shm` buffer, and
+the integration section asserts that the output reserves the strip, that
+river's area is the output less its top 40px, that the rectangle the tree is
+laid out in moves down by 40px and is 40px shorter, and that hanging the
+panel up gives the strip back.  `tests/test-layer.lisp` covers the
+arithmetic: every edge, an output away from the origin, the clamp against an
+overshooting area, `*honour-exclusive-zones*` off, the `:reserve-space` hook,
+and which of the three seat focus states holds the keyboard.
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each

@@ -35,6 +35,7 @@
            #:pointer
            #:shares
            #:states
+           #:layer
            #:boundaries #:pixels #:versions #:harness #:session #:wait-until
            #:*extension-suites* #:register-extension-suite
            ;; shared fixtures for extension suites (#120)
@@ -213,6 +214,14 @@ animation is the compositor's call -- a Wayland client cannot move or fade
 another client's surface and river has no animation request -- so what is
 checked here is the half this program owns: curves, a transition table, and the
 progress of a fade as arithmetic.")
+
+(def-suite layer :in model
+  :description "The layer shell's arithmetic: panels, bars and lockers.  A
+layer surface's exclusive zone is the one thing a status bar asks of a window
+manager, and river answers it with non_exclusive_area.  Turning that rectangle
+into the reservation the layout insets the tree by had no unit test at all;
+what needs a compositor is driven by the headless layer-shell client in
+tools/integration.lisp.")
 
 (def-suite outputs :in model
   :description "Monitors (#8).  One stack of workspaces and one viewport per

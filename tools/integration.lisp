@@ -64,7 +64,14 @@
 (require :sb-bsd-sockets)
 
 (handler-bind ((warning #'muffle-warning))
-  (asdf:load-system "latticewm"))
+  (asdf:load-system "latticewm")
+  ;; THE OTHER HALF OF THE LAYER-SHELL CONVERSATION.  A panel is a Wayland
+  ;; client, so driving the exclusive-zone path from here needs a client that
+  ;; is not the window manager: a second display connection, a wl_surface with
+  ;; a layer role and an exclusive zone on it.  tools/latticewm-layer-shell-client.asd
+  ;; is that client, and it is a system of its own because it is a test
+  ;; fixture and not part of the program.
+  (asdf:load-system "latticewm-layer-shell-client"))
 
 ;;; Read in the program's own vocabulary.  LOAD processes a file form by form,
 ;;; so the packages this one names exist by the time the reader reaches it.
@@ -76,7 +83,8 @@
   (:local-nicknames (#:c #:latticewm/core)
                     (#:p #:latticewm/policy)
                     (#:r #:latticewm/runtime)
-                    (#:w #:latticewm/wire)))
+                    (#:w #:latticewm/wire)
+                    (#:lc #:latticewm/layer-shell-client)))
 
 (in-package #:latticewm/integration)
 
@@ -2669,6 +2677,22 @@ a cell of ~d window~:p"
                 — needs hardware behind the device"))
 
        ;; ------------------------------------------------------------------
+       ;; THE LAYER SHELL, WITH A REAL PANEL ON IT.
+       ;;
+       ;; This section used to end in a structural skip: "no layer-shell client
+       ;; is available headless, so the exclusive-zone arithmetic is
+       ;; unexercised".  It was the one path in the program where the model was
+       ;; right and the screen was never asked -- river computes the usable area
+       ;; and sends non_exclusive_area, the hook turns it into edge numbers, and
+       ;; the layout insets the tree by them, and all three were covered only by
+       ;; constructing the rectangle they would have produced.
+       ;;
+       ;; A layer-shell client is a Wayland client, so it can be written in the
+       ;; same Lisp as the test: tools/layer-shell-client/ connects on a display
+       ;; connection of its own, binds zwlr_layer_shell_v1, makes one surface
+       ;; with an exclusive zone and maps it with a wl_shm buffer.  Everything
+       ;; below is then river's answer, and the window manager's answer to
+       ;; river, measured rather than arranged.
        (section "the layer shell"
          (cond
            ((null (r::server-layer-shell *server*))
@@ -2676,9 +2700,72 @@ a cell of ~d window~:p"
            (t
             (check t "zwlr_layer_shell_v1 is bound")
             (check (equal '(0 0 0 0) (layer-reserved-edges (current-output)))
-                   "and with no panels running it reserves nothing")))
-         (skip "a panel or a screen locker: no layer-shell client is available ~
-                headless, so the exclusive-zone arithmetic is unexercised"))
+                   "and with no panels running it reserves nothing")
+            (let* ((output (current-output))
+                   (whole (c:output-rect output))
+                   (before (wm (lambda () (outer-rect (current-policy) output))))
+                   (panel (handler-case
+                              (lc:open-layer-client :namespace "latticewm-integration")
+                            (error (condition)
+                              (check nil "the headless layer-shell client connects: ~a"
+                                     condition)
+                              nil))))
+              (when panel
+                (unwind-protect
+                     (progn
+                       (check (lc:layer-client-create-panel panel :height 40)
+                              "a layer-shell client maps a 40px panel on the top ~
+                               edge")
+                       (check (poll-until
+                               (lambda ()
+                                 (equal '(40 0 0 0)
+                                        (wm (lambda ()
+                                              (layer-reserved-edges
+                                               (current-output))))))
+                               10)
+                              "and river's non_exclusive_area makes the output ~
+                               reserve the strip the panel claimed")
+                       ;; THE COMPOSITOR'S OWN NUMBER, not just what the hook
+                       ;; derived from it: the area river said is left, in the
+                       ;; output's global coordinates.
+                       (let ((area (wm (lambda ()
+                                         (c:prop (current-output)
+                                                 :non-exclusive-area)))))
+                         (check (and area
+                                     (= (c:rect-x area) (c:rect-x whole))
+                                     (= (c:rect-y area) (+ (c:rect-y whole) 40))
+                                     (= (c:rect-w area) (c:rect-w whole))
+                                     (= (c:rect-h area) (- (c:rect-h whole) 40)))
+                                "as river's non_exclusive_area: the top 40px taken ~
+                                 out, the rest left whole (~s)" area))
+                       (check (settle)
+                              "and a manage sequence laid out again")
+                       ;; THE LAYOUT HONOURS IT.  The rectangle the tree is
+                       ;; laid out in is what a person means by "windows sit
+                       ;; above the bar", and it is the one number downstream of
+                       ;; the hook that nothing in this file had ever read with
+                       ;; a panel on screen.
+                       (let ((after (wm (lambda ()
+                                          (outer-rect (current-policy) output)))))
+                         (check (= (c:rect-y after) (+ 40 (c:rect-y before)))
+                                "so the rectangle the tree lays out in starts ~
+                                 40px lower (~d -> ~d)"
+                                (c:rect-y before) (c:rect-y after))
+                         (check (= (c:rect-h after) (- (c:rect-h before) 40))
+                                "and is 40px shorter (~d -> ~d)"
+                                (c:rect-h before) (c:rect-h after))))
+                  ;; The strip goes back when the panel does, or every section
+                  ;; after this one would be laying out into a screen 40px
+                  ;; shorter than the one it thinks it has.
+                  (lc:close-layer-client panel)
+                  (check (poll-until
+                          (lambda ()
+                            (equal '(0 0 0 0)
+                                   (wm (lambda ()
+                                         (layer-reserved-edges (current-output))))))
+                          10)
+                         "and when the panel hangs up, the reserved strip goes ~
+                          with it")))))))
 
        ;; ------------------------------------------------------------------
        ;; THE EXTENSION, AND THE ONE REQUEST NOTHING HAD EVER SENT.

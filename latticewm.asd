@@ -386,6 +386,11 @@ without a compositor — which is the whole model."
      (:file "test-profiles")
      (:file "test-hidden")
      (:file "test-outputs")
+     ;; The layer shell's arithmetic: the edge numbers a panel's exclusive
+     ;; zone turns into.  It had no unit test while the only thing that could
+     ;; have exercised it -- a layer surface -- was a structural skip in the
+     ;; integration suite.
+     (:file "test-layer")
      (:file "test-animation")
      (:file "test-shortcuts")
      (:file "test-pins")
