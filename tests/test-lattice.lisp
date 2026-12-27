@@ -2680,7 +2680,7 @@ threw the zoom away."
             "undo put the name back on the cell it was given to")
         (is (= 3 (l:cell-scale restored (l:cell 2 0)))
             "and the cell's scale back with it")
-        (is (equal "b" (at restored (list (l:cell 2 0)))))) ))))
+        (is (equal "b" (at restored (list (l:cell 2 0)))))) )))
 
 (test undo-after-insert-column-puts-track-sizes-back
   ;; The same for the track table: insert-column shifts column widths, and
