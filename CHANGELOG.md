@@ -26,6 +26,17 @@ be able to do before anyone else can depend on it.
 
 ## Unreleased
 
+The launcher extension now meets the rest of its issue. `launcher:enable`
+binds `Super+r` (or `launcher:*key*`) to the launcher when that key is free in
+the global keymap, so one key opens the prompt with no configuration, and
+`disable` removes exactly the binding it added without touching a key the user
+already owns. `fuzzy-score` and `rank-records` are documented generic functions
+that can be replaced with methods. Optional frecency is available behind
+`launcher:*frecency*`: successful runs are counted in
+`$XDG_STATE_HOME/latticewm/launcher-frecency.sexp` (falling back to
+`~/.local/state/`) and add `*frecency-weight*` points per use when ranking; it
+is off by default.
+
 Documentation-versus-code fixes, with three small code changes that make the
 documented behaviour true.  The auto-respawn package now answers to
 the nickname `ar` the README promises (#248), and declared-sessions registers

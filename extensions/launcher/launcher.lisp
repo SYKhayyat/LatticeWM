@@ -133,6 +133,149 @@ paths.")
 `foot -e cmd', `xterm -e cmd', `alacritty -e cmd' -- the flag is the one
 thing that differs, so it is the thing that is configurable.")
 
+(p:define-option *key* "Super+r"
+  "The key ENABLE binds to the LAUNCHER command, or NIL for no default key.
+
+Super+r is free in the shipped keymap.  ENABLE binds it only when that key is
+unbound: a key you already gave a meaning to is yours, and the launcher does
+not take it away.  Bind LAUNCHER yourself, or set this to NIL, if you would
+rather choose the key.")
+
+;;; ============================================================== frecency
+;;;
+;;; OPTIONAL, AND OFF BY DEFAULT.  A launcher that remembers what you run is
+;;; faster to use and less predictable to test: two runs of the same
+;;; keystrokes give the same list until somebody actually runs something.
+;;; So the counts live behind *FRECENCY*, in one small file under
+;;; $XDG_STATE_HOME, and the default ranking is what the tests pin.
+
+(p:define-option *frecency* nil
+  "Whether ranking rewards entries you have run before.
+
+Off by default: the launcher answers the same keystrokes the same way until
+you ask it to remember.  When T, every successful RUN-ENTRY counts the entry
+up in *FRECENCY-FILE*, and RANK-RECORDS adds *FRECENCY-WEIGHT* points per
+use (up to twenty uses) to that entry's match score.")
+
+(p:define-option *frecency-weight* 2
+  "Points one remembered use adds to an entry's score when *FRECENCY* is on.
+
+The bonus stops growing after twenty uses, so a command you ran a hundred
+times yesterday cannot outrank an exact match for what you typed today.")
+
+(p:define-option *frecency-file* nil
+  "Where frecency counts are kept, or NIL for $XDG_STATE_HOME/latticewm/launcher-frecency.sexp.
+
+Bound by tests, which must not write into the state directory of whoever
+runs them.")
+
+(defvar *frecency-table* '()
+  "Usage counts as an alist of (ID . COUNT), in memory.")
+
+(defvar *frecency-loaded* nil
+  "True once *FRECENCY-TABLE* has been read from disk (or found absent).")
+
+(defun frecency-file ()
+  "The file frecency counts live in.
+
+$XDG_STATE_HOME/latticewm/launcher-frecency.sexp, with the XDG Base
+Directory Specification's fallback of ~/.local/state when the variable is
+unset.  *FRECENCY-FILE* overrides both, which is what tests use."
+  (or *frecency-file*
+      (merge-pathnames
+       "latticewm/launcher-frecency.sexp"
+       (or (uiop:getenv-absolute-directory "XDG_STATE_HOME")
+           (merge-pathnames ".local/state/" (user-homedir-pathname))))))
+
+(defun record-id (record)
+  "A stable name for RECORD across reloads: its source and its title."
+  (format nil "~a:~a" (or (getf record :source) "") (or (getf record :title) "")))
+
+(defun load-frecency ()
+  "Read frecency counts from *FRECENCY-FILE* and answer the alist.
+
+A missing, unreadable or corrupt file answers an empty table: frecency is a
+convenience, and a promise the launcher cannot keep is worse than one it
+forgets.  The file is data and never code, so *READ-EVAL* is off while it is
+read."
+  (let ((file (frecency-file)))
+    (setf *frecency-table*
+          (handler-case
+              (if (probe-file file)
+                  (with-open-file (in file :external-format :utf-8)
+                    (let ((data (with-standard-io-syntax
+                                  (let ((*read-eval* nil))
+                                    (read in nil nil)))))
+                      (loop for row in data
+                            when (and (consp row)
+                                      (stringp (car row))
+                                      (realp (cdr row))
+                                      (plusp (cdr row)))
+                              collect (cons (car row)
+                                            (truncate (min 1000 (cdr row)))))))
+                  '())
+            (error () '())))
+    (setf *frecency-loaded* t)
+    *frecency-table*)
+
+(defun frecency-table ()
+  "The usage counts, read from disk at most once."
+  (unless *frecency-loaded*
+    (load-frecency))
+  *frecency-table*)
+
+(defun frecency-count (record)
+  "How many times RECORD has been run, or 0 when it has never been run."
+  (let ((row (assoc (record-id record) (frecency-table) :test #'string=)))
+    (if row (cdr row) 0)))
+
+(defun frecency-bonus (record)
+  "The frecency points RECORD has earned, or 0 when *FRECENCY* is off."
+  (if *frecency*
+      (* *frecency-weight* (min 20 (frecency-count record)))
+      0))
+
+(defun save-frecency ()
+  "Write the frecency counts to *FRECENCY-FILE*.
+
+Written through a temporary sibling and renamed, so a half-written file
+cannot replace one that was readable.  Failures are logged and swallowed: a
+launcher that cannot remember what you ran still starts what you ran."
+  (handler-case
+      (let* ((file (frecency-file))
+             (temporary
+               (merge-pathnames
+                (format nil "~a.~d.tmp" (file-namestring file)
+                        (sb-posix:getpid))
+                (uiop:pathname-directory-pathname file))))
+        (ensure-directories-exist file)
+        (with-open-file (out temporary :direction :output
+                                       :if-exists :supersede
+                                       :external-format :utf-8)
+          (with-standard-io-syntax
+            (prin1 *frecency-table* out)
+            (terpri out)))
+        (rename-file temporary file))
+    (error (condition)
+      (r:logmsg :warn "launcher: could not save frecency to ~a: ~a"
+                (frecency-file) condition)
+      nil))
+  *frecency-table*)
+
+(defun note-use (record)
+  "Count RECORD as run, save, and answer the new count.
+
+This is the only thing that writes a usage count; RANK-RECORDS only reads
+one.  A launcher with *FRECENCY* off never calls it."
+  (let* ((id (record-id record))
+         (table (frecency-table))
+         (row (assoc id table :test #'string=)))
+    (let ((count (if row (incf (cdr row)) 1)))
+      (unless row
+        (setf *frecency-table* (acons id count table)))
+      (save-frecency)
+      count)))
+
 ;;; ============================================================== scoring
 
 (defun letter-case-fold-p (a b)
@@ -150,13 +293,20 @@ it that way."
         (or (member previous '(#\Space #\- #\_ #\/ #\. #\:) :test #'char=)
             (and (lower-case-p previous) (upper-case-p here))))))
 
-(defun fuzzy-score (pattern string)
-  "How well PATTERN matches STRING as a subsequence, or NIL for no match.
+(defgeneric fuzzy-score (pattern string)
+  (:documentation
+   "How well PATTERN matches STRING as a subsequence, or NIL for no match.
 
 The number is a score, not a length: a match that starts a word beats one in
 the middle of one, and consecutive letters beat scattered ones, because that
 is the difference between typing three letters and typing three letters and
-getting the wrong thing.  Empty PATTERN matches everything equally."
+getting the wrong thing.  Empty PATTERN matches everything equally.
+
+A generic function so a user can replace the matching by defining a more
+specific method -- for example one that gives initials, abbreviations or a
+language-specific collation their own score -- without editing this file."))
+
+(defmethod fuzzy-score (pattern string)
   (cond
     ((zerop (length pattern)) 0)
     ((> (length pattern) (length string)) nil)
@@ -179,17 +329,26 @@ getting the wrong thing.  Empty PATTERN matches everything equally."
        ;; A shorter string that matched the same letters beat a longer one.
        (+ score (max 0 (- 8 (length string))))))))
 
-(defun rank-records (records pattern)
-  "RECORDS ordered best first for PATTERN, dropping the ones that do not match.
+(defgeneric rank-records (records pattern)
+  (:documentation
+   "RECORDS ordered best first for PATTERN, dropping the ones that do not match.
 
 Ties break on the title, so two runs of the same keystrokes give the same
 list: a prompt whose third row moves between openings is a prompt you have to
-read every time.  This is the function to replace if you want frecency,
-because it is one function and nothing else in the file ranks anything."
+read every time.
+
+A generic function, so a replacement is a method rather than a redefinition.
+The default method is FUZZY-SCORE plus, when *FRECENCY* is on, the entry's
+frecency bonus; a method of your own can rank by anything else."))
+
+(defmethod rank-records (records pattern)
   (let ((scored '()))
     (dolist (record records)
       (let ((score (fuzzy-score pattern (or (getf record :title) ""))))
-        (when score (push (cons score record) scored))))
+        (when score
+          (push (cons (if *frecency* (+ score (frecency-bonus record)) score)
+                      record)
+                scored))))
     (mapcar #'cdr
             (stable-sort scored
                          (lambda (a b)
@@ -271,7 +430,10 @@ message in the echo area and nothing else."
          (if (null action)
              (progn (r:notify "~a has nothing to run" title) nil)
              (handler-case
-                 (progn (funcall action) title)
+                 (progn (funcall action)
+                        (when *frecency*
+                          (ignore-errors (note-use record)))
+                        title)
                (error (condition)
                  (r:logmsg :warn "launcher: ~a failed: ~a" title condition)
                  (r:notify "~a failed: ~a" title condition)
@@ -689,7 +851,7 @@ Nothing is spawned by a shell and nothing is read as Lisp: an entry that
 names a program gets an argv list, and a calculation is parsed as arithmetic.
 Both of those are about the same thing -- this prompt accepts anything a
 person can type, so nothing it accepts may be executed as code."
-  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:no-key "ENABLE binds it to *KEY* (Super+r by default) when that key is free; otherwise bind it with DEFINE-KEY.")
   ()
   (unless *enabled*
     (r:notify "launcher is not enabled")
@@ -727,10 +889,31 @@ morning is."
 
 ;;; ============================================================== the switch
 
+(defvar *bound-key* nil
+  "The key ENABLE itself bound, or NIL when it bound none.
+
+Remembered so DISABLE removes exactly the binding ENABLE added and leaves a
+key you had already bound -- to something else, or to the launcher yourself --
+where it was.")
+
 (defun enable ()
   "Turn the launcher on.  Idempotent; the sources are read when you open the
-prompt rather than cached, so enabling restores whatever was defined before."
+prompt rather than cached, so enabling restores whatever was defined before.
+
+When *KEY* is set and that key is free in the global keymap, ENABLE binds it
+to the launcher command: one key opens the prompt, as soon as the module is
+enabled.  A key that already has a meaning is left alone."
   (setf *enabled* t)
+  (when (and *key* (null *bound-key*))
+    (let ((key (p:kbd *key*)))
+      (if (p:lookup-key p:*keymap* key)
+          (r:logmsg :warn "launcher: ~a is already bound; leaving it alone"
+                    *key*)
+          (progn (p:define-key p:*keymap* *key* '("launcher"))
+                 (setf *bound-key* *key*)
+                 ;; The keymap changed at run time, so river has to be told
+                 ;; about the new key; DEFINE-KEY itself cannot know.
+                 (r:rebind-keys)))))
   t)
 
 (defun disable ()
@@ -738,7 +921,12 @@ prompt rather than cached, so enabling restores whatever was defined before."
 
 Kept, because they were defined by you rather than by the module, and losing
 a registry of your own sources because you turned off one prompt would be the
-kind of thing that makes people stop turning things off (#170)."
+kind of thing that makes people stop turning things off (#170).  The key
+ENABLE bound is unbound again; a key somebody else owns is not touched."
+  (when *bound-key*
+    (p:define-key p:*keymap* *bound-key* nil)
+    (setf *bound-key* nil)
+    (r:rebind-keys))
   (setf *enabled* nil)
   t)
 
