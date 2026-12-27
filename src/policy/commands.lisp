@@ -246,10 +246,11 @@ see half a form."
     (let ((plist (list :name name :args arguments :source *command-source*
                        :depth *command-depth* :before before :after after)))
       (logmsg :debug "command ~a"
-              (let ((*print-pretty* nil) (*print-length* nil)
-                    (*print-level* nil) (*print-readably* nil)
-                    (*print-circle* nil) (*package* (find-package '#:cl-user)))
-                (prin1-to-string plist))))))
+              (encode-log-text
+               (let ((*print-pretty* nil) (*print-length* nil)
+                     (*print-level* nil) (*print-readably* nil)
+                     (*print-circle* nil) (*package* (find-package '#:cl-user)))
+                 (prin1-to-string plist)))))))
 
 (defun command-cursor ()
   "Where the cursor is now, for the log.  NIL when nothing can say."

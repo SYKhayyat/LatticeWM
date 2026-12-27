@@ -383,6 +383,28 @@ it has a writable state directory."
       (is (equal '(:at 4) (getf outer :after))
           "and again after everything it ran has finished"))))
 
+(test a-command-argument-with-a-newline-logs-on-one-physical-line
+  "#289: the log is read back a line at a time, so a string argument with a
+newline must not split the command record across two physical lines."
+  (let* ((argument (format nil "a~%b"))
+         (text (let ((p:*log-file* nil)
+                     (p:*log-to-stderr* t)
+                     (p:*log-level* :debug)
+                     (p:*log-stream* (make-string-output-stream)))
+                 (p::log-command "tag-window" (list argument) nil nil)
+                 (get-output-stream-string p:*log-stream*)))
+         (lines (with-input-from-string (in text)
+                  (loop for line = (read-line in nil) while line collect line))))
+    (is (= 1 (length lines))
+        "the whole command record is one physical line: ~s" text)
+    (let ((at (search "[debug] command " (first lines))))
+      (is (integerp at) "the record still has its marker")
+      (let ((*read-eval* nil)
+            (plist (read-from-string (p::decode-log-text (first lines)) t nil
+                                     :start (+ at (length "[debug] command ")))))
+        (is (equal (list argument) (getf plist :args))
+            "and the argument reads back with its real newline")))))
+
 (test an-unknown-command-logs-no-command-line
   (let ((text (let ((p:*log-file* nil)
                     (p:*log-to-stderr* t)
