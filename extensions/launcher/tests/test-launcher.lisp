@@ -416,6 +416,34 @@ rebound to something else after ENABLE keeps the user's binding."
 
 ;;; ============================================================== frecency
 
+(test a-capped-frecency-bonus-is-additive-and-the-doc-says-so
+  "#281: the cap is on the number of uses, not on the bonus's size relative
+to the match. Twenty remembered uses add 40 points at the default weight and
+can outrank an exact match, and the docstring states that real guarantee."
+  (let ((l:*frecency* t)
+        (l:*frecency-weight* 2)
+        (l::*frecency-loaded* t)
+        (l::*frecency-table* (list (cons "test:falkon" 100)))
+        (records (mapcar (lambda (title) (list :title title :source "test"))
+                         '("foot" "falkon"))))
+    (let ((falkon (find "falkon" records
+                        :key (lambda (record) (getf record :title))
+                        :test #'string=)))
+      (is (= 40 (l::frecency-bonus falkon))
+          "the bonus stops at twenty uses' worth: 20 * 2 = 40 points")
+      (is (equal '("falkon" "foot")
+                 (mapcar (lambda (record) (getf record :title))
+                         (l:rank-records records "fo")))
+          "a 40-point additive bonus does outrank the better match"))
+    (let ((doc (documentation 'l:*frecency-weight* 'variable)))
+      (is-true doc "the option still has a docstring")
+      (is (null (search "cannot outrank an exact match" doc))
+          "the docstring no longer promises something the bonus cannot keep")
+      (is (search "40" doc)
+          "it states the real default cap")
+      (is (search "add" (string-downcase doc))
+          "and that the bonus is added to the fuzzy score"))))
+
 (test frecency-is-off-by-default-and-never-touches-state
   (with-launcher
     (let ((l:*frecency* nil)

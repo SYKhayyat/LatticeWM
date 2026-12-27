@@ -160,8 +160,10 @@ use (up to twenty uses) to that entry's match score.")
 (p:define-option *frecency-weight* 2
   "Points one remembered use adds to an entry's score when *FRECENCY* is on.
 
-The bonus stops growing after twenty uses, so a command you ran a hundred
-times yesterday cannot outrank an exact match for what you typed today.")
+The bonus stops growing after twenty uses -- 40 points at the default weight --
+and is added straight to the fuzzy score.  It is additive, so a heavily used
+entry with a weaker match can outrank an exact match for what you typed today;
+lower this weight or turn *FRECENCY* off if the match should decide (#281).")
 
 (p:define-option *frecency-file* nil
   "Where frecency counts are kept, or NIL for $XDG_STATE_HOME/latticewm/launcher-frecency.sexp.
