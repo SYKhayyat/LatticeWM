@@ -42,6 +42,10 @@ motion runs straight through the cell boundary as though it were not there.")
    #:viewport #:viewport-origin #:viewport-cols #:viewport-rows
    #:viewport-cells #:viewport-contains-p #:ensure-visible
    #:zoom-index #:set-zoom #:zoom-origin #:cell-rects #:cell-tracks
+   ;; the camera's glide: DESIGN's open question, pan animation
+   #:*pan-animation* #:*pan-flight* #:*pan-timer-name* #:pan-origin
+   #:pan-viewport #:pan-cell-between #:pan-flight-advance #:pan-flight-tick
+   #:pan-flight-stop
    ;; the policy
    #:lattice-mixin #:lattice-policy #:lattice-policy-class
    #:*zoom-mode* #:*zoom-ladder* #:*cell-width* #:*cell-height* #:*cell-gap*

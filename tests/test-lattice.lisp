@@ -52,6 +52,23 @@
   (let ((to (p:find-motion-target policy root path direction)))
     (and to (at root to))))
 
+(defmacro with-lattice-world ((&rest bindings) &body body)
+  "A live world with the lattice enabled, and no compositor.
+
+Commands are safe to call: MARK-DIRTY no-ops without a server, so a verb
+changes the model and stops, which is exactly the half under test.
+
+Defined here with the other fixtures rather than beside the workspace tests
+that first needed it: a test is expanded when this file is loaded, and a
+macro defined further down the file is not yet a macro when it is."
+  `(let* ((r:*world* (c:make-world))
+          (world r:*world*)
+          (p:*policy* (make-instance 'p:conventional-policy))
+          ,@bindings)
+     (declare (ignorable world))
+     (l:enable :keys nil)
+     ,@body))
+
 ;;; ============================================================ the plane
 
 (test a-grid-answers-the-container-protocol
@@ -148,6 +165,115 @@
     (l:ensure-visible grid (l:cell 3 0))
     (is (equal (l:cell 1 0) (l:viewport-origin (l:grid-viewport grid)))
         "one cell past the edge shifts the view by exactly one column")))
+
+;;; ============================================== animated panning (L15)
+;;;
+;;; DESIGN's open question: panning is the one motion this program can
+;;; animate, because it is set_position only and resizes no window.  The
+;;; model is at the destination at once; what glides is the cell the plane is
+;;; *drawn* from, and the whole of the glide is arithmetic on seconds.
+
+(test a-pan-glides-through-the-cells-between-and-lands-on-its-destination
+  (unwind-protect
+       (progn
+         (setf (p:animation-for :pan) '(:linear 0.4))
+         (with-lattice-world ((l:*pan-animation* t))
+           (let* ((grid (l:current-grid))
+                  (viewport (l:grid-viewport grid))
+                  (rect (c:make-rect 0 0 800 600)))
+             (setf (l:viewport-cols viewport) 2
+                   (l:viewport-rows viewport) 2
+                   (l:viewport-origin viewport) (l:cell 0 0))
+             (is (l:cell-equal (l:cell 4 0) (l:pan :right 4))
+                 "the command answers with the destination")
+             (is (l:cell-equal (l:cell 4 0) (l:viewport-origin viewport))
+                 "the model is at the destination at once, as it always was")
+             (is (l:cell-equal (l:cell 0 0) (l:pan-origin grid))
+                 "and the drawing starts from where the plane was")
+             (is-true (gethash l:*pan-timer-name* r::*timers*)
+                      "the frame timer is on while the glide is in flight")
+             (is-false (l:pan-flight-advance 0.1)
+                       "a quarter of the way is not arrived")
+             (is (l:cell-equal (l:cell 1 0) (l:pan-origin grid))
+                 "a quarter of a four-cell pan is one cell on")
+             (is-false (l:pan-flight-advance 0.2))
+             (is (l:cell-equal (l:cell 2 0) (l:pan-origin grid)))
+             (is (l:cell-equal (l:cell 2 0)
+                               (caar (l:cell-rects p:*policy* grid rect)))
+                 "and the layout lays out from the cell the glide is at")
+             (is-true (l:pan-flight-advance 0.4)
+                      "four tenths is the whole of the :PAN transition")
+             (is (null l:*pan-flight*) "and the flight is over")
+             (is (null (gethash l:*pan-timer-name* r::*timers*))
+                 "the frame timer is off again -- a clock that ticks forever
+is a laptop fan")
+             (is (l:cell-equal (l:cell 4 0) (l:pan-origin grid))
+                 "the plane is drawn from the recorded origin again"))))
+    (l:pan-flight-stop)
+    (p:animation-forget :pan)))
+
+(test with-pan-animation-off-the-camera-arrives-at-once
+  "The option that turns the transition off: the plane is at the destination
+immediately and no frame timer is started."
+  (with-lattice-world ((l:*pan-animation* nil))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid)))
+      (setf (l:viewport-cols viewport) 2
+            (l:viewport-rows viewport) 2
+            (l:viewport-origin viewport) (l:cell 0 0))
+      (l:pan :right 2)
+      (is (l:cell-equal (l:cell 2 0) (l:pan-origin grid))
+          "the plane is drawn from the destination the moment it is asked for")
+      (is (null l:*pan-flight*))
+      (is (null (gethash l:*pan-timer-name* r::*timers*))))))
+
+(test a-pan-takes-its-timing-from-the-animation-table
+  "A pan is the :PAN transition, so its duration is the table's -- which
+already has a shipped answer -- and a duration of zero is `there already'."
+  (unwind-protect
+       (progn
+         (is (equal (list p:*animation-curve* p:*animation-duration*)
+                    (p:animation-for :pan))
+             "unconfigured, :PAN uses the shipped curve and duration")
+         (with-lattice-world ((l:*pan-animation* t))
+           (let* ((grid (l:current-grid))
+                  (viewport (l:grid-viewport grid)))
+             (setf (l:viewport-cols viewport) 2
+                   (l:viewport-rows viewport) 2
+                   (l:viewport-origin viewport) (l:cell 0 0))
+             (l:pan :right 1)
+             (is-true (gethash l:*pan-timer-name* r::*timers*)
+                      "the shipped default is a real, animated pan")
+             (l:pan-flight-stop)
+             (setf (p:animation-for :pan) '(:linear 0))
+             (setf (l:viewport-origin viewport) (l:cell 0 0))
+             (l:pan :right 1)
+             (is (null l:*pan-flight*)
+                 "zero duration starts no flight")
+             (is (l:cell-equal (l:cell 1 0) (l:pan-origin grid))))))
+    (l:pan-flight-stop)
+    (p:animation-forget :pan)))
+
+(test zooming-cuts-a-pan-in-flight-short
+  "Zoom is not animated and takes the camera at once: a glide still running
+must not keep drawing the plane from the old view."
+  (unwind-protect
+       (progn
+         (setf (p:animation-for :pan) '(:linear 10.0))
+         (with-lattice-world ((l:*pan-animation* t))
+           (let* ((grid (l:current-grid))
+                  (viewport (l:grid-viewport grid)))
+             (setf (l:viewport-cols viewport) 1
+                   (l:viewport-rows viewport) 1
+                   (l:viewport-origin viewport) (l:cell 0 0))
+             (l:goto-cell (l:cell 3 0))
+             (is-true l:*pan-flight* "goto panned and the pan is gliding")
+             (l:set-zoom grid 0 :focus (l:cell 3 0))
+             (is (null l:*pan-flight*) "zooming ended the glide")
+             (is (null (gethash l:*pan-timer-name* r::*timers*)))
+             (is (l:cell-equal (l:cell 3 0) (l:pan-origin grid))))))
+    (l:pan-flight-stop)
+    (p:animation-forget :pan)))
 
 ;;; ============================================================== layout
 
@@ -1741,18 +1867,7 @@ workspace behind it")))
 ;;; that grow the workspace list each built one by hand.  Nothing failed.  You
 ;;; simply arrived on workspace 7 and found that zoom did nothing.
 
-(defmacro with-lattice-world ((&rest bindings) &body body)
-  "A live world with the lattice enabled, and no compositor.
-
-Commands are safe to call: MARK-DIRTY no-ops without a server, so a verb
-changes the model and stops, which is exactly the half under test."
-  `(let* ((r:*world* (c:make-world))
-          (world r:*world*)
-          (p:*policy* (make-instance 'p:conventional-policy))
-          ,@bindings)
-     (declare (ignorable world))
-     (l:enable :keys nil)
-     ,@body))
+;;; WITH-LATTICE-WORLD lives with the other fixtures at the top of this file.
 
 (test every-workspace-born-after-enable-is-a-plane-too
   (with-lattice-world ()
