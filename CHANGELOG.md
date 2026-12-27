@@ -26,6 +26,17 @@ be able to do before anyone else can depend on it.
 
 ## Unreleased
 
+Three output-registration bugs (#210, #211, #212).  An output whose facts did
+not all arrive is re-queued for another manage sequence by
+`announce-new-outputs` itself instead of waiting for an unrelated keystroke,
+so a monitor whose name never arrives reaches the attempt cap and its warning
+(#210).  `:output-added` no longer accepts the default 1920x1080 placeholder
+rectangle as a reported size: the `:dimensions` and `:position` handlers record
+that river actually sent them, and knowability requires both (#211).  And
+`detach-output` removes an unplugged monitor from its shared-workspace group
+and re-leads or dissolves the survivors, so the remaining screen keeps a live
+leader and its layout rectangle is recomputed without the dead output (#212).
+
 Two integration flakes fixed at the root, and one real race behind them.
 `mark-dirty` called from a thread other than the window manager's (the harness's
 `settle` does) read `*sequence*` and set `SERVER-DIRTY` in place; caught between

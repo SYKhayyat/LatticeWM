@@ -782,12 +782,15 @@ accumulate rather than replace."
               :outputs (length (world-outputs *world*)))))
 
 (defvar *outputs-as-announced* '()
-  "(NAME WIDTH HEIGHT SCALE) for each output, read inside :OUTPUT-ADDED.")
+  "(NAME WIDTH HEIGHT SCALE SIZE-REPORTED POSITION-REPORTED) for each
+output, read inside :OUTPUT-ADDED.")
 
 (defun note-output-added (output)
   (let ((rect (output-rect output)))
     (push (list (output-name output) (rect-w rect) (rect-h rect)
-                (output-scale output))
+                (output-scale output)
+                (and (c:prop output :dimensions-known) t)
+                (and (c:prop output :position-known) t))
           *outputs-as-announced*)))
 
 (defun settle (&key (seconds 10))
@@ -3368,11 +3371,16 @@ a cell of ~d window~:p"
          ;; because afterwards they have all arrived either way.
          (check *outputs-as-announced* ":output-added ran for the headless output")
          (dolist (row *outputs-as-announced*)
-           (destructuring-bind (name width height scale) row
+           (destructuring-bind (name width height scale size-reported position-reported) row
              (check (and name (plusp (length name)))
                     "and the monitor already had its name: ~a" (or name "(none)"))
              (check (and (plusp width) (plusp height))
                     "and its size: ~dx~d" width height)
+             (check size-reported
+                    "and that size came from river, not the placeholder ~
+                     rectangle")
+             (check position-reported
+                    "and the position came from river too")
              (check (and (realp scale) (plusp scale))
                     "and its scale: ~a" scale)))
 
