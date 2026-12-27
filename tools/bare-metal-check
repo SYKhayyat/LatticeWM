@@ -802,6 +802,42 @@ def dorm(deadline, seconds):
     time.sleep(max(0.0, min(seconds, remaining(deadline))))
 
 
+def guide_owner(report, group, active, deadline, checklist, label, step=7.0):
+    """Keep the WM up while the owner works through the checklist (#276).
+
+    Each item is put on screen with notify in turn.  The session stays up
+    until the owner presses Shift+Super+Escape to quit LatticeWM (the runner
+    exits) or the hard --timeout deadline is reached.  Returns "owner quit"
+    or "timeout"; the caller's run_until stops the WM if it is still alive.
+    """
+    items = [item for item in checklist if item]
+    active.notify("BARE-METAL-CHECK %s: do the checklist on screen, then press "
+                  "Shift+Super+Escape to quit the WM when you are done" % label)
+    report.note("%s: session left running for the owner's checklist; "
+                "Shift+Super+Escape quits the WM when done" % group)
+    index = 0
+    while True:
+        if not active.alive():
+            report.result(group, "owner finished and quit the WM", "PASS",
+                          "session exited before the timeout")
+            return "owner quit"
+        left = remaining(deadline)
+        if left <= 0:
+            report.result(group, "owner finished and quit the WM", "NOTE",
+                          "session timeout reached; the script stops the WM")
+            return "timeout"
+        if items:
+            active.notify("BARE-METAL-CHECK %s [%d/%d]: %s"
+                          % (label, index % len(items) + 1, len(items),
+                             items[index % len(items)]))
+            index += 1
+        until = time.time() + min(step, left)
+        while time.time() < until:
+            if not active.alive():
+                break
+            time.sleep(min(0.5, max(0.0, until - time.time())))
+
+
 def interview(report, group, items):
     """Ask the human-only questions for one session, after the VT is back."""
     for question, instruction in items:
@@ -872,6 +908,30 @@ SESSION_INSTRUCTIONS = {
         "Anything you see goes into the post-session questions.",
     ],
 }
+
+# Short on-screen checklist items shown with notify, one after another, while
+# the Session 1/2/4 WM stays up for the owner (#276).
+SESSION1_CHECKLIST = [
+    "Super+Return, Super+O, Super+B spawn; Super+d/Super+s split; Super+hjkl and arrows focus",
+    "Shift/Alt/Ctrl+Super+hjkl move/swap/resize; Super+e equalize",
+    "Super+q vs Shift+Super+q empty pane; Super+f fullscreen; Super+m minimize",
+    "Super+1..0/PageUp/PageDown workspaces; Super+space float; Super+grave float focus",
+    "Super+z/Shift+Super+z undo/redo; Shift+Super+r restart; Super+/ help; Super+; eval",
+    "Use the real mouse: click each kind of pane and count misses (#158)",
+]
+
+SESSION2_CHECKLIST = [
+    "Super+minus/Super+equal zoom out/in; Ctrl+Super+0 reset; Shift+Super+equal fit",
+    "Super+hjkl focus in a cell; Alt+Super+hjkl across occupied cells; focus at edges",
+    "Ctrl+Super+hjkl resize; Shift+Ctrl+Super+hjkl pan; Alt+Super+t tidy",
+    "Super+p goto-named-cell; drag the plane and a pane to a neighbouring cell",
+    "Open coordinate overlay and map; preview all workspaces and peek; #155/#162/#163",
+]
+
+SESSION4_CHECKLIST = [
+    "Use your real setup for a while: spawn, split, focus, drag, switch workspaces",
+    "Write down every surprise verbatim for the Session 4 questions",
+]
 
 
 # --------------------------------------------------------------- session 1
@@ -1215,10 +1275,21 @@ def automate_session4(report, group, active, deadline, dwell):
             label = "%s x %s enabled %s; disabled in both orders" % (a, b, " then ".join(order))
             all_ok = True
             detail = []
-            # Both enable orders and both disable orders: enable A,B then
-            # disable A,B; then enable B,A then disable B,A.
-            for name, action in ((order[0], "enable"), (order[1], "enable"),
-                                 (order[0], "disable"), (order[1], "disable")):
+            # Both enable orders and both disable orders: enable A,B, let the
+            # owner try the pair while it is composed, then disable A,B; then
+            # enable B,A in the next round.
+            for name, action in ((order[0], "enable"), (order[1], "enable")):
+                ok, out, err, code = run_form(display, ext_form(name, action))
+                if not ok:
+                    all_ok = False
+                    detail.append("%s %s: %s" % (action, name, out or err or code))
+            if all_ok:
+                active.notify("BARE-METAL-CHECK %s x %s enabled %s (%s): "
+                              "try the action now (%ds)"
+                              % (a, b, " then ".join(order), pair_group,
+                                 max(1, int(dwell))))
+                dorm(deadline, dwell)
+            for name, action in ((order[0], "disable"), (order[1], "disable")):
                 ok, out, err, code = run_form(display, ext_form(name, action))
                 if not ok:
                     all_ok = False
@@ -1226,8 +1297,6 @@ def automate_session4(report, group, active, deadline, dwell):
             clean, why = invariants_clean(display)
             report.result(group, label, "PASS" if all_ok and clean else "FAIL",
                           "; ".join(detail) or why or "both orders clean")
-            if pair_group == "layout":
-                dorm(deadline, min(dwell, 3))
     for name in ("scrolling-columns", "grid"):
         run_form(display, ext_form(name, "disable"))
 
@@ -1328,12 +1397,18 @@ def run_session_phase(report, args, user, number, desktop, before_vt, log_dir):
                       "display=%s" % active.display)
         if number == "1":
             automate_session1(report, group, active.display)
+            guide_owner(report, group, active, deadline, SESSION1_CHECKLIST,
+                        "Session 1")
         elif number == "2":
             automate_session2(report, group, active.display)
+            guide_owner(report, group, active, deadline, SESSION2_CHECKLIST,
+                        "Session 2")
         elif number == "3":
             automate_session3(report, group, active, deadline, args.extension_seconds)
         elif number == "4":
             automate_session4(report, group, active, deadline, args.pair_seconds)
+            guide_owner(report, group, active, deadline, SESSION4_CHECKLIST,
+                        "Session 4")
         elif number == "5":
             automate_session5(report, group, active, deadline, args.hardware_wait)
         return "finished"
@@ -1567,6 +1642,36 @@ def selftest():
         for action in ("enable", "disable"):
             assert ("%s:" % name) not in ext_form(name, action), \
                 "%s %s form names the package before it exists" % (name, action)
+
+    # Issue #276: the session stays up for the owner's checklist, one notify
+    # per item, until the owner quits the WM or the deadline is reached.
+    class FakeActive:
+        def __init__(self, living):
+            self.living = living
+            self.notes = []
+            self.checks = 0
+
+        def alive(self):
+            self.checks += 1
+            return self.living(self.checks)
+
+        def notify(self, message):
+            self.notes.append(message)
+
+    guide_report = Report(Path(temporary) / "guide.txt")
+    fake = FakeActive(lambda n: n < 3)
+    verdict = guide_owner(guide_report, "selftest", fake, time.time() + 5,
+                          ["do the thing"], "Selftest", step=0.01)
+    assert verdict == "owner quit", "a WM the owner quit ends the guide"
+    assert any("do the thing" in n for n in fake.notes), \
+        "the checklist item is shown on screen with notify"
+    assert any("Shift+Super+Escape" in n for n in fake.notes), \
+        "the owner is told how to finish the session"
+    fake2 = FakeActive(lambda n: True)
+    verdict2 = guide_owner(guide_report, "selftest", fake2, time.time() + 0.05,
+                           ["do the thing"], "Selftest", step=0.01)
+    assert verdict2 == "timeout", "the guide never runs past the hard deadline"
+    guide_report.close()
 
     report.close()
     text = path.read_text(encoding="utf-8")
