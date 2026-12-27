@@ -32,6 +32,10 @@
 
 (declaim (ftype (function (t) t) install-share))
 
+;; PIN-WORKSPACE grows the workspace stack before showing a workspace beyond
+;; the current stack (#290); GROW-WORKSPACES-TO lives in verbs.lisp.
+(declaim (ftype (function (t t) t) grow-workspaces-to))
+
 (defun name-outputs ()
   "Give every output the name of the wl_output it named, once both are known.
 
@@ -686,21 +690,30 @@ same table, edited by a command instead of by a config file."
   (let ((name (and output (c:output-name output))))
     (cond ((null name) (notify "that screen has no name yet") nil)
           ((not (integerp which)) (notify "which workspace?") nil)
+          ((< which 1) (notify "workspace numbers start at one") nil)
           (t
-           (let ((entry (assoc which *workspace-pins* :test #'eql)))
+           (let ((index (1- which))
+                 (entry (assoc which *workspace-pins* :test #'eql)))
              (if entry
                  (setf (cdr entry) name)
                  (setf *workspace-pins*
-                       (sort (acons which name *workspace-pins*) #'< :key #'car))))
-           ;; Pinning a workspace onto the screen it is on is what makes it
-           ;; stay; pinning it *elsewhere* is a request to move it there, and a
-           ;; pin that left the workspace on the wrong screen until something
-           ;; else happened would be a pin you cannot check.
-           (show-workspace-on output (1- which))
-           (relayout)
-           (request-manage)
-           (notify "workspace ~d is pinned to ~a" which name)
-           which))))
+                       (sort (acons which name *workspace-pins*) #'< :key #'car)))
+             ;; #290: the requested workspace may be beyond the current stack,
+             ;; and SHOW-WORKSPACE-ON only stores the index while RELAYOUT's
+             ;; ENSURE-WORKSPACES-FOR-OUTPUTS repairs an index that does not
+             ;; exist.  Grow the stack first so the pin really puts workspace
+             ;; WHICH on OUTPUT and the table and the screen agree.
+             (let ((stack (c:world-workspaces *world*)))
+               (when stack (grow-workspaces-to stack index)))
+             ;; Pinning a workspace onto the screen it is on is what makes it
+             ;; stay; pinning it *elsewhere* is a request to move it there, and a
+             ;; pin that left the workspace on the wrong screen until something
+             ;; else happened would be a pin you cannot check.
+             (show-workspace-on output index)
+             (relayout)
+             (request-manage)
+             (notify "workspace ~d is pinned to ~a" which name)
+             which)))))
 
 (defcommand unpin-workspace (which)
   "Let a workspace go anywhere again."
