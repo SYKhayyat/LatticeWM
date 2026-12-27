@@ -724,8 +724,9 @@ is different on every row, which is what makes it a glyph."
 The journal's :OVERLAY entry measures from here, not from the commit: the
 drawing is the frame's cost, and a commit by itself is a few attach and
 damage calls that read as 0.0 ms while the help screen spent 136 ms putting
-text into the buffer.  NIL when an overlay commits without drawing through
-ENSURE-OVERLAY, and then the commit time is the only thing there is to measure.")
+text into the buffer.  NIL between frames; set by ENSURE-OVERLAY at the start
+of a frame, consumed and cleared by OVERLAY-COMMIT, and cleared by
+OVERLAY-HIDE.")
    (committed :initform nil :accessor overlay-committed
               :documentation
               "The buffer the compositor is showing, which is the one the
