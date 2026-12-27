@@ -35,9 +35,9 @@
 (in-package #:latticewm/layer-shell-client)
 
 (defstruct (layer-client (:constructor %make-layer-client (display namespace)))
+  "The string the layer surface is named by in the compositor's logs."
   display
   namespace
-  "The string the layer surface is named by in the compositor's logs."
   registry
   compositor
   shm
