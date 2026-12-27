@@ -266,41 +266,49 @@ window-management state."
     ;; `stop taking it'.  Disabled rather than destroyed, because resuming is
     ;; the same set coming back and a destroyed object cannot be re-enabled.
     (dolist (entry wanted)
-      (let ((key (car entry)))
-        (unless (gethash key (seat-bound-keys seat))
-          (let ((binding (best-effort "get_xkb_binding"
-                           (w:bindings-get-xkb-binding
-                            bindings (seat-proxy seat) (car key) (cdr key)))))
-            (when binding
-              (setf (gethash key (seat-bound-keys seat)) binding)
-              (push (let ((key key))
-                      (progn
-                        (load-time-value
-                         (declare-handled-events "river_xkb_binding_v1"
-                                                 '(:pressed))
-                         t)
-                        (lambda (event &rest arguments)
-                          (declare (ignore arguments))
-                          (with-abandon
-                            (case event
-                              ;; AS THIS SEAT.  Every command a key press
-                              ;; runs is that person's command: it moves their
-                              ;; cursor and focuses their window, which is the
-                              ;; whole of what a second seat is for.
-                              (:pressed (let ((p:*seat* (seat-key seat)))
-                                          (p:note-user-activity)
-                                          (when (handle-key key)
-                                            (after-command))))
-                              (t nil))))))
-                    (wl:wl-proxy-hooks binding))
-              (best-effort "enable binding" (w:binding-enable binding))))))
+      (let* ((key (car entry))
+             (binding (gethash key (seat-bound-keys seat))))
+        (unless binding
+          (setf binding
+                (best-effort "get_xkb_binding"
+                  (w:bindings-get-xkb-binding
+                   bindings (seat-proxy seat) (car key) (cdr key))))
+          (when binding
+            (setf (gethash key (seat-bound-keys seat)) binding)
+            (push (let ((key key))
+                    (progn
+                      (load-time-value
+                       (declare-handled-events "river_xkb_binding_v1"
+                                               '(:pressed))
+                       t)
+                      (lambda (event &rest arguments)
+                        (declare (ignore arguments))
+                        (with-abandon
+                          (case event
+                            ;; AS THIS SEAT.  Every command a key press
+                            ;; runs is that person's command: it moves their
+                            ;; cursor and focuses their window, which is the
+                            ;; whole of what a second seat is for.
+                            (:pressed (let ((p:*seat* (seat-key seat)))
+                                        (p:note-user-activity)
+                                        (when (handle-key key)
+                                          (after-command))))
+                            (t nil))))))
+                  (wl:wl-proxy-hooks binding))))
+        ;; #306: RE-ENABLE WHAT SUSPENDING DISABLED.  Disabling rather than
+        ;; destroying is only useful if resuming enables the same objects
+        ;; again; this call used to live inside the "create a new binding"
+        ;; branch above, so every binding that survived a suspension stayed
+        ;; disabled at the compositor for the rest of the session.
+        (when binding
+          (best-effort "enable binding" (w:binding-enable binding)))))
     (maphash (lambda (key binding)
                (unless (assoc key wanted :test #'equal)
                  (best-effort "disable binding" (w:binding-disable binding))))
              (seat-bound-keys seat))
     (logmsg :info "~d key~:p bound~@[, ~d held back~]"
             (hash-table-count (seat-bound-keys seat))
-            (when (p:keys-suspended-p) (length wanted))))))
+            (when (p:keys-suspended-p) (length wanted)))))
 
 (defun rebind-keys ()
   "Re-register bindings after the keymap changed at a REPL.

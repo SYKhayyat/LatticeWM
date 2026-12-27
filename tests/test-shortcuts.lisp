@@ -18,6 +18,16 @@ later suite's key test a lie."
         (progn (p:take-keys-back) ,@body)
      (p:take-keys-back)))
 
+(defclass fake-xkb-binding ()
+  ((hooks :initform nil :accessor fake-xkb-binding-hooks)
+   (data :initarg :data :reader fake-xkb-binding-data)))
+
+(defmethod wl:wl-proxy-hooks ((binding fake-xkb-binding))
+  (fake-xkb-binding-hooks binding))
+
+(defmethod (setf wl:wl-proxy-hooks) (hooks (binding fake-xkb-binding))
+  (setf (fake-xkb-binding-hooks binding) hooks))
+
 (defmacro with-a-keymap (&body body)
   "Run BODY over a keymap that exists.
 
@@ -245,3 +255,61 @@ register, not the shifted keysym `question'."
                "and pressing it opens the submap")
       (is-true (typep p:*pending-keymap* 'p:keymap)
                "the help submap is now pending"))))
+
+(test resuming-keys-re-enables-the-bindings-suspending-disabled
+  "Issue #306: suspend-keys disables the ordinary bindings and enables only
+the way back; resume-keys must enable the surviving objects again, not only
+the ones it creates."
+  (with-the-keys-restored
+    (let* ((server (make-instance 'r::server :display nil))
+           (seat (make-instance 'r::seat :proxy nil))
+           (bindings-table (make-hash-table :test #'equal))
+           (enabled (make-hash-table :test #'eq))
+           (saved '()))
+      (setf (r::server-seats server) (list seat)
+            (r::server-default-seat server) seat
+            (r::server-bindings server) :fake-bindings)
+      (setf p:*log-level* nil
+            p:*policy* (policy)
+            p:*keymap* (p:make-keymap)
+            p:*pending-keymap* nil)
+      (labels ((stub (name replacement)
+                 (push (cons name (symbol-function name)) saved)
+                 (setf (symbol-function name) replacement)))
+        (unwind-protect
+             (progn
+               (stub 'w:bindings-get-xkb-binding
+                     (lambda (bindings proxy keysym modifiers)
+                       (declare (ignore bindings proxy))
+                       (let ((key (cons keysym modifiers)))
+                         (or (gethash key bindings-table)
+                             (setf (gethash key bindings-table)
+                                   (make-instance 'fake-xkb-binding
+                                                  :data (list keysym modifiers)))))))
+               (stub 'w:binding-enable
+                     (lambda (binding)
+                       (setf (gethash binding enabled) t)))
+               (stub 'w:binding-disable
+                     (lambda (binding)
+                       (setf (gethash binding enabled) nil)))
+               (let ((r:*server* server))
+                 (p:install-default-keymap p:*keymap*)
+                 (r::register-bindings seat)
+                 (is (> (hash-table-count bindings-table) 20)
+                     "the shipped map registered its chords")
+                 (p:give-keys-away)
+                 (r::register-bindings seat)
+                 (let ((way-back (gethash (p:way-back-key) bindings-table)))
+                   (is-true way-back)
+                   (is-true (gethash way-back enabled)
+                            "the way back is enabled while suspended"))
+                 (p:take-keys-back)
+                 (r::register-bindings seat)
+                 (dolist (entry (p:bindable-keys))
+                   (let ((binding (gethash (car entry) bindings-table)))
+                     (is-true binding)
+                     (is-true (gethash binding enabled)
+                              "~a is enabled again after resuming"
+                              (p:key-to-string (car entry)))))))
+          (dolist (pair saved)
+            (setf (symbol-function (car pair)) (cdr pair))))))))
