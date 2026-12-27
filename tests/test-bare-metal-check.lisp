@@ -104,13 +104,17 @@ runs: tool reuse, safety, prompts, results file and the Session 3 wording.")
           "the formerly load-only ~a is in the Session 3 table" name))))
 
 (test the-guided-run-selftest-passes
-  (let ((python (or (uiop:find-program "python3")
-                    (uiop:find-program "python"))))
+  (let ((python (find-if (lambda (name)
+                           (eql 0 (ignore-errors
+                                   (nth-value 2 (uiop:run-program
+                                                 (list name "--version")
+                                                 :ignore-error-status t)))))
+                         '("python3" "python"))))
     (if (null python)
         (is-true t "python3 is not on PATH; offline python selftest skipped")
         (multiple-value-bind (output error code)
             (uiop:run-program
-             (list (namestring python)
+             (list python
                    (namestring (merge-pathnames "tools/bare-metal-check"
                                                 (asdf:system-source-directory
                                                  "latticewm")))
