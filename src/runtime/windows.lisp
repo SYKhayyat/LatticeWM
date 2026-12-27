@@ -250,6 +250,22 @@ legal."
     (when (or pending requeued) (mark-dirty))
     (when requeued (request-manage))))
 
+(defun place-unlisted-window (policy world window)
+  "Give WINDOW a place when a restored layout does not mention it (#299).
+
+RESTORE-SNAPSHOT and LOAD-STATE call P:ON-WINDOW-OPEN for a live window the
+restored layout does not list.  For a window the policy floats that answer is
+NIL, which is only half a placement: the runtime path follows it with
+FLOAT-WINDOW-NOW.  A floating window with no float record is placed nowhere,
+so EMIT-FLOATS never sees it and HIDE-UNPLACED-WINDOWS hides it for ever."
+  (let ((path (guarded "replace unlisted window"
+                (p:on-window-open policy world window))))
+    (when (and (null path) (c:window-floating-p window))
+      (guarded "float unlisted window"
+        (float-window-now policy window
+                          :focus (and (c:prop window :focus-on-open t) t))))
+    path))
+
 (defun declare-window-capabilities (policy window)
   "Tell river which window-menu buttons to draw, and who decorates.
 

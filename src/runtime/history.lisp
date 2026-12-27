@@ -389,11 +389,14 @@ changed."
     (let ((restored (c:node-windows (c:world-root *world*))))
       (dolist (window (all-windows))
         (unless (or (member window restored)
-                    (c:window-floating-p window)
+                    ;; A LIVE FLOAT THE SNAPSHOT STILL HOLDS IS ALREADY PLACED;
+                    ;; one whose record RECONCILE-FLOATS dropped (#299) is not,
+                    ;; and skipping it on the stale flag hid it for ever.
+                    (and (c:window-floating-p window)
+                         (c:float-of-window *world* window))
                     (c:window-minimized-p window)
                     (not (c:window-live-p window)))
-          (guarded "replace unlisted window"
-            (p:on-window-open (p:current-policy) *world* window)))))
+          (place-unlisted-window (p:current-policy) *world* window))))
     (mark-dirty)
     (request-manage)
     ;; And the tree we just installed is the new baseline, so the settle that

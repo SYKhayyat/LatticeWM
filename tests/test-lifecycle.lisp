@@ -1863,6 +1863,42 @@ could be put into the tree twice."
     (is (c:window-floating-p b)
         "and restores the floating flag the restored record implies")))
 
+(test undo-refloats-an-unlisted-dialog-instead-of-losing-it
+  "#299: a live floating window the restored snapshot did not list lost its
+float record in RECONCILE-FLOATS and was then skipped by the unlisted-window
+loop because WINDOW-FLOATING-P was still true.  It was alive, in no tree and
+on no float list, so EMIT-FLOATS never emitted it and HIDE-UNPLACED-WINDOWS
+hid it for ever."
+  (let* ((world (fresh-world))
+         (pol (policy))
+         (server (make-instance 'r::server))
+         (a (win "a"))
+         (dialog (win "dialog"))
+         (r:*world* world)
+         (r:*server* server)
+         (p:*policy* pol)
+         (p:*seat* nil)
+         (p:*echo-message* nil)
+         (p:*log-level* nil)
+         (r::*placement-attempts* (make-hash-table :test #'eq)))
+    (fresh-undo-state world)
+    (p:on-window-open pol world a)
+    (settle "start")
+    (setf (c:window-parent-window dialog) a)
+    (is (null (p:on-window-open pol world dialog))
+        "the dialog floats, so the policy answers with no tiled path")
+    (r:float-window-now pol dialog)
+    (setf (gethash a (r::server-windows server)) a
+          (gethash dialog (r::server-windows server)) dialog)
+    (settle "dialog")
+    (funcall (find-symbol "UNDO" (find-package "LATTICEWM/RUNTIME")))
+    (let ((float (c:float-of-window world dialog)))
+      (is-true float "the unlisted dialog got its float record back")
+      (is-true (c:window-floating-p dialog)
+               "with the floating flag the restored record implies")
+      (is (member :floating (c:window-state world dialog))
+          "so WINDOW-STATE reports it as floating, not unplaced"))))
+
 (defun float-rect-values (world window)
   "The rectangle WORLD has WINDOW floating at, as four numbers, or NIL."
   (let ((float (c:float-of-window world window)))
