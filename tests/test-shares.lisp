@@ -258,7 +258,8 @@ next layout."
           (p:*debug-on-error* nil)
           (r::*unannounced-outputs* '()))
       (r:share-workspace :right)              ; left leads, middle follows
-      (is (= 1 (length (r::output-contents p:*policy*))) "one plane")
+      (is (= 2 (length (r::output-contents p:*policy*)))
+          "the pair draws one plane, and the screen that did not join its own")
       (detach-for-test left)
       (is (null (c:output-share-group left))
           "the unplugged output has no group to follow")
