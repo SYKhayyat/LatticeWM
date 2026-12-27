@@ -88,7 +88,9 @@ REPL.  Same treatment as `attached:' in the hook surface, for the same reason."
                         Exits non-zero if any form signalled or was unreachable
 
   --no-config           ignore the configuration file
-  --no-restore          ignore the saved layout
+  --no-restore          start from an empty layout and leave the saved one alone
+                        (implies --no-save, so the saved layout is not replaced)
+  --no-save             never write the saved layout, while running or on exit
   --no-ipc              do not open the control socket
   --swank-port N        start a SWANK REPL on this port (off by default)
   --log-level LEVEL     debug, info, warn, error, or none
@@ -172,7 +174,7 @@ found this immediately: (lattice:enable) needs a world, and there was none."
     ("--list-options" . 0) ("--list-commands" . 0) ("--list-keys" . 0)
     ("--extension-surface" . 0) ("--container-surface" . 0) ("--hooks" . 0)
     ("--write-config" . 0) ("--check-config" . 0)
-    ("--no-config" . 0) ("--no-restore" . 0) ("--no-ipc" . 0)
+    ("--no-config" . 0) ("--no-restore" . 0) ("--no-save" . 0) ("--no-ipc" . 0)
     ("--eval" . 1) ("--swank-port" . 1) ("--log-level" . 1) ("--log-file" . 1))
   "Every accepted option, and how many values each takes.
 
@@ -239,6 +241,17 @@ pretending a missing value is a typo."
                        (when problem (push problem problems)))
                      (incf i 2)))))))
     (values (nreverse unknown) (nreverse problems))))
+
+(defun layout-saves-enabled (arguments)
+  "Whether a session started with ARGUMENTS may write the saved layout.
+
+--no-save says it may not, and so does --no-restore: a session that ignores
+the saved layout and starts from an empty one used to save that empty trial
+layout over the saved file on exit, destroying exactly what the flag was there
+to keep (#202).  A session that wants to replace the saved layout starts
+without --no-restore."
+  (not (or (member "--no-save" arguments :test #'string=)
+           (member "--no-restore" arguments :test #'string=))))
 
 (defun suggest-flag (argument)
   "The accepted flag ARGUMENT was most likely meant to be, or NIL.
@@ -374,7 +387,8 @@ useful if a non-zero exit means what it says."
                                 ;; backwards.
                                 :ipc (if (flag "--no-ipc") nil :default)
                                 :config (not (flag "--no-config"))
-                                :restore (not (flag "--no-restore")))))
+                                :restore (not (flag "--no-restore"))
+                                :save (layout-saves-enabled arguments))))
            ;; RESTART-WM's other half, and it is here rather than in the
            ;; command because river hands window management to one client at a
            ;; time.  START has returned, so wl_display_disconnect has run and

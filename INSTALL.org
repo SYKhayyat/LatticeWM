@@ -461,7 +461,8 @@ and is not actually verified — is in [[file:doc/TROUBLESHOOTING.org][doc/TROUB
   drawn — press =Super+Return= for a terminal, or =Super+/= for the keymap.
 - *A change to =init.lisp= broke it.*  Start with =--no-config=.  An error in
   the file is already logged rather than fatal, but this skips it entirely.
-- *It will not start after a crash.*  =--no-restore= ignores the saved layout.
+- *It will not start after a crash.*  =--no-restore= ignores the saved layout,
+  and leaves it untouched when the session ends instead of saving over it.
 - *Nothing responds to keys.*  Check =river -version=; below 0.4 the window
   management protocol is absent and LatticeWM cannot bind anything.
 - *You want to see what it is doing.*  =--log-level debug=, and

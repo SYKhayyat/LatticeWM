@@ -36,8 +36,10 @@ cd "$REPO" || exit 1
 # A NESTED TEST MUST NOT TOUCH THE REAL SESSION'S STATE.  STATE.LISP, THE
 # SCRATCHPAD CLAIMS AND THE LOG LIVE UNDER XDG_STATE_HOME, and a nested run
 # with --no-restore used to save its empty trial layout over the layout a real
-# session had saved.  Give each nested run a state directory of its own beside
-# its logs; the real ~/.local/state/latticewm is then untouched.
+# session had saved.  --no-restore now implies --no-save (#202), but the
+# scratchpad claims and the log still belong to the session, so give each
+# nested run a state directory of its own beside its logs; the real
+# ~/.local/state/latticewm is then untouched.
 export XDG_STATE_HOME=${LATTICEWM_NESTED_STATE_HOME:-$logs/nested-state-$stamp}
 mkdir -p "$XDG_STATE_HOME"
 

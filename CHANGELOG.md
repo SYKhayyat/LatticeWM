@@ -52,6 +52,12 @@ forgetting the window.  The integration suite gained a section that stops a
 client with SIGSTOP, so the late client is deterministic, and requires the
 reset to end it.
 
+An `:overlay` journal entry's `:MS` now measures the whole frame: from when
+`ensure-overlay` hands out the canvas, through the drawer's work, to the commit.
+It used to start inside `overlay-commit`, so a help screen that spent 136 ms
+laying out and drawing its text was recorded as 0.0 ms while the render
+sequence around it showed the real cost (#203).
+
 Two integration flakes fixed at the root, and one real race behind them.
 `mark-dirty` called from a thread other than the window manager's (the harness's
 `settle` does) read `*sequence*` and set `SERVER-DIRTY` in place; caught between
@@ -124,6 +130,12 @@ pane's key hint was centred inside its box without being narrowed to fit, so a
 long key list overflowed both sides past the rectangle `overlay-drew`
 recorded, and the next frame's erase left the overflow pixels on screen.  The
 hint is now truncated to the box.
+
+`--no-restore` no longer saves its empty trial layout over the saved one at
+exit: it implies the new `--no-save`, which stops the debounced, shutdown and
+emergency saves for that session.  A session started with `--no-save` alone
+still restores the saved layout and never writes it.  To replace the saved
+layout, start without `--no-restore` (or remove `state.lisp` yourself).
 
 ## 0.3.0
 

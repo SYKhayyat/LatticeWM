@@ -191,6 +191,12 @@ cannot be read is moved aside — to =state.lisp.corrupt=, or to
 =state.lisp.v<n>= for a version this build does not know — before anything
 overwrites it.  =--no-restore= is still the escape hatch for the case those
 copies cannot cover: a layout that loads but that you do not want back.
+It also turns saving off (it implies =--no-save=), so the session you start
+from an empty layout does not write that trial layout over the one you kept;
+remove =state.lisp= yourself if replacing it is what you want.
+
+=--no-save= on its own restores the saved layout but never writes it, while
+running or on exit — for a session you do not want to keep.
 
 ** LatticeWM does not appear at my login screen
 

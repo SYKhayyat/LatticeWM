@@ -312,7 +312,11 @@ Found by a session recorder writing its ending block twice."
   (unless *shutdown-run*
     (setf *shutdown-run* t)
     (run-hooks :shutdown)
-    (save-state)
+    ;; Not when the session was started with --no-save, or with --no-restore,
+    ;; which implies it (#202).  The hooks still run: refusing to write the
+    ;; saved layout is not refusing to shut down.
+    (when *layout-saving-enabled*
+      (save-state))
     (save-replay-snapshot)))
 
 (defun run-manage-sequence ()
