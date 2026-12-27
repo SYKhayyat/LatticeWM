@@ -33,9 +33,9 @@ matching entry wins.  =clear-transient-rules= disarms everything.
 Commands: =float-next= (prompt for an app-id), =workspace-next= (app-id and
 workspace), =clear-transient-rules=.  All reachable after =(transient-rules:enable)=.
 
-=disable= stops the queue being consulted without touching it; armed entries
-survive across disable/enable, because arming a rule is the user's statement
-of intent and switching a module off is not permission to lose it.
+=disable= stops the queue being consulted and also clears it: armed entries do
+not survive across disable/enable, so re-enable the module and arm again if
+you switch it off with a rule still waiting.
 
 * Composition notes
 
@@ -55,6 +55,6 @@ Verified under the headless test world: consult-before-permanent ordering,
 per-entry consumption, most-recent-wins, non-matching windows leaving the
 queue armed, =:float= placement honoured and consumed by the real placement
 path, =:workspace= growth of the workspace list without moving the cursor,
-disable/clear semantics, and enable idempotence.  The prompt verbs are bound
+disable/clear semantics (both disarm waiting rules), and enable idempotence.  The prompt verbs are bound
 through the same install-vocabulary path as every other module but the
 interactive prompt itself only runs against a live compositor.

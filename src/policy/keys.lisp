@@ -435,6 +435,25 @@ people to press it.  Nothing said anything, because nothing was watching.
 Re-binding a key to the same command is silent, so reloading a config file
 says nothing.")
 
+(defvar *default-bindings* (make-hash-table :test #'eq)
+  "KEYMAP -> hash table of the bindings INSTALL-DEFAULT-KEYMAP installed there.
+
+Remembered so that reinstalling the default keymap -- after *MODIFIER* changes
+in the configuration file -- can take the old generated bindings back out
+without touching anything the user or an extension put there (#252).")
+
+(defvar *custom-bindings* (make-hash-table :test #'eq)
+  "KEYMAP -> hash table of the keys somebody other than the default keymap bound.
+
+A key in this table wins over a generated default, and is never removed when
+the defaults are regenerated for a new *MODIFIER*.")
+
+(defvar *default-keymap-install* nil
+  "(KEYMAP . INSTALLED) while INSTALL-DEFAULT-KEYMAP is running, else NIL.
+
+Lets DEFINE-KEY tell a generated default from a user binding: a default is
+recorded in INSTALLED and skipped wherever the user already bound the key.")
+
 (defun define-key (keymap spec target)
   "Bind SPEC in KEYMAP to TARGET.
 
@@ -449,7 +468,14 @@ A command is named as a *string* rather than passed as a function so that
 redefining the command later takes effect without rebinding the key, which is
 the whole point of having a registry."
   (let* ((key (kbd spec))
-         (existing (gethash key (keymap-entries keymap))))
+         (existing (gethash key (keymap-entries keymap)))
+         (installing (and *default-keymap-install*
+                          (eq keymap (car *default-keymap-install*)))))
+    (when (and installing
+               (let ((custom (gethash keymap *custom-bindings*)))
+                 (and custom (gethash key custom))))
+      ;; The user's own binding keeps winning over the generated default.
+      (return-from define-key key))
     (when (and *warn-on-rebinding* target existing
                (not (equal existing target)))
       (logmsg :warn "~a was ~s and is now ~s"
@@ -457,6 +483,15 @@ the whole point of having a registry."
     (if (null target)
         (remhash key (keymap-entries keymap))
         (setf (gethash key (keymap-entries keymap)) target))
+    (cond
+      (installing
+       (setf (gethash key (cdr *default-keymap-install*)) target))
+      ((null *default-keymap-install*)
+       ;; A binding made outside an install is the user's (or an extension's).
+       (let ((custom (or (gethash keymap *custom-bindings*)
+                         (setf (gethash keymap *custom-bindings*)
+                               (make-hash-table :test #'equal)))))
+         (setf (gethash key custom) t))))
     key))
 
 (defun lookup-key (keymap key)

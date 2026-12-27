@@ -599,6 +599,11 @@ failure during startup — obeys it too, wherever the failure happens."
   ;; scratchpad at load time is a claim like any other.
   (install-scratchpad-claims)
   (when config (load-config))
+  ;; #252: the configuration may have changed *MODIFIER*.  Reinstalling the
+  ;; default keymap here regenerates the defaults on the new modifier, takes
+  ;; the old generated bindings back out, and leaves every binding the file
+  ;; itself made winning.
+  (install-default-keymap)
   ;; #12's declarative half: after the configuration, because a config file is
   ;; what names the profile, and guarded because a missing profile is a message
   ;; and not a session that does not start -- the same rule LOAD-CONFIG keeps.

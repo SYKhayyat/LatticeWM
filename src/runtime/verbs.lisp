@@ -1482,6 +1482,10 @@ not write down is unaffected, and anything the file *removed* since last time
 is not undone.  Live redefinition is not transactional, and pretending it is
 would be worse than saying so."
   (load-config)
+  ;; #252: a reloaded configuration may set a different *MODIFIER*, so the
+  ;; default keymap is regenerated (user bindings still win) before the
+  ;; compositor is told the bindings changed.
+  (install-default-keymap)
   (rebind-keys)
   (relayout :force t))
 

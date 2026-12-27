@@ -372,6 +372,15 @@ useful if a non-zero exit means what it says."
         ((flag "--list-options") (printing (print-options)))
         ((flag "--list-commands") (printing (print-commands)))
         ((flag "--list-keys")
+         ;; #252: read the configuration first, so a config-file
+         ;; (setf *modifier* :alt) moves the listing exactly as it moves the
+         ;; running default keymap.
+         (unless *world*
+           (setf *world* (c:make-world)
+                 p:*policy* (or p:*policy*
+                                (make-instance 'p:conventional-policy))))
+         (install-default-keymap)
+         (unless (flag "--no-config") (load-config))
          (install-default-keymap)
          (printing (print-keymap)))
         ((flag "--extension-surface") (printing (p:print-extension-surface)))
