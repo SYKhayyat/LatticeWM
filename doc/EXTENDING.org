@@ -203,6 +203,9 @@ typo.
 (setf *focused-border-color* '(0.9 0.5 0.2 1.0))
 (setf *terminal* "alacritty")
 (setf *spawn-mode* :split)          ; :split | :fill-first | :stack
+;; the lattice extension adds two plane placements, each taking a direction:
+;; (setf *spawn-mode* '(:next-to :right))    ; the adjacent cell
+;; (setf *spawn-mode* '(:outer-edge :down))  ; past the occupied region
 (setf *split-axis* :longer)         ; :longer | :horizontal | :vertical
 (setf *focus-after-close* :stay)    ; :stay | :mru | :next
 (setf *focus-follows-mouse* t)

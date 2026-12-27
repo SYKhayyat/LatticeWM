@@ -459,6 +459,9 @@ people want to change:
 
 #+begin_src lisp
 (setf *spawn-mode* :fill-first)   ; :split (default), :fill-first, :stack
+;; and, with the lattice extension, a plane placement:
+;; (setf *spawn-mode* '(:next-to :right))     ; the adjacent cell in a direction
+;; (setf *spawn-mode* '(:outer-edge :down))   ; one cell past the occupied region
 (setf *split-axis* :horizontal)   ; :longer (default), :horizontal, :vertical
 
 (setf *window-rules*

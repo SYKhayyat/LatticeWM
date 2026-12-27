@@ -1028,6 +1028,17 @@ LatticeWM options.  Set any of these in ~/.config/latticewm/init.lisp
     :FILL-FIRST  drop it in the nearest empty pane if there is one, else split.
     :STACK       add it as a tab on the focused pane.
   
+  The lattice extension adds D14's two plane placements, each taking a
+  direction:
+  
+    (:next-to :right)     the cell adjacent to the focused one, in that direction.
+    (:outer-edge :down)   the cell just outside the occupied region, in that
+                          direction.
+  
+  A bare :next-to or :outer-edge means :right.  Both are also commands —
+  `spawn-next-to' and `spawn-outer-edge' — which place one window and leave the
+  default alone.
+  
   :SPLIT is the shipped default because it is the behaviour nobody has to be
   taught.
 

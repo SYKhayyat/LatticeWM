@@ -303,15 +303,6 @@ half of it being where you are sending it is not an error."
                     (- (c:direction-sign direction)) 0)))
         (move-to-cell (+ (cell-x from) dx) (+ (cell-y from) dy) :follow follow)))))
 
-(defun cell-step (address direction)
-  "The address one step from ADDRESS in DIRECTION, on the plane (+Y up)."
-  (cell (+ (cell-x address)
-           (if (c:direction-horizontal-p direction)
-               (c:direction-sign direction) 0))
-        (+ (cell-y address)
-           (if (c:direction-vertical-p direction)
-               (- (c:direction-sign direction)) 0))))
-
 (defun combine-side (direction)
   "Which side of the current cell the DIRECTION neighbour joins on when it is
 folded into a split: LEFT and UP go before, RIGHT and DOWN after."
@@ -595,6 +586,51 @@ in a cell that holds more than one pane, which is exactly when it matters."
                    (or (cell-name-at (current-grid) address)
                        (cell-string address)))
          path)))))
+
+(defun target-cell-in-direction (kind direction)
+  "Point the next window at the cell KIND places in DIRECTION from the cursor.
+
+KIND is :NEXT-TO or :OUTER-EDGE, and the two commands below differ only in
+which cell that is.  The cell is created now rather than when the window
+arrives: SPAWN-TARGET-LATCH drops a latch naming nothing, and an empty pane
+waiting to be filled is exactly what a D13 hole is for."
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        (t
+         (let* ((address (ecase kind
+                           (:next-to (cell-step here direction))
+                           (:outer-edge (outer-edge-cell grid here direction))))
+                (path (cell-path address)))
+           (ensure-cell grid address)
+           (p:set-spawn-target path)
+           (r:notify "the next window will open in cell ~a"
+                     (or (cell-name-at grid address) (cell-string address)))
+           path))))))
+
+(r:defcommand spawn-next-to (direction)
+  "The next window opens in the cell adjacent to this one in DIRECTION.
+
+DESIGN D14's *next to* placement, as a command: a one-shot answer for when
+the configured default is something else.  The adjacent cell may be empty,
+occupied, or not yet exist — the plane is infinite, and the three are the same
+arrival.  To make it the default instead, configure *SPAWN-MODE* as
+(:NEXT-TO :RIGHT)."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (target-cell-in-direction :next-to direction))
+
+(r:defcommand spawn-outer-edge (direction)
+  "The next window opens just outside the occupied region, in DIRECTION.
+
+DESIGN D14's *outer edge* placement, as a command: where NEXT-TO names the
+cell next door, this names the cell beyond every occupied one, aligned with
+the cursor's row or column.  Two occupied cells side by side put an OUTER
+EDGE spawn in the cell after the second, however many windows the first
+holds.  To make it the default, configure *SPAWN-MODE* as
+(:OUTER-EDGE :DOWN)."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (target-cell-in-direction :outer-edge direction))
 
 ;;; ==================================================================
 ;;; SENDING A PANE TO A NAMED CELL ON ANOTHER WORKSPACE

@@ -36,6 +36,17 @@ that can be replaced with methods. Optional frecency is available behind
 `$XDG_STATE_HOME/latticewm/launcher-frecency.sexp` (falling back to
 `~/.local/state/`) and add `*frecency-weight*` points per use when ranking; it
 is off by default.
+DESIGN D14's two plane spawn placements now exist, on the existing
+`spawn-target` seam.  `*spawn-mode*` accepts `(:next-to :direction)` — the
+cell adjacent to the focused one — and `(:outer-edge :direction)` — the cell
+just outside the occupied region, aligned with the cursor's row or column;
+a bare keyword means `:right`.  The lattice extension answers both with a
+`spawn-target` method specialised on `lattice-mixin`, so the conventional
+`:split`, `:fill-first` and `:stack` answers, the `target-here` latch and the
+empty-pane rule all keep working; the two modes also ship as the one-shot
+commands `spawn-next-to` and `spawn-outer-edge`.  `lattice/cell-step` moved
+from `lattice/commands.lisp` to `lattice/grid.lisp` so the placement and the
+motion commands share it.
 
 Documentation-versus-code fixes, with three small code changes that make the
 documented behaviour true.  The auto-respawn package now answers to

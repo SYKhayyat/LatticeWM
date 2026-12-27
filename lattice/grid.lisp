@@ -444,6 +444,36 @@ The cell has to exist for focus to rest on it, so arriving creates it."
              (grid-cells grid))
     (sort out #'cell-before-p)))
 
+(defun cell-step (address direction)
+  "The address one step from ADDRESS in DIRECTION, on the plane (+Y up)."
+  (cell (+ (cell-x address)
+           (if (c:direction-horizontal-p direction)
+               (c:direction-sign direction) 0))
+        (+ (cell-y address)
+           (if (c:direction-vertical-p direction)
+               (- (c:direction-sign direction)) 0))))
+
+(defun outer-edge-cell (grid here direction)
+  "The cell just outside GRID's occupied region, in DIRECTION.
+
+Aligned with HERE on the axis DIRECTION does not travel along: the row for
+LEFT and RIGHT, the column for UP and DOWN.  With nothing occupied at all the
+occupied region has no edge to stand outside of, so the answer is the plain
+neighbour of HERE — the same cell a NEXT-TO placement names."
+  (let ((occupied (occupied-cells grid)))
+    (cond
+      ((null occupied) (cell-step here direction))
+      (t
+       (ecase direction
+         (:right (cell (1+ (reduce #'max occupied :key #'cell-x))
+                       (cell-y here)))
+         (:left  (cell (1- (reduce #'min occupied :key #'cell-x))
+                       (cell-y here)))
+         (:up    (cell (cell-x here)
+                       (1+ (reduce #'max occupied :key #'cell-y))))
+         (:down  (cell (cell-x here)
+                       (1- (reduce #'min occupied :key #'cell-y)))))))))
+
 (defun tidy-grid (grid &key keep)
   "Drop every cell that holds nothing, except those in KEEP.
 

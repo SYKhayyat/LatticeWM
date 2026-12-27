@@ -917,3 +917,78 @@ predict is a zoom you stop using."
           (viewport-origin viewport) (zoom-origin anchor cols rows))
     (when focus (ensure-visible grid focus))
     (cons cols rows)))
+
+;;; ==================================================================
+;;; SPAWN PLACEMENT — DESIGN D14's other two modes
+;;; ==================================================================
+;;
+;; The conventional layer ships *SPAWN-MODE* as :SPLIT, :FILL-FIRST and
+;; :STACK (D14's split-the-focused-container mode).  D14 also rules two
+;; *lattice* modes, and they belong to the lattice because they take the
+;; geometry of the plane: a direction in a plane addresses a cell, and a cell
+;; is the thing the conventional layer has no name for.
+;;
+;; Both are placements like the other three, so they ride the same seam:
+;; SPAWN-TARGET answers where a window lands, *SPAWN-MODE* names the shipped
+;; default, and a policy method decides.  Nothing in the core changes.
+
+(defun lattice-spawn-placement ()
+  "What *SPAWN-MODE* says about the plane, as (values KIND DIRECTION), or NIL.
+
+  :NEXT-TO      the cell adjacent to the focused one, in DIRECTION.
+  :OUTER-EDGE   the cell just outside the occupied region, in DIRECTION.
+
+A direction is the value after the mode: (:next-to :right).  The bare keyword
+means :right, which is the direction a new window has always gone in here.
+
+Anything else — including :split, :fill-first and :stack — is NIL, and the
+conventional policy's own answer stands."
+  (let ((mode p:*spawn-mode*))
+    (cond
+      ((member mode '(:next-to :outer-edge)) (values mode :right))
+      ((and (consp mode) (member (car mode) '(:next-to :outer-edge)))
+       (let ((direction (and (consp (cdr mode)) (cadr mode))))
+         (values (car mode)
+                 (if (c:direction-p direction) direction :right))))
+      (t nil))))
+
+(defmethod p:spawn-target ((policy lattice-mixin) world window)
+  "The two D14 lattice placements, on the seam the conventional layer ships.
+
+A TARGET-HERE latch and an empty focused pane still win, in that order: the
+latch is the user pointing at a place, and an empty pane exists *because* a
+place was made for something.  Both are questions about the focused cell, and
+a mode that places a window in a *different* cell neither overrules nor
+replaces them.
+
+NEXT-TO and OUTER-EDGE both return the cell's own path with :FILL.  An empty
+or not-yet-existing cell becomes the window; an occupied cell's tree splits to
+receive it, exactly as a `target-here-cell' latch into the same cell does.
+The plane is infinite, so the cell not existing yet is not an error — it is
+the ordinary state of a cell nobody has stood in."
+  (declare (ignore window))
+  (multiple-value-bind (kind direction) (lattice-spawn-placement)
+    (cond
+      ((null kind) (call-next-method))
+      (t
+       (setf p:*spawn-target-used-p* nil)
+       (let ((latched (p:spawn-target-latch world)))
+         (cond
+           (latched
+            (setf p:*spawn-target-used-p* t)
+            (values latched :split))
+           (t
+            (let* ((cursor (c:world-cursor world))
+                   (leaf (c:world-leaf-at world cursor)))
+              (cond
+                ((and leaf (c:leaf-empty-p leaf)) (values cursor :fill))
+                (t
+                 (multiple-value-bind (grid here base) (cursor-plane world)
+                   (cond
+                     ((null (and grid here)) (call-next-method))
+                     (t
+                      (let ((address (ecase kind
+                                       (:next-to (cell-step here direction))
+                                       (:outer-edge
+                                        (outer-edge-cell grid here direction)))))
+                        (values (append base (list address)) :fill)))))))))))))))

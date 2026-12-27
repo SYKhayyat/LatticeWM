@@ -1101,6 +1101,144 @@ Returns (values world stack source-grid target-grid)."
           "the cursor followed the pane it was standing in, and did not tour")
       (is (null (r:selected-windows)) "the selection is spent"))))
 
+;;; ---------------------------------------- DESIGN D14's two plane modes
+;;;
+;;; :SPLIT, :FILL-FIRST and :STACK are the conventional layer's answers to
+;;; 'where does a new window go' (test-lifecycle).  D14's other two modes are
+;;; the plane's: 'next to' the adjacent cell, and 'outer edge' beyond the
+;;; occupied region, each in a direction.  They ride the same SPAWN-TARGET
+;;; seam and the same *SPAWN-MODE* option, so the core is untouched.
+
+(test spawn-mode-next-to-lands-in-the-adjacent-cell
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* '(:next-to :right)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (p:on-window-open policy world (t*::win "b"))
+    (is (equal "b" (at (c:world-root world) (list (l:cell 1 0))))
+        "the arrival went into the cell beside the cursor's, not into it")
+    (is (equal "a" (at (c:world-root world) (list (l:cell 0 0))))
+        "and the focused cell is untouched")))
+
+(test spawn-mode-next-to-joins-an-occupied-neighbour
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil) '(1 0 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* '(:next-to :right)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (p:on-window-open policy world (t*::win "c"))
+    (is (equal "a" (at (c:world-root world) (list (l:cell 0 0))))
+        "the focused cell kept its window")
+    (is (typep (c:child-at grid (l:cell 1 0)) 'c:split)
+        "the neighbour's own tree split to receive the arrival")
+    (is (equal '(:h (:leaf "b") (:leaf "c"))
+               (t*::shape (c:child-at grid (l:cell 1 0))))
+        "with the existing pane before the new one, as :AFTER says")))
+
+(test spawn-mode-next-to-reads-up-as-increasing-y
+  ;; The plane's +Y is up (D2); a direction's sign is not the screen's.
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* '(:next-to :up)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (p:on-window-open policy world (t*::win "b"))
+    (is (equal "b" (at (c:world-root world) (list (l:cell 0 1))))
+        "up is the next row, not the one below")))
+
+(test spawn-mode-outer-edge-clears-the-occupied-region
+  ;; NEXT-TO names the cell next door.  OUTER-EDGE names the cell past every
+  ;; occupied one, so a second window in the neighbour must not pull the
+  ;; placement inwards onto it.
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil) '(1 0 nil) '(0 1 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* '(:outer-edge :right)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (c:child-at grid (l:cell 0 1)) (leaf "c")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (p:on-window-open policy world (t*::win "d"))
+    (is (equal "d" (at (c:world-root world) (list (l:cell 2 0))))
+        "one column past the rightmost occupied cell, on the cursor's row")
+    (is (equal "b" (at (c:world-root world) (list (l:cell 1 0))))
+        "and the occupied neighbour was not disturbed")))
+
+(test spawn-mode-outer-edge-goes-below-the-occupied-region
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil) '(0 1 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* '(:outer-edge :down)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 0 1)) (leaf "b")
+          (c:world-cursor world) (list (l:cell 0 1)))
+    (p:on-window-open policy world (t*::win "c"))
+    (is (equal "c" (at (c:world-root world) (list (l:cell 0 -1))))
+        "down is the row below the lowest occupied cell")))
+
+(test a-bare-next-to-mode-means-right
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* :next-to))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (p:on-window-open policy world (t*::win "b"))
+    (is (equal "b" (at (c:world-root world) (list (l:cell 1 0)))))))
+
+(test a-shipped-spawn-mode-still-passes-through-the-lattice
+  ;; The lattice method must not swallow the conventional answers.
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* :stack))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (p:on-window-open policy world (t*::win "b"))
+    (is-true (typep (c:child-at grid (l:cell 0 0)) 'c:stack)
+             "the tab bar grew in the focused cell, as :STACK says")
+    (is (equal (list "a" "b")
+               (list (at (c:world-root world) (list (l:cell 0 0) 0))
+                     (at (c:world-root world) (list (l:cell 0 0) 1))))
+        "holding both windows, the old one first")))
+
+(test spawn-next-to-command-arms-the-latch-for-the-adjacent-cell
+  ;; D14: the modes ship as commands too, so one placement can be asked for
+  ;; without changing the configured default.
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* policy))
+      (l:spawn-next-to :right)
+      (is-true (c:child-at grid (l:cell 1 0))
+               "the target cell exists, so the latch names a place")
+      (p:on-window-open policy world (t*::win "b"))
+      (is (equal "b" (at (c:world-root world) (list (l:cell 1 0))))
+          "and the next window landed there")
+      (is (null p:*spawn-target*) "the one-shot latch was spent"))))
+
+(test spawn-outer-edge-command-skips-the-occupied-region
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil) '(1 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* policy))
+      (l:spawn-outer-edge :right)
+      (p:on-window-open policy world (t*::win "c"))
+      (is (equal "c" (at (c:world-root world) (list (l:cell 2 0))))
+          "the window opened past the whole occupied row"))))
+
 (test target-here-cell-sends-the-next-spawn-into-the-whole-cell
   ;; TARGET-HERE targets a pane, so the next window subdivides the pane you are
   ;; standing in.  This targets the *cell*: the arrival joins the cell's own

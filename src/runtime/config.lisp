@@ -370,6 +370,8 @@ particular program."
 ;; (setf *focused-border-color* '(0.9 0.5 0.2 1.0))
 ;; (setf *terminal* \"alacritty\")
 ;; (setf *spawn-mode* :split)          ; :split | :fill-first | :stack
+;; (setf *spawn-mode* '(:next-to :right))    ; lattice: adjacent cell
+;; (setf *spawn-mode* '(:outer-edge :down))  ; lattice: past occupied region
 ;; (setf *split-axis* :longer)         ; :longer | :horizontal | :vertical
 ;; (setf *focus-after-close* :stay)    ; :stay | :mru | :next
 ;; (setf *focus-follows-mouse* t)
