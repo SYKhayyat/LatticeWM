@@ -159,7 +159,10 @@ RELOAD-CONFIG call it after the configuration file so that a config-file
       (define-key help-map "u" '("undo-history"))
       (define-key help-map "t" '("list-tags"))
       (define-key help-map "p" '("list-scratchpads"))
-      (define-key keymap (format nil "~aquestion" shift) help-map))
+      ;; River reports the UNSHIFTED keysym with Shift in the modifier set, so
+      ;; Shift+slash is (slash #x2f) with :shift -- never the shifted keysym
+      ;; `question'.  Binding `question' here made the help submap unreachable.
+      (define-key keymap (format nil "~aslash" shift) help-map))
     (define-key keymap (format nil "~ac" shift) '("reload-config"))
     (define-key keymap (format nil "~ar" shift) '("restart-wm"))
     (define-key keymap (format nil "~aescape" shift) '("quit"))

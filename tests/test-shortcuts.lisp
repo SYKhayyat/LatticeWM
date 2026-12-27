@@ -229,3 +229,19 @@ is eaten by the compositor."
                    "the cancel is sent once, not on every later sequence")))
         (dolist (pair saved)
           (setf (symbol-function (car pair)) (cdr pair)))))))
+
+(test the-help-chord-is-shift-slash-as-river-delivers-it
+  "Issue #304: river delivers Shift+slash as the unshifted keysym `slash' with
+Shift still in the modifier set, so that is the binding the shipped keymap must
+register, not the shifted keysym `question'."
+  (with-a-keymap
+    (let ((p:*pending-keymap* nil)
+          (p:*help-visible* nil)
+          (r::*prompt* nil))
+      (is-true (typep (p:lookup-key p:*keymap* (p:kbd "super+shift+slash"))
+                      'p:keymap)
+               "Shift+Super+slash is the help submap")
+      (is-true (r::handle-key (cons #x2f '(:shift :mod4)))
+               "and pressing it opens the submap")
+      (is-true (typep p:*pending-keymap* 'p:keymap)
+               "the help submap is now pending"))))

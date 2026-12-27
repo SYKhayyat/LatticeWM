@@ -2984,7 +2984,7 @@ back out, not only the policy class."
     (r:install-default-keymap r:*keymap*)
     (let ((scratch-key (format nil "~aminus" (r::modifier-string)))
           (zoom-key (format nil "~aequal" (r::modifier-string)))
-          (help-key (format nil "~aquestion"
+          (help-key (format nil "~aslash"
                             (r::modifier-string :shift))))
       (is (equal '("scratchpad-toggle")
                  (r:lookup-key r:*keymap* (r:kbd scratch-key))))

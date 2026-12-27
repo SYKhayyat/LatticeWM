@@ -2342,7 +2342,7 @@ panes, because motion never knew the difference."
       ;; the way out of not knowing anything, and the hint became a lie.
       ;; lattice-status goes in the question submap beside the other "tell me
       ;; about this" commands, where it belongs.
-      (let ((help-map (r:lookup-key keymap (r:kbd (format nil "~aquestion" shift)))))
+      (let ((help-map (r:lookup-key keymap (r:kbd (format nil "~aslash" shift)))))
         (when (typep help-map 'r:keymap)
           (lattice-define-key help-map "l" '("lattice-status"))))
       (r:rebind-keys)
