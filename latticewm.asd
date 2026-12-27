@@ -468,6 +468,18 @@ without a compositor — which is the whole model."
      ;; (#173) is the first question no suite could ask before.
      (:file "test-warnings")
      (:file "test-session")
+     ;; L22: runtime files that had no test of their own.  Each asks what its
+     ;; file answers without a compositor: fonts off the disk, the vocabulary
+     ;; a loaded extension installs, the first-run welcome marker, panel
+     ;; reservations and layer focus, the empty-pane placement list, the echo
+     ;; area's source precedence, and the queue off-thread callers use.
+     (:file "test-psf")
+     (:file "test-vocabulary")
+     (:file "test-welcome")
+     (:file "test-layer")
+     (:file "test-cursor")
+     (:file "test-echo")
+     (:file "test-swank-queue")
      ;; The guided bare-metal run (#196, #204): its tool reuse, safety, prompts
      ;; and results file, and the document that points at it.
      (:file "test-bare-metal-check")

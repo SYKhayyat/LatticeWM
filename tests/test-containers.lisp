@@ -213,3 +213,47 @@ on a node that is not there."
           "the cursor names something in the tree")
       (is (equal before (r:current-path))
           "and it is the same place"))))
+
+;;; ======================================================== the helpers
+
+(test removing-a-kind-takes-it-back-out-of-the-registry
+  "An extension that can be disabled puts its kind away with the same call it
+put it in with; the second removal has nothing left to do."
+  (unwind-protect
+       (progn
+         (r:define-container-kind :test-temporary
+             (lambda (children &key argument)
+               (declare (ignore argument))
+               (c:make-stack children 0))
+           :description "a stand-in that is about to go away")
+         (is-true (r:container-kind-registered-p :test-temporary))
+         (is (member :test-temporary (r:container-kind-names)))
+         (is-true (r:remove-container-kind :test-temporary))
+         (is-false (r:container-kind-registered-p :test-temporary))
+         (is (not (member :test-temporary (r:container-kind-names))))
+         (is-false (r:remove-container-kind :test-temporary)
+                   "removing what is not there answers NIL rather than signalling"))
+    (remhash :test-temporary r::*container-kinds*)))
+
+(test build-splits-balances-without-an-explicit-axis
+  "BUILD-SPLITS's own default is horizontal; a second level alternates, which
+is what makes four children a two-by-two shape rather than four columns."
+  (let ((four (r::build-splits (leaves 4))))
+    (is (typep four 'c:split))
+    (is (eq :horizontal (c:split-axis four)))
+    (is (= 2 (length (c:container-addresses four))))
+    (is (eq :vertical (c:split-axis (c:child-at four 0))))
+    (is (eq :vertical (c:split-axis (c:child-at four 1)))))
+  (let ((one (first (leaves 1))))
+    (is (eq one (r::build-splits (list one)))
+        "one child is that child, not a split around it"))
+  (is (typep (r::build-splits '()) 'c:stack)
+      "no children is an empty stack")
+  (let ((three (r::build-splits (leaves 3) :vertical)))
+    (is (eq :vertical (c:split-axis three)))
+    (is (= 3 (length (c:container-addresses three))))))
+
+(test my-container-reports-the-class-it-is-in
+  (with-a-restylable-world (2)
+    (r:restyle "stack")
+    (is (eq :stack (r::container-class-name (cursor-container))))))
