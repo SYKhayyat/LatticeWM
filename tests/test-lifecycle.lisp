@@ -1531,6 +1531,61 @@ already coming")
              "and it is cleared before the body of the sequence runs, so the
 work done inside one can still ask for the next")))
 
+(test the-default-layer-output-is-set-with-no-seat-and-follows-the-cursor
+  "#269: SET-DEFAULT-LAYER-OUTPUT was only called inside the
+SERVER-BINDINGS-DIRTY block of RUN-MANAGE-SEQUENCE, so a seatless session
+never sent set_default and a default sent once went stale when the cursor
+moved to another output.  The manage sequence itself must send it for the
+current output every time."
+  (let* ((world (c:make-world))
+         (left (make-instance 'c:output :name "left"
+                              :rect (c:make-rect 0 0 1000 800)))
+         (right (make-instance 'c:output :name "right"
+                               :rect (c:make-rect 1000 0 1000 800)))
+         (left-layer (list :left-layer))
+         (right-layer (list :right-layer))
+         (sent '()))
+    (setf (c:world-outputs world) (list left right)
+          (c:prop left :layer-shell) left-layer
+          (c:prop right :layer-shell) right-layer)
+    (let ((r:*server* (make-instance 'r::server))
+          (r:*world* world)
+          (r::*unannounced-outputs* '())
+          (r::*unplaced* '())
+          (p:*policy* (policy))
+          (p:*log-level* nil)
+          (p:*debug-on-error* nil)
+          (current left))
+      (setf (r::server-manager r:*server*) :not-a-proxy
+            (r::server-bindings-dirty r:*server*) nil
+            (r::server-dirty r:*server*) nil
+            (r::server-seats r:*server*) '())
+      (let ((original-finish (symbol-function 'w:wm-manage-finish))
+            (original-set-default (symbol-function 'w:layer-output-set-default))
+            (original-current-output (symbol-function 'r:current-output)))
+        (unwind-protect
+             (progn
+               (setf (symbol-function 'w:wm-manage-finish)
+                     (lambda (manager) (declare (ignore manager)) nil)
+                     (symbol-function 'w:layer-output-set-default)
+                     (lambda (layer) (push layer sent) nil)
+                     ;; Only the choice of output is stubbed; everything else
+                     ;; in the manage sequence runs for real.
+                     (symbol-function 'r:current-output)
+                     (lambda () current))
+               (r::run-manage-sequence)
+               (is (equal (list left-layer) (reverse sent))
+                   "a manage sequence with no seat still sent set_default")
+               (is-false (r::server-bindings-dirty r:*server*))
+               (setf current right)
+               (r::run-manage-sequence)
+               (is (equal (list left-layer right-layer) (reverse sent))
+                   "a later sequence sent it for the output the cursor is on"))
+          (setf (symbol-function 'w:wm-manage-finish) original-finish
+                (symbol-function 'w:layer-output-set-default)
+                original-set-default
+                (symbol-function 'r:current-output) original-current-output))))))
+
 (test a-caller-with-no-thread-yet-queues-instead-of-marshalling
   "NO SESSION AND NOT YET ARE DIFFERENT ANSWERS (#150).  IN-WM-THREAD-P says yes
 when there is no window manager thread, because queueing work for a thread that

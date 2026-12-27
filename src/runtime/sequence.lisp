@@ -347,11 +347,15 @@ ask comes from."
       (setf (server-bindings-dirty *server*) nil)
       (dolist (seat (server-seats *server*))
         (register-bindings seat)
-        (attach-pointer-bindings seat))
-      ;; New layer surfaces with no opinion belong on the output the cursor is
-      ;; on.  Without this the default output is undefined, so a panel that
-      ;; does not name one lands wherever the compositor last decided.
-      (set-default-layer-output (current-output)))
+        (attach-pointer-bindings seat)))
+    ;; New layer surfaces with no opinion belong on the output the cursor is
+    ;; on.  Without this the default output is undefined, so a panel that does
+    ;; not name one lands wherever the compositor last decided.  It belongs to
+    ;; the manage sequence itself, not to the key-binding rebuild: a session
+    ;; with no seat never rebuilds bindings, and a default sent once goes stale
+    ;; as soon as the cursor changes output or a new monitor arrives (#269).
+    ;; Re-sending is safe because set_default overrides any earlier request.
+    (set-default-layer-output (current-output))
     ;; Outputs before windows: a hook that makes a surface or starts a process
     ;; per screen wants to have been told about the screen before it is told
     ;; about the first window on it.
