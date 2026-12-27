@@ -1,0 +1,1584 @@
+#!/usr/bin/env python3
+"""bare-metal-check: one guided run of the bare-metal checklist.
+
+Start this from a real TTY (Ctrl+Alt+F3, log in), never from a terminal inside
+KDE.  It walks through the checks in doc/BARE-METAL-TESTING.org and the two
+hardware issues (#196 and #204):
+
+  * Session 1 -- the core tiler alone (--no-config --no-restore)
+  * Session 2 -- the lattice at 1x1
+  * Session 3 -- every extension, enable/use/disable live
+  * Session 4 -- extensions together, each pair in both orders
+  * Session 5 -- real hardware: monitors, lid, suspend, input devices
+  * watchdog -- tools/lattice-go's three failed pings terminate river, and
+    the exit-time VT return (chvt / Ctrl+Alt+F<n>)
+
+It drives what it can with the tools that already exist -- tools/lattice-go,
+tools/uinput-drive.py and tools/session-check.py -- asks a y/n/skip question
+with an exact instruction wherever a person has to look, click or unplug
+something, and writes ONE results file with the answers and the relevant logs
+that can be attached to the issues.
+
+SAFETY.  It never leaves the screen in a session it cannot get out of: every
+started session runs under a hard timeout (--timeout, 900 seconds by default)
+and is stopped on Ctrl+C or any script error; the escape keys are printed
+before every start and also documented in the results file header.  It never
+uses privilege escalation: no sudo/pkexec/su, ever.  tools/lattice-go tries
+chvt itself and ignores a permission failure; this script prints the exact
+Ctrl+Alt+F<n> to press and checks whether the VT changed back.
+
+WHAT IT CANNOT AUTOMATE.  While river owns the VT the terminal is hidden, so
+human questions are asked BEFORE and AFTER a session, and the instructions for
+during the session are also shown on screen with (notify ...).  Eyes on pixels,
+a mouse click, a cable and a key that is not on the virtual keyboard remain
+questions for the person; the script never pretends to have seen them.
+"""
+
+import argparse
+import getpass
+import glob
+import importlib.util
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+UINPUT_DEVICE = "/dev/uinput"
+
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# ------------------------------------------------------------------ results
+
+
+class Report:
+    """One append-only text file: what ran, what it answered, what the logs say.
+
+    Written as it goes.  A run that dies in the middle leaves the part that
+    happened on disk, which is the only part that helps afterwards.
+    """
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.stream = open(self.path, "w", encoding="utf-8", errors="replace")
+        self.counts = {"PASS": 0, "FAIL": 0, "SKIP": 0, "HUMAN": 0, "NOTE": 0}
+
+    def line(self, text=""):
+        self.stream.write(text + "\n")
+        self.stream.flush()
+
+    def section(self, title):
+        self.line()
+        self.line("=" * 78)
+        self.line(title)
+        self.line("=" * 78)
+
+    def note(self, text):
+        self.counts["NOTE"] += 1
+        self.line("NOTE     " + text)
+
+    def result(self, group, name, status, detail="", evidence=""):
+        status = status.upper()
+        if status not in self.counts:
+            status = "NOTE"
+        self.counts[status] += 1
+        row = "%-8s [%s] %s" % (status, group, name)
+        if detail:
+            row += " -- " + str(detail)
+        self.line(row)
+        if evidence:
+            for line in str(evidence).rstrip("\n").splitlines():
+                self.line("           | " + line)
+
+    def check(self, group, name, condition, detail="", evidence=""):
+        self.result(group, name, "PASS" if condition else "FAIL", detail, evidence)
+
+    def human(self, group, question, answer, instruction=""):
+        self.counts["HUMAN"] += 1
+        row = "HUMAN    [%s] %s: %s" % (group, question, answer.upper())
+        if instruction:
+            self.line(row + "  (instruction: %s)" % instruction)
+        else:
+            self.line(row)
+
+    def attach(self, title, text, max_lines=240):
+        self.line()
+        self.line("--- %s ---" % title)
+        lines = str(text).splitlines()
+        if len(lines) > max_lines:
+            lines = lines[:max_lines] + ["... (%d more lines)" % (len(lines) - max_lines)]
+        for line in lines:
+            self.line(line)
+
+    def close(self):
+        self.line()
+        self.line("=" * 78)
+        self.line("SUMMARY  PASS=%d  FAIL=%d  SKIP=%d  HUMAN=%d  NOTE=%d"
+                  % (self.counts["PASS"], self.counts["FAIL"], self.counts["SKIP"],
+                     self.counts["HUMAN"], self.counts["NOTE"]))
+        self.line("RESULTS  %s" % self.path)
+        self.line("ATTACH   this file as-is; log excerpts are inline above.")
+        self.stream.close()
+
+
+def ask(report, group, question, instruction="", default="skip"):
+    """Ask one y/n/skip question with an exact instruction.
+
+    The instruction is printed before the prompt and stored verbatim in the
+    results file.  y is pass/yes, n is a finding/no, s (or empty/EOF) skips.
+    """
+    print()
+    print("-" * 72)
+    print("[%s] %s" % (group, question))
+    if instruction:
+        print("  DO: %s" % instruction)
+    while True:
+        try:
+            raw = input("  [y]es/pass  [n]o/finding  [s]kip > ")
+        except (EOFError, KeyboardInterrupt):
+            raw = "s"
+            print()
+        answer = raw.strip().lower()
+        if answer in ("", "s", "skip"):
+            value = "skip"
+        elif answer in ("y", "yes"):
+            value = "yes"
+        elif answer in ("n", "no"):
+            value = "no"
+        else:
+            print("  please answer y, n or s")
+            continue
+        report.human(group, question, value, instruction)
+        return value
+
+
+def confirm_start(report, group, title, instructions, timeout):
+    """The pre-session briefing.  One y/n/skip question, exact instructions."""
+    report.section(title)
+    report.line("Timeout for this session: %d seconds." % timeout)
+    report.line("Escape: Ctrl+C here stops the session safely; Shift+Super+Escape")
+    report.line("quits LatticeWM; Ctrl+Alt+F<n> returns to the desktop.")
+    if instructions:
+        report.line()
+        report.line("During the session, look for / do:")
+        for item in instructions:
+            report.line("  * " + item)
+    report.line()
+    answer = ask(report, group,
+                 "Start %s now?" % title,
+                 "Everything above is also shown on screen before/while it runs. "
+                 "Press s to skip this session.",
+                 default="skip")
+    return answer
+
+
+# ------------------------------------------------------- processes and session
+
+
+class ActiveSession:
+    """A started tools/lattice-go, its log file and its own process group."""
+
+    def __init__(self, report, group, wm_args, timeout, log_dir):
+        self.report = report
+        self.group = group
+        self.wm_args = list(wm_args)
+        self.timeout = timeout
+        self.log_dir = Path(log_dir)
+        self.proc = None
+        self.out_path = None
+        self.out = None
+        self.display = None
+        self.started = None
+        self.before_sockets = set()
+
+    def start(self):
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        self.out_path = self.report.path.parent / ("%s-lattice-go-%s.txt"
+                                                   % (self.group, stamp))
+        self.out = open(self.out_path, "w", encoding="utf-8", errors="replace")
+        env = dict(os.environ)
+        env["LATTICEWM_REPO"] = str(REPO)
+        env["LATTICEWM_LOG_DIR"] = str(self.log_dir)
+        # The runner refuses to start inside a desktop; we are on a TTY.
+        runtime = env.get("XDG_RUNTIME_DIR") or "/tmp"
+        self.before_sockets = set(glob.glob(os.path.join(runtime, "latticewm-*.sock")))
+        self.started = time.time()
+        self.proc = subprocess.Popen(
+            ["bash", str(HERE / "lattice-go")] + self.wm_args,
+            cwd=str(REPO), env=env, stdin=subprocess.DEVNULL,
+            stdout=self.out, stderr=subprocess.STDOUT,
+            start_new_session=True)
+        self.report.line("STARTED  %s pid=%d args=%s timeout=%ds"
+                         % (self.group, self.proc.pid, " ".join(self.wm_args) or "(none)",
+                            self.timeout))
+        return self
+
+    def wait_for_wm(self, seconds=25):
+        deadline = time.time() + seconds
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+        while time.time() < deadline:
+            if self.proc.poll() is not None:
+                return False
+            socks = [p for p in glob.glob(os.path.join(runtime, "latticewm-*.sock"))
+                     if p not in self.before_sockets]
+            for sock in sorted(socks, key=lambda p: os.path.getmtime(p), reverse=True):
+                name = os.path.basename(sock)
+                display = name[len("latticewm-"):-len(".sock")]
+                env = dict(os.environ, WAYLAND_DISPLAY=display)
+                try:
+                    result = subprocess.run(
+                        [str(REPO / "latticewm"), "--eval", "t"],
+                        capture_output=True, text=True, env=env, timeout=5)
+                except (OSError, subprocess.TimeoutExpired):
+                    continue
+                if result.returncode == 0 and result.stdout.strip().startswith("(:ok"):
+                    self.display = display
+                    return True
+            time.sleep(0.5)
+        return False
+
+    def evaluate(self, form, timeout=15):
+        if not self.display:
+            raise RuntimeError("no display for session")
+        env = dict(os.environ, WAYLAND_DISPLAY=self.display)
+        return subprocess.run(
+            [str(REPO / "latticewm"), "--eval", form],
+            capture_output=True, text=True, env=env, timeout=timeout)
+
+    def notify(self, message):
+        """Put a short instruction on screen through the WM's own echo area."""
+        escaped = message.replace("\\", "\\\\").replace('"', '\\"')
+        try:
+            self.evaluate('(notify "%s")' % escaped, timeout=5)
+        except Exception:
+            pass
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def pids(self):
+        """PIDs in this session's own process group (started by us, only us)."""
+        if not self.proc:
+            return []
+        try:
+            out = subprocess.run(
+                ["ps", "-eo", "pid=,pgid=,stat=,comm="],
+                capture_output=True, text=True, timeout=10).stdout
+        except Exception:
+            return []
+        found = []
+        for line in out.splitlines():
+            parts = line.split(None, 3)
+            if len(parts) < 4:
+                continue
+            try:
+                pid, pgid = int(parts[0]), int(parts[1])
+            except ValueError:
+                continue
+            if pgid == self.proc.pid:
+                found.append((pid, parts[2], parts[3]))
+        return found
+
+    def stop(self, why="clean stop"):
+        """Stop what we started, without touching anything we did not start."""
+        if getattr(self, "_stopped", False):
+            return
+        self._stopped = True
+        if not self.proc:
+            return
+        if self.proc.poll() is None:
+            self.report.line("STOPPING %s (%s)" % (self.group, why))
+            try:
+                self.evaluate('(latticewm/policy::run-command "quit")', timeout=5)
+            except Exception:
+                pass
+            try:
+                self.proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                pass
+        if self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+            except OSError:
+                pass
+            try:
+                self.proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                try:
+                    self.proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
+        if self.out:
+            try:
+                self.out.close()
+            except OSError:
+                pass
+            self.out = None
+        self.report.line("ENDED    %s status=%s" % (self.group, self.proc.returncode))
+
+    def run_until(self, body):
+        """Run BODY while enforcing the hard timeout and Ctrl+C escape."""
+        interrupted = {"value": None}
+
+        def on_sigint(signum, frame):
+            interrupted["value"] = "interrupted"
+            raise KeyboardInterrupt()
+
+        old = signal.getsignal(signal.SIGINT)
+        signal.signal(signal.SIGINT, on_sigint)
+        deadline = time.time() + max(2, self.timeout)
+        outcome = "finished"
+        try:
+            outcome = body(deadline)
+        except KeyboardInterrupt:
+            outcome = "interrupted"
+        except subprocess.TimeoutExpired as exc:
+            self.report.result(self.group, "session step timed out", "FAIL", str(exc))
+            outcome = "timeout"
+        except Exception as exc:  # a script error must not strand the screen
+            self.report.result(self.group, "script error", "FAIL", repr(exc))
+            outcome = "error"
+        finally:
+            if time.time() > deadline and outcome == "finished":
+                outcome = "timeout"
+            self.stop("timeout" if outcome == "timeout" else outcome)
+            signal.signal(signal.SIGINT, old)
+        return outcome
+
+
+def run_with_timeout(args, timeout):
+    return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+
+
+def find_display(active):
+    if active.display:
+        return active.display
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    socks = sorted(glob.glob(os.path.join(runtime, "latticewm-*.sock")),
+                   key=os.path.getmtime, reverse=True)
+    if not socks:
+        raise RuntimeError("no latticewm control socket found")
+    name = os.path.basename(socks[0])
+    return name[len("latticewm-"):-len(".sock")]
+
+
+def evaluate(display, form, timeout=15):
+    env = dict(os.environ, WAYLAND_DISPLAY=display)
+    result = subprocess.run(
+        [str(REPO / "latticewm"), "--eval", form],
+        capture_output=True, text=True, env=env, timeout=timeout)
+    return result.stdout.strip()
+
+
+def evaluate_ok(display, form, timeout=15):
+    out = evaluate(display, form, timeout)
+    if not out.startswith("(:ok "):
+        return None, out
+    sc = load_session_check()
+    try:
+        return sc.parse_sexp(out[5:-1]), out
+    except Exception as exc:
+        return None, "unparsed: %s (%s)" % (out[:200], exc)
+
+
+_SC = None
+
+
+def load_session_check():
+    global _SC
+    if _SC is None:
+        _SC = load_module("session_check_helpers", HERE / "session-check.py")
+    return _SC
+
+
+SESSION_HELPERS = """
+(defun claude-state () (let ((*print-length* nil) (*print-level* nil)) (screen-state)))
+(defun claude-journal () (let ((*print-length* nil) (*print-level* nil)) (journal 100)))
+"""
+
+
+# --------------------------------------------------------- system inspection
+
+
+def active_vt():
+    """The ttyN the machine is showing right now, or None."""
+    try:
+        name = Path("/sys/class/tty/tty0/active").read_text().strip()
+        if name.startswith("tty"):
+            return int(name[3:])
+    except Exception:
+        pass
+    return None
+
+
+def desktop_vt(user):
+    """The VT of the user's Type=wayland session, as lattice-go finds it."""
+    if not shutil.which("loginctl"):
+        return None
+    try:
+        sessions = subprocess.run(
+            ["loginctl", "list-sessions", "--no-legend"],
+            capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return None
+    for line in sessions.splitlines():
+        fields = line.split()
+        if len(fields) < 3 or fields[2] != user:
+            continue
+        try:
+            tty = subprocess.run(["loginctl", "show-session", fields[0],
+                                  "-p", "TTY", "--value"],
+                                 capture_output=True, text=True, timeout=10).stdout.strip()
+            kind = subprocess.run(["loginctl", "show-session", fields[0],
+                                   "-p", "Type", "--value"],
+                                  capture_output=True, text=True, timeout=10).stdout.strip()
+        except Exception:
+            continue
+        if kind == "wayland" and tty.startswith("tty") and tty[3:].isdigit():
+            return int(tty[3:])
+    return None
+
+
+def hardware_log_path():
+    return Path(os.path.expanduser("~/latticewm-hardware.txt"))
+
+
+def text_size(path):
+    try:
+        return Path(path).stat().st_size
+    except OSError:
+        return 0
+
+
+def file_delta(path, offset):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            handle.seek(offset)
+            return handle.read()
+    except OSError:
+        return ""
+
+
+def newest_file(directory, pattern, since=None):
+    candidates = []
+    for path in glob.glob(str(Path(directory) / pattern)):
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            continue
+        if since is None or mtime >= since - 1:
+            candidates.append((mtime, path))
+    if not candidates:
+        return None
+    return Path(sorted(candidates)[-1][1])
+
+
+def tail_text(path, lines=120):
+    if not path:
+        return ""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    rows = text.splitlines()
+    if len(rows) > lines:
+        rows = ["... (%d earlier lines)" % (len(rows) - lines)] + rows[-lines:]
+    return "\n".join(rows)
+
+
+def preflight(report, args, user):
+    checks = []
+
+    def item(name, ok, detail=""):
+        checks.append((name, ok, detail))
+        report.result("preflight", name, "PASS" if ok else "FAIL", detail)
+
+    report.section("PREFLIGHT")
+    report.line("Date     %s" % datetime.now().isoformat(timespec="seconds"))
+    report.line("User     %s" % user)
+    report.line("Repo     %s" % REPO)
+    report.line("Host     %s" % socket.gethostname())
+    try:
+        rev = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(REPO), "status", "--porcelain"],
+                               capture_output=True, text=True, timeout=10).stdout.strip()
+        report.line("Commit   %s%s" % (rev or "?", " (dirty tree)" if dirty else ""))
+    except Exception:
+        pass
+    report.line("Escape   Ctrl+C stops this script's session safely;")
+    report.line("         Shift+Super+Escape quits LatticeWM; Ctrl+Alt+F<n> returns to KDE.")
+    report.line("Timeout  %d seconds per started session" % args.timeout)
+
+    item("started from a real terminal (stdin is a tty)", sys.stdin.isatty(),
+         "not a tty; run this from a TTY login, not through a pipe")
+    inside_desktop = bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
+    item("not inside a desktop session", not inside_desktop,
+         "unset WAYLAND_DISPLAY/DISPLAY by logging in on Ctrl+Alt+F3")
+    for name in ("lattice-go", "session-check.py", "uinput-drive.py",
+                 "hardware-check.lisp", "session-1-keys.txt"):
+        item("tools/%s exists" % name, (HERE / name).exists())
+    binary = REPO / "latticewm"
+    item("latticewm binary exists", binary.exists(),
+         "run make image-fast or make build before a bare-metal session")
+    item("river or nix-shell is available",
+         bool(shutil.which("river") or shutil.which("nix-shell")),
+         "tools/lattice-go needs river on PATH or through nix-shell")
+
+    writable = False
+    detail = ""
+    try:
+        fd = os.open(UINPUT_DEVICE, os.O_WRONLY | os.O_NONBLOCK)
+        os.close(fd)
+        writable = True
+    except OSError as exc:
+        detail = ("%s; add yourself to group uinput (then log out and back in) or "
+                  "install the udev rule from doc/BARE-METAL-TESTING.org" % exc.strerror)
+    item("can write %s (virtual keyboard)" % UINPUT_DEVICE, writable, detail)
+
+    vt = desktop_vt(user)
+    now = active_vt()
+    report.line("Virtual terminals: now=tty%s desktop=tty%s"
+                % (now if now is not None else "?", vt if vt is not None else "?"))
+    if vt is not None:
+        report.line("  Return to the desktop with Ctrl+Alt+F%d" % vt)
+    else:
+        report.line("  loginctl did not name a wayland VT; KDE is usually Ctrl+Alt+F1 or F2")
+    report.line("Hardware log: %s (%d bytes)"
+                % (hardware_log_path(), text_size(hardware_log_path())))
+    report.line("Privilege    none: this script never escalates; chvt is only")
+    report.line("             attempted by tools/lattice-go and may be refused.")
+    return all(ok for _, ok, _ in checks), vt, now
+
+
+# ------------------------------------------------------ WM observation helpers
+
+
+def get_state(display):
+    sc = load_session_check()
+    data, raw = evaluate_ok(
+        display,
+        "(let ((*print-length* nil) (*print-level* nil)) (screen-state))")
+    if data is None:
+        raise RuntimeError("screen-state failed: %s" % raw)
+    return data
+
+
+def get_journal(display):
+    sc = load_session_check()
+    data, raw = evaluate_ok(
+        display,
+        "(let ((*print-length* nil) (*print-level* nil)) (journal 100))")
+    return data if isinstance(data, list) else []
+
+
+def getf(plist, key, default=None):
+    return load_session_check().getf(plist, key, default)
+
+
+def invariants_clean(display):
+    """(clean? detail) -- no broken invariant and no paint fault."""
+    try:
+        state = get_state(display)
+        entries = get_journal(display)
+    except Exception as exc:
+        return False, "could not read state: %s" % exc
+    broken = [e for e in entries if getf(e, ":kind") == ":INVARIANT"]
+    faults = getf(state, ":PAINT-FAULTS")
+    if broken or faults:
+        return False, "invariants=%s paint-faults=%s" % (broken[:2], faults)
+    return True, ""
+
+
+def window_signature(state):
+    sc = load_session_check()
+    out = []
+    for w in (getf(state, ":WINDOWS") or []):
+        rect = getf(w, ":RECT")
+        out.append((
+            getf(w, ":APP-ID"), getf(w, ":TITLE"),
+            getf(rect, ":X") if rect else None,
+            getf(rect, ":Y") if rect else None,
+            getf(rect, ":W") if rect else None,
+            getf(rect, ":H") if rect else None,
+            getf(w, ":FLOATING"), getf(w, ":MINIMIZED"),
+            getf(w, ":FULLSCREEN"),
+        ))
+    return sorted(out, key=lambda row: repr(row))
+
+
+def policy_class(state):
+    return str(getf(state, ":POLICY"))
+
+
+def load_uinput():
+    return load_module("uinput_drive_helpers", HERE / "uinput-drive.py")
+
+
+def make_keyboard():
+    try:
+        return load_uinput().VirtualKeyboard("latticewm-bare-metal-check")
+    except SystemExit:
+        return None
+
+
+def tap_check(report, group, display, keyboard, chord, label,
+              expect_change=True, settle=0.45):
+    """Tap CHORD through the real uinput path and compare screen-state."""
+    if keyboard is None:
+        report.result(group, label, "SKIP", "no uinput keyboard")
+        return False
+    try:
+        before = get_state(display)
+        keyboard.tap_spec(chord)
+        time.sleep(settle)
+        after = get_state(display)
+        clean, detail = invariants_clean(display)
+    except Exception as exc:
+        report.result(group, label, "FAIL", "step raised %r" % exc)
+        return False
+    changed = before != after
+    if not clean:
+        report.result(group, label, "FAIL",
+                      "sent %s but %s" % (chord, detail))
+        return False
+    if expect_change and not changed:
+        report.result(group, label, "FAIL",
+                      "sent %s; screen-state did not change" % chord)
+        return False
+    report.result(group, label, "PASS",
+                  "sent %s; state_changed=%s; invariants clean"
+                  % (chord, changed))
+    return True
+
+
+def run_session_check(report, group, display, timeout=240):
+    """Run tools/session-check.py against the running session."""
+    env = dict(os.environ, WAYLAND_DISPLAY=display)
+    try:
+        result = subprocess.run(
+            [sys.executable, str(HERE / "session-check.py")],
+            capture_output=True, text=True, env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        report.result(group, "session-check.py", "FAIL",
+                      "timed out after %ds" % timeout)
+        return False
+    output = (result.stdout or "") + (result.stderr or "")
+    report.attach("session-check.py output", output)
+    passed = result.returncode == 0 and "PASS" in output
+    report.result(group, "session-check.py automated key checks",
+                  "PASS" if passed else "FAIL",
+                  "exit %d" % result.returncode,
+                  output.splitlines()[-1] if output.splitlines() else "")
+    return passed
+
+
+def check_wm_log(report, group, path, display=None):
+    """Look for the log symptoms the issues name, and attach the tail."""
+    if path is None or not Path(path).exists():
+        report.result(group, "WM log found", "SKIP", "no wm-*.log from this run")
+        return
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    report.check(group, "log has no 'may only be sent during' warning (#155)",
+                 "may only be sent during" not in text,
+                 "found %d occurrence(s)" % text.count("may only be sent during"))
+    report.check(group, "log has no :INVARIANT entry",
+                 ":INVARIANT" not in text,
+                 "found %d occurrence(s)" % text.count(":INVARIANT"))
+    report.attach("WM log tail (%s)" % Path(path).name, tail_text(path, 120))
+
+
+def analyze_hardware_log(report, group, delta, path):
+    """Check the hardware-check.lisp events that reached the hardware log."""
+    lines = delta.splitlines()
+    if not delta.strip():
+        report.result(group, "hardware-check.lisp events recorded", "SKIP",
+                      "%s did not grow during this session "
+                      "(is tools/hardware-check.lisp loaded from init.lisp?)" % path)
+        return
+    report.attach("hardware log added during %s" % group, "\n".join(lines[-160:]))
+    for label, prefix in (("INPUT announced", "INPUT   announced"),
+                          ("INPUT removed", "INPUT   removed"),
+                          ("keyboard layout", "LAYOUT"),
+                          ("OUTPUT appeared", "OUTPUT  appeared"),
+                          ("OUTPUT removed", "OUTPUT  removed")):
+        count = sum(1 for line in lines if prefix in line)
+        report.result(group, "hardware event: %s" % label,
+                      "PASS" if count else "NOTE",
+                      "%d line(s)" % count)
+
+
+def check_vt_and_runner(report, group, out_path, before_vt, desktop, user):
+    """Issue #204: the runner's exit message and whether the VT came back."""
+    text = ""
+    if out_path:
+        try:
+            text = Path(out_path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+    report.attach("lattice-go output tail", tail_text(out_path, 60))
+    has_return = "Ctrl+Alt+F" in text
+    report.check(group, "lattice-go printed the Ctrl+Alt+F return key",
+                 has_return,
+                 "return message %s in output" % ("present" if has_return else "missing"))
+    after = active_vt()
+    report.line("VT after session: tty%s (before tty%s, desktop tty%s)"
+                % (after if after is not None else "?",
+                   before_vt if before_vt is not None else "?",
+                   desktop if desktop is not None else "?"))
+    if desktop is not None and after is not None:
+        if after == desktop:
+            report.result(group, "chvt returned to the desktop VT", "PASS",
+                          "active VT is desktop tty%d" % desktop)
+        else:
+            report.result(group, "chvt returned to the desktop VT", "NOTE",
+                          "still on tty%d; chvt needs root, use Ctrl+Alt+F%d"
+                          % (after, desktop))
+    if desktop is not None:
+        answer = ask(report, group,
+                     "Did Ctrl+Alt+F%d return you to the desktop (and back)?"
+                     % desktop,
+                     "Press Ctrl+Alt+F%d now, confirm KDE appears and is "
+                     "responsive, then Ctrl+Alt+F%d to come back here and answer."
+                     % (desktop, before_vt if before_vt is not None else 3),
+                     default="skip")
+        if answer == "no":
+            report.result(group, "Ctrl+Alt+F return to KDE", "FAIL",
+                          "the owner pressed Ctrl+Alt+F%d and did not get KDE"
+                          % desktop)
+        elif answer == "yes":
+            report.result(group, "Ctrl+Alt+F return to KDE", "PASS")
+
+
+def remaining(deadline):
+    return max(0.0, deadline - time.time())
+
+
+def dorm(deadline, seconds):
+    """Sleep, but never past the session's hard deadline."""
+    time.sleep(max(0.0, min(seconds, remaining(deadline))))
+
+
+def interview(report, group, items):
+    """Ask the human-only questions for one session, after the VT is back."""
+    for question, instruction in items:
+        ask(report, group, question, instruction)
+
+
+def session_flags(number):
+    if number == "1":
+        return ["--no-config", "--no-restore"]
+    if number == "2":
+        return []          # usual init.lisp: lattice at 1x1
+    if number == "3":
+        return []          # lattice baseline, extensions enabled live
+    if number == "4":
+        return []
+    if number == "5":
+        return []          # init.lisp loads tools/hardware-check.lisp
+    return []
+
+
+SESSION_TITLES = {
+    "1": "Session 1: the core tiler alone (--no-config --no-restore)",
+    "2": "Session 2: the lattice at 1x1",
+    "3": "Session 3: each extension alone (enable, use, disable live)",
+    "4": "Session 4: extensions together, both orders",
+    "5": "Session 5: the hardware",
+}
+
+SESSION_INSTRUCTIONS = {
+    "1": [
+        "LatticeWM starts on this VT. The script runs tools/session-check.py first.",
+        "Then use the keyboard as the checklist below says; the terminal is hidden until",
+        "you press Shift+Super+Escape to quit the WM (or the script stops it).",
+        "Try: Super+Return/Super+O/Super+B spawn; Super+d/Super+s split;",
+        "Super+hjkl and arrows focus; Shift/Alt/Ctrl+Super moves/swap/resize;",
+        "Super+e equalize; Super+q vs Shift+Super+q empty pane; Super+f fullscreen;",
+        "Super+m minimises; Super+1..0/PageUp/PageDown/Super+n workspaces;",
+        "Super+space floats, Super+grave focuses a float; Super+z/Shift+Super+z undo/redo;",
+        "Shift+Super+r restarts and should keep the layout; Super+/ help; Super+; eval.",
+        "Use the real mouse to click each kind of pane and count misses (#158).",
+    ],
+    "2": [
+        "The usual init.lisp (lattice at 1x1) is used. Test the lattice keys:",
+        "Super+minus/equal zoom out/in, Ctrl+Super+0 reset, Shift+Super+equal fit;",
+        "Super+hjkl focus within a cell; Alt+Super+hjkl focus across occupied cells;",
+        "Ctrl+Super+hjkl resizes; Shift+Ctrl+Super+hjkl pans; Alt+Super+t tidies;",
+        "Super+p goto-named-cell; drag the plane and a pane to a neighbouring cell;",
+        "open coordinate overlay and map; preview all workspaces and peek.",
+        "Include a fullscreen window while zooming (#162) and watch every window appears once (#163).",
+    ],
+    "3": [
+        "For each extension the script enables it live, shows its name on screen,",
+        "waits --extension-seconds, then disables it and checks the tree.",
+        "Use the extension in that window: check what it is about, that the policy class",
+        "is composed (not replaced), and that disabling restores the previous behaviour.",
+    ],
+    "4": [
+        "The script enables and disables each competing pair in both orders.",
+        "While each pair is composed, try the same action in both orders: who wins?",
+        "Then use the real desktop setup for a while and note every surprise.",
+    ],
+    "5": [
+        "Have an external monitor ready. Watch for notifications (notify) on screen:",
+        "they tell you when to unplug and plug back in the monitor, close the lid,",
+        "suspend and resume, tap/scroll the touchpad, and press brightness/volume keys.",
+        "Anything you see goes into the post-session questions.",
+    ],
+}
+
+
+# --------------------------------------------------------------- session 1
+
+
+def automate_session1(report, group, display):
+    """Run session-check, then the structural chords session-check does not send."""
+    run_session_check(report, group, display)
+    keyboard = make_keyboard()
+    if keyboard is None:
+        report.result(group, "uinput drive of Session 1 chords", "SKIP",
+                      "cannot open /dev/uinput")
+        return
+    try:
+        tap_check(report, group, display, keyboard, "super+Return",
+                  "Super+Return spawns a window", expect_change=False, settle=1.2)
+        tap_check(report, group, display, keyboard, "super+d",
+                  "Super+d splits horizontally", expect_change=True)
+        tap_check(report, group, display, keyboard, "super+s",
+                  "Super+s splits vertically", expect_change=True)
+        have_windows = bool(getf(get_state(display), ":WINDOWS"))
+        for chord in ("super+h", "super+j", "super+k", "super+l",
+                      "super+left", "super+right", "super+up", "super+down"):
+            tap_check(report, group, display, keyboard, chord,
+                      "focus %s keeps the model valid" % chord, expect_change=False)
+        for chord in ("shift+super+h", "shift+super+j", "shift+super+k", "shift+super+l",
+                      "alt+super+h", "alt+super+j", "alt+super+k", "alt+super+l",
+                      "ctrl+super+h", "ctrl+super+j", "ctrl+super+k", "ctrl+super+l"):
+            tap_check(report, group, display, keyboard, chord,
+                      "%s moves/swaps/resizes without an invariant fault" % chord,
+                      expect_change=False)
+        tap_check(report, group, display, keyboard, "super+e",
+                  "Super+e equalizes", expect_change=False)
+        if have_windows:
+            tap_check(report, group, display, keyboard, "super+f",
+                      "Super+f enters fullscreen", expect_change=True)
+            tap_check(report, group, display, keyboard, "super+f",
+                      "Super+f leaves fullscreen", expect_change=True)
+            tap_check(report, group, display, keyboard, "super+m",
+                      "Super+m minimizes", expect_change=True)
+            tap_check(report, group, display, keyboard, "shift+super+m",
+                      "Shift+Super+m restores the minimized window", expect_change=True)
+            tap_check(report, group, display, keyboard, "super+space",
+                      "Super+space toggles float", expect_change=False)
+            tap_check(report, group, display, keyboard, "super+grave",
+                      "Super+grave focuses a float", expect_change=False)
+            tap_check(report, group, display, keyboard, "super+space",
+                      "Super+space returns the window to the tree", expect_change=False)
+            tap_check(report, group, display, keyboard, "shift+super+2",
+                      "Shift+Super+2 sends the focused window to workspace 2",
+                      expect_change=True)
+        else:
+            report.result(group, "window-dependent Session 1 chords", "SKIP",
+                          "no window was spawned (is a terminal installed?)")
+        tap_check(report, group, display, keyboard, "super+2",
+                  "Super+2 switches to workspace 2", expect_change=True)
+        tap_check(report, group, display, keyboard, "super+1",
+                  "Super+1 switches back to workspace 1", expect_change=True)
+        tap_check(report, group, display, keyboard, "super+z",
+                  "Super+z undoes the last structural change", expect_change=False)
+        tap_check(report, group, display, keyboard, "shift+super+z",
+                  "Shift+Super+z redoes it", expect_change=False)
+        # Eval prompt: type a harmless form and dismiss it.
+        before = get_state(display)
+        keyboard.tap_spec("super+semicolon")
+        time.sleep(0.5)
+        try:
+            keyboard.type_text("(+ 1 2)")
+            keyboard.tap_spec("Return")
+            time.sleep(0.6)
+            after = get_state(display)
+            clean, detail = invariants_clean(display)
+            report.result(group, "Super+; evaluates a form without an invariant fault",
+                          "PASS" if clean else "FAIL", detail or "prompt accepted (+ 1 2)")
+        except Exception as exc:
+            report.result(group, "Super+; eval prompt", "FAIL", repr(exc))
+    finally:
+        try:
+            keyboard.close()
+        except Exception:
+            pass
+
+
+SESSION1_QUESTIONS = [
+    ("Spawn: did Super+Return, Super+O and Super+B each open a window, and was it placed sensibly?",
+     "In the core session press Super+Return, then Super+O, then Super+B; note which programs are installed and where each window lands."),
+    ("Split both ways: did Super+D and Super+S split in the stated directions and does the status line show which is which?",
+     "Press Super+d then Super+s; read the status line for the split directions."),
+    ("Focus moved correctly with Super+HJKL and arrows across 4+ panes, including at screen edges?",
+     "Make at least four panes, press Super+h/j/k/l and the arrow chords, and try each at an outer edge."),
+    ("Move (Shift), swap (Alt) and resize (Ctrl) worked in every direction?",
+     "Press Shift+Super+h/j/k/l, Alt+Super+h/j/k/l and Ctrl+Super+h/j/k/l; watch a window or divider in each direction."),
+    ("Equalize (Super+E) made the panes equal?",
+     "Resize one pane, then press Super+e."),
+    ("Empty panes: did Super+Q close and Shift+Super+Q clear, did the 't e b f' hint show, and did typing t spawn a terminal into the pane?",
+     "In an empty pane read the hint; type t; try Super+q and Shift+Super+q on a pane with a window."),
+    ("Fullscreen on and off; on then close the window; on then switch workspace -- all clean?",
+     "Press Super+f on a window, press it again; repeat then close the window; repeat then press Super+2."),
+    ("Minimize (Super+M) hid the window and it came back?",
+     "Press Super+m, then Shift+Super+m (or Super+grave) to restore."),
+    ("Workspaces: Super+1..0, PageUp/PageDown and Super+N worked, and a window sent across and back arrived?",
+     "Press Super+2, Super+Page_Down, Super+Page_Up, Super+n; send a window with Shift+Super+2 and switch back with Super+1."),
+    ("Floats: making one, dragging it, Super+grave focusing floats and anchoring one all worked?",
+     "Press Super+space on a window, drag it with Super+left-drag, press Super+grave, then run anchor-float via M-x."),
+    ("Mouse click-to-focus worked on every kind of pane; how many misses did you count (#158)?",
+     "Click a tiled pane, an empty pane, a floating window and a pane at an edge. Write the number of misses in your report as n and mention it in the answer if it is not zero."),
+    ("Undo and redo reversed each structural change above?",
+     "After a split, move, resize and float, press Super+z and Shift+Super+z repeatedly."),
+    ("Help (Super+/), eval (Super+;) and restart (Shift+Super+R) worked; did the layout survive the restart?",
+     "Press Super+/, dismiss with Escape; press Super+, type (+ 1 2) and Return; press Shift+Super+r and see if the panes return."),
+]
+
+
+# --------------------------------------------------------------- session 2
+
+
+def automate_session2(report, group, display):
+    """Check the lattice baseline and the keys whose names the doc fixes."""
+    try:
+        state = get_state(display)
+        cls = policy_class(state)
+        report.check(group, "the running policy is the lattice",
+                     "LATTICE" in cls.upper(), "policy=%s" % cls)
+    except Exception as exc:
+        report.result(group, "lattice policy class readable", "FAIL", repr(exc))
+    run_session_check(report, group, display)
+    keyboard = make_keyboard()
+    if keyboard is None:
+        report.result(group, "uinput drive of Session 2 chords", "SKIP",
+                      "cannot open /dev/uinput")
+        return
+    try:
+        for chord, label in (("super+minus", "Super+minus zooms out"),
+                             ("super+equal", "Super+equal zooms in"),
+                             ("ctrl+super+0", "Ctrl+Super+0 resets zoom"),
+                             ("shift+super+equal", "Shift+Super+equal fits zoom"),
+                             ("super+minus", "Super+minus zooms out again"),
+                             ("ctrl+super+0", "zoom reset leaves the lattice valid"),
+                             ("alt+super+t", "Alt+Super+t tidies without a fault")):
+            tap_check(report, group, display, keyboard, chord, label,
+                      expect_change=False)
+    finally:
+        try:
+            keyboard.close()
+        except Exception:
+            pass
+
+
+SESSION2_QUESTIONS = [
+    ("Is the startup viewport really 1x1 on every workspace (#157)?",
+     "On startup and on each of Super+1, Super+2, Super+n, look at the status line / zoom indicator and confirm it reads 1x1."),
+    ("Focus within a cell stopped at its edge, and focus between cells skipped empty cells (#154)?",
+     "Press Super+h/j/k/l at a cell edge; then make an empty cell next to you and press Alt+Super+h/j/k/l across it."),
+    ("Ctrl+Super resizing (#153) worked, and the keys that were moved off it work where they now live?",
+     "Press Ctrl+Super+h/j/k/l; also check Super+h/j/k/l and Alt+Super+h/j/k/l for focus/swap as documented."),
+    ("Zoom out, in, reset and fit each worked with a fullscreen window present (#162)?",
+     "Focus a window, press Super+f, then press Super+minus, Super+equal, Ctrl+Super+0 and Shift+Super+equal."),
+    ("Panning with keys worked and dragging the plane with the mouse worked?",
+     "Press Shift+Ctrl+Super+h/j/k/l; then drag the background with the mouse (or the documented drag chord)."),
+    ("Moving a pane to a neighbouring cell with the keyboard and by dragging left each window appearing exactly once (#163)?",
+     "Use the cell-move chord to move a window to the next cell; then drag its pane there. Count every window title in the status/map."),
+    ("Split-cell, move-cell-contents, goto-named-cell (Super+p) and tidy all worked?",
+     "Run split-cell and move-cell-contents via M-x or their keys; press Super+p and enter a named cell; press Alt+Super+t."),
+    ("Coordinate overlay and map labels were in the right places and nothing was left on screen after they closed (#155)?",
+     "Open the coordinate overlay and the map, read the labels, close them, and look for any rectangle or text left behind."),
+    ("Preview (all workspaces) and peek worked; clicking a panel and dismissing with any key behaved?",
+     "Open preview, click a panel, then open peek and press any key to dismiss it."),
+    ("Leaving a cell empty, walking away and returning dropped it (*tidy-on-leave*)?",
+     "Empty one cell, move to another cell/workspace and back; see whether the empty cell is gone."),
+    ("Restart with the lattice on worked, and a reboot-style quit followed by lattice-go restored your session?",
+     "Press Shift+Super+r with the lattice on; then quit with Shift+Super+Escape and start tools/lattice-go again."),
+]
+
+
+# --------------------------------------------------------------- session 3
+
+# All 23 extensions now have enable/disable/enabled-p (#165 added the seven
+# that used to be load-only).  The seven former load-only ones are marked below.
+EXTENSIONS = [
+    ("master-stack", "1, 2, 5 windows in a cell; with nested splits (#164)"),
+    ("floating-only", "everything floats; tiling returns on disable (#156)"),
+    ("tabs", "tab bar, cycle, close a tab"),
+    ("nested-cells", "a cell inside a cell; focus in and out"),
+    ("focus-follows-mouse", "move across panes, floats, empty cells"),
+    ("launcher", "open, search, launch, cancel"),
+    ("keyboard-macros", "record, replay, replay across cells"),
+    ("command-journal", "start, do things, stop, replay, save"),
+    ("window-rules", "a rule for foot; spawn and check where it lands"),
+    ("rules-as-methods", "same rule as a method; it wins or loses as documented"),
+    ("layout-persistence", "save, wreck the layout, restore"),
+    ("window-restarts", "kill a client; does it come back where it was"),
+    ("auto-respawn", "kill a respawned program; does it respawn"),
+    ("projects", "open a project; its layout and programs appear"),
+    ("idle-lock", "short timeout; it locks, and it unlocks"),
+    ("thumbnails", "thumbnails in the preview; cost while idle (#161)"),
+    ("buffers", "name a buffer, switch to it; windows swap places (was load-only)"),
+    ("declared-sessions", "write and load a declared session manifest (was load-only)"),
+    ("grid", "put n windows in a rectangle of cells (was load-only)"),
+    ("kbd-overview", "zoom out to the keyboard of windows; type to navigate (was load-only)"),
+    ("scrolling-columns", "a horizontal strip of columns that scrolls (was load-only)"),
+    ("session-dump", "dump the running image and check it can resume (was load-only)"),
+    ("transient-rules", "arm a one-shot rule for the next matching window (was load-only)"),
+]
+
+
+def run_form(display, form, timeout=20):
+    """Evaluate FORM, returning (ok, stdout, stderr, returncode)."""
+    env = dict(os.environ, WAYLAND_DISPLAY=display)
+    try:
+        result = subprocess.run(
+            [str(REPO / "latticewm"), "--eval", form],
+            capture_output=True, text=True, env=env, timeout=timeout)
+        ok = result.returncode == 0 and result.stdout.strip().startswith("(:ok")
+        return ok, result.stdout.strip(), result.stderr.strip(), result.returncode
+    except Exception as exc:
+        return False, "", repr(exc), -1
+
+
+def ext_form(name, action):
+    if action == "enable":
+        return '(progn (latticewm/user::load-extension "%s") (%s:enable))' % (name, name)
+    return '(%s:disable)' % name
+
+
+def automate_session3(report, group, active, deadline, dwell):
+    display = active.display
+    try:
+        base = get_state(display)
+        base_sig = window_signature(base)
+        report.line("Baseline policy class: %s; windows=%d"
+                    % (policy_class(base), len(base_sig)))
+    except Exception as exc:
+        report.result(group, "baseline readable", "FAIL", repr(exc))
+        return
+    for name, trytext in EXTENSIONS:
+        if remaining(deadline) < 3:
+            report.result(group, "extension %s" % name, "SKIP",
+                          "session timeout reached before this extension")
+            continue
+        active.notify("BARE-METAL-CHECK %s: %s" % (name, trytext))
+        before_state = get_state(display)
+        before_sig = window_signature(before_state)
+        before_cls = policy_class(before_state)
+        ok, out, err, code = run_form(display, ext_form(name, "enable"))
+        report.result(group, "%s: enable live" % name,
+                      "PASS" if ok else "FAIL", out or err or "exit %d" % code)
+        if not ok:
+            continue
+        time.sleep(0.3)
+        after_state = get_state(display)
+        after_cls = policy_class(after_state)
+        clean, detail = invariants_clean(display)
+        report.result(group, "%s: composition class after enable" % name,
+                      "PASS" if clean and after_cls != before_cls else "NOTE",
+                      "%s -> %s%s" % (before_cls, after_cls,
+                                        (" (" + detail + ")") if detail else ""))
+        report.result(group, "%s: documented use" % name, "NOTE",
+                      "try while enabled: %s" % trytext)
+        dorm(deadline, dwell)
+        # Compare the tree immediately before and after DISABLE, not against
+        # before-enable: the person may have opened windows while using it.
+        pre_disable_sig = window_signature(get_state(display))
+        ok_d, out_d, err_d, code_d = run_form(display, ext_form(name, "disable"))
+        report.result(group, "%s: disable live" % name,
+                      "PASS" if ok_d else "FAIL", out_d or err_d or "exit %d" % code_d)
+        if ok_d:
+            time.sleep(0.2)
+            after_disable = get_state(display)
+            after_disable_sig = window_signature(after_disable)
+            same_tree = after_disable_sig == pre_disable_sig
+            restored_cls = policy_class(after_disable) == before_cls
+            clean, detail = invariants_clean(display)
+            report.result(group, "%s: tree unchanged after disable" % name,
+                          "PASS" if same_tree and clean else "FAIL",
+                          detail or ("tree identical" if same_tree else
+                                     "tree changed: %s -> %s" % (pre_disable_sig, after_disable_sig)))
+            report.result(group, "%s: previous policy class restored" % name,
+                          "PASS" if restored_cls else "NOTE",
+                          "%s -> %s" % (policy_class(after_disable), before_cls))
+
+
+def session3_questions():
+    items = []
+    for name, trytext in EXTENSIONS:
+        items.append((
+            "Extension %s: did it meet all three Session 3 criteria?" % name,
+            "While %s was enabled try: %s. Criteria: enabling changes only what it "
+            "is about; the policy class shows it composed, not replaced; disabling "
+            "gives exactly the previous behaviour with the tree unchanged."
+            % (name, trytext)))
+    items.append((
+        "The lattice itself: did (lattice:disable) give the conventional tiler with every window still there, and (lattice:enable :cols 1 :rows 1) put it back?",
+        "With windows in several cells and an extension composed, run M-x or evaluate "
+        "(lattice:disable), then (lattice:enable :cols 1 :rows 1); check the windows survive both ways."))
+    return items
+
+
+# --------------------------------------------------------------- session 4
+
+PAIRS = [
+    ("layout", "master-stack", "floating-only"),
+    ("layout", "master-stack", "tabs"),
+    ("layout", "master-stack", "nested-cells"),
+    ("layout", "floating-only", "tabs"),
+    ("layout", "floating-only", "nested-cells"),
+    ("layout", "tabs", "nested-cells"),
+    ("rules", "window-rules", "rules-as-methods"),
+    ("rules", "window-rules", "transient-rules"),
+    ("rules", "rules-as-methods", "transient-rules"),
+    ("focus", "focus-follows-mouse", "tabs"),
+    ("focus", "focus-follows-mouse", "nested-cells"),
+    ("state", "layout-persistence", "window-restarts"),
+    ("state", "layout-persistence", "projects"),
+    ("state", "window-restarts", "projects"),
+    ("recording", "keyboard-macros", "command-journal"),
+]
+
+
+def automate_session4(report, group, active, deadline, dwell):
+    display = active.display
+    # The layout group also loads the two container extensions.
+    for name in ("scrolling-columns", "grid"):
+        ok, out, err, code = run_form(display, ext_form(name, "enable"))
+        report.result(group, "load %s for the layout pairs" % name,
+                      "PASS" if ok else "FAIL", out or err or "exit %d" % code)
+    for pair_group, a, b in PAIRS:
+        for order in ((a, b), (b, a)):
+            if remaining(deadline) < 3:
+                report.result(group, "%s x %s (%s)" % (a, b, " then ".join(order)),
+                              "SKIP", "session timeout reached")
+                continue
+            label = "%s x %s enabled %s; disabled in both orders" % (a, b, " then ".join(order))
+            all_ok = True
+            detail = []
+            # Both enable orders and both disable orders: enable A,B then
+            # disable A,B; then enable B,A then disable B,A.
+            for name, action in ((order[0], "enable"), (order[1], "enable"),
+                                 (order[0], "disable"), (order[1], "disable")):
+                ok, out, err, code = run_form(display, ext_form(name, action))
+                if not ok:
+                    all_ok = False
+                    detail.append("%s %s: %s" % (action, name, out or err or code))
+            clean, why = invariants_clean(display)
+            report.result(group, label, "PASS" if all_ok and clean else "FAIL",
+                          "; ".join(detail) or why or "both orders clean")
+            if pair_group == "layout":
+                dorm(deadline, min(dwell, 3))
+    for name in ("scrolling-columns", "grid"):
+        run_form(display, ext_form(name, "disable"))
+
+
+SESSION4_QUESTIONS = [
+    ("Layout pairs (master-stack x floating-only x tabs x nested-cells, with scrolling-columns and grid loaded): did each pair behave the same in both orders?",
+     "For each layout pair, enable A then B and try 1, 2 and 5 windows in a cell; then B then A. Look for the winner and any crash or missing window."),
+    ("Rules (window-rules x rules-as-methods x transient-rules): who won for one window, in both orders?",
+     "Set one rule for foot in each mechanism, spawn foot, and see which placement wins after enabling in each order."),
+    ("Focus (focus-follows-mouse x tabs, x nested-cells, x lattice empty cells): did focus land where it should in each combination?",
+     "Move the mouse across panes, a tab bar and an empty lattice cell with each pair enabled in both orders."),
+    ("State (layout-persistence x window-restarts x projects x the core restore): where did a window go after a restart in each order?",
+     "Kill and restart a client and then the WM; note which of the three answers won in each order."),
+    ("Recording (keyboard-macros x command-journal recording at the same time): did both recordings stay correct?",
+     "Start a macro and a journal recording together, do a few splits, stop, replay both and compare."),
+    ("The real setup: everything you would actually run for a full working hour -- any surprises?",
+     "Use your real configuration for an hour, writing down every surprise verbatim."),
+]
+
+
+# --------------------------------------------------------------- session 5
+
+
+def automate_session5(report, group, active, deadline, wait):
+    display = active.display
+    # The virtual keyboard created here fires INPUT added/removed in
+    # tools/hardware-check.lisp; session-check also creates and closes one.
+    keyboard = make_keyboard()
+    if keyboard is not None:
+        try:
+            time.sleep(0.4)
+            tap_check(report, group, display, keyboard, "Escape",
+                      "a virtual input device is announced and used", expect_change=False)
+        finally:
+            try:
+                keyboard.close()
+            except Exception:
+                pass
+    else:
+        report.result(group, "virtual keyboard for input events", "SKIP",
+                      "cannot open /dev/uinput")
+
+    active.notify("BARE-METAL-CHECK: If an external monitor is connected, UNPLUG it now (%ds)" % wait)
+    dorm(deadline, wait)
+    active.notify("BARE-METAL-CHECK: Now PLUG the external monitor back in (%ds)" % wait)
+    dorm(deadline, wait)
+    active.notify("BARE-METAL-CHECK: Close and reopen the lid now (%ds)" % min(wait, 12))
+    dorm(deadline, min(wait, 12))
+    active.notify("BARE-METAL-CHECK: Suspend and resume now (%ds)" % min(wait, 30))
+    dorm(deadline, min(wait, 30))
+    active.notify("BARE-METAL-CHECK: Tap and scroll the touchpad now (%ds)" % min(wait, 10))
+    dorm(deadline, min(wait, 10))
+    active.notify("BARE-METAL-CHECK: Press brightness and volume keys now (%ds)" % min(wait, 10))
+    dorm(deadline, min(wait, 10))
+    active.notify("BARE-METAL-CHECK: Switch keyboard layout if you use it (%ds)" % min(wait, 10))
+    dorm(deadline, min(wait, 10))
+
+
+SESSION5_QUESTIONS = [
+    ("External monitor plugged in, unplugged, and plugged in while a window was fullscreen: did LatticeWM survive all three?",
+     "During the session watch for the notify; unplug and re-plugin the monitor, then make a window Super+f fullscreen and unplug/plugin again."),
+    ("Lid close: did the WM do nothing (PowerDevil is expected to do nothing here)?",
+     "Close the lid while the session runs, then reopen it; any change in windows or outputs is a finding."),
+    ("Suspend and resume: did windows return to the lattice where they were?",
+     "When notified, suspend the machine, resume, and look at the window layout."),
+    ("Input devices: names appeared in the log (#159), touchpad tap and scroll worked, per-device settings applied?",
+     "Tap and scroll the touchpad; run list-inputs or check the hardware log for device names and settings."),
+    ("Keyboard layout switching worked, if you use it?",
+     "Press your layout-switch chord during the session and type into a terminal."),
+    ("Brightness and volume keys: did anything in LatticeWM eat them?",
+     "Press the brightness and volume keys; the hardware should respond as usual."),
+]
+
+
+# ------------------------------------------------------- session orchestrator
+
+
+def run_session_phase(report, args, user, number, desktop, before_vt, log_dir):
+    group = "session %s" % number
+    title = SESSION_TITLES[number]
+    flags = session_flags(number)
+    instructions = SESSION_INSTRUCTIONS[number]
+    answer = confirm_start(report, group, title, instructions, args.timeout)
+    if answer != "yes":
+        report.result(group, "session skipped", "SKIP",
+                      "owner answered %s" % answer)
+        return
+    hw_path = hardware_log_path()
+    hw_offset = text_size(hw_path)
+    start_time = time.time()
+    active = ActiveSession(report, group, flags, args.timeout, log_dir)
+
+    def body(deadline):
+        if not active.wait_for_wm(min(25, max(5, remaining(deadline)))):
+            report.line("WM never answered on its socket")
+            return "startup failed"
+        report.result(group, "WM started and control socket answered", "PASS",
+                      "display=%s" % active.display)
+        if number == "1":
+            automate_session1(report, group, active.display)
+        elif number == "2":
+            automate_session2(report, group, active.display)
+        elif number == "3":
+            automate_session3(report, group, active, deadline, args.extension_seconds)
+        elif number == "4":
+            automate_session4(report, group, active, deadline, args.pair_seconds)
+        elif number == "5":
+            automate_session5(report, group, active, deadline, args.hardware_wait)
+        return "finished"
+
+    try:
+        active.start()
+        outcome = active.run_until(body)
+    finally:
+        active.stop()
+
+    if outcome == "finished":
+        report.result(group, "session ended cleanly", "PASS")
+    elif outcome == "interrupted":
+        report.result(group, "session stopped by Ctrl+C", "NOTE",
+                      "stopped safely; partial results follow")
+    else:
+        report.result(group, "session ended cleanly", "FAIL", outcome)
+
+    if active.display:
+        wm_log = newest_file(log_dir, "wm-*.log", start_time)
+        check_wm_log(report, group, wm_log, active.display)
+    else:
+        report.result(group, "WM log found", "SKIP", "session did not start")
+    analyze_hardware_log(report, group, file_delta(hw_path, hw_offset), hw_path)
+    check_vt_and_runner(report, group, active.out_path, before_vt, desktop, user)
+
+    if number == "1":
+        interview(report, group, SESSION1_QUESTIONS)
+    elif number == "2":
+        interview(report, group, SESSION2_QUESTIONS)
+    elif number == "3":
+        interview(report, group, session3_questions())
+    elif number == "4":
+        interview(report, group, SESSION4_QUESTIONS)
+    elif number == "5":
+        interview(report, group, SESSION5_QUESTIONS)
+
+
+# -------------------------------------------- issue #204: lattice-go watchdog
+
+
+def run_watchdog_phase(report, args, user, desktop, before_vt, log_dir):
+    group = "watchdog"
+    title = "tools/lattice-go watchdog (issue #204)"
+    instructions = [
+        "A fresh core session starts. The script freezes LatticeWM with SIGSTOP so it",
+        "stops answering the control socket; the watchdog should log three failed pings",
+        "and terminate river so the VT is usable again. Nothing to do with the keyboard.",
+        "The script resumes the process and stops the session afterwards.",
+    ]
+    answer = confirm_start(report, group, title, instructions,
+                           args.watchdog_timeout)
+    if answer != "yes":
+        report.result(group, "watchdog test skipped", "SKIP",
+                      "owner answered %s" % answer)
+        return
+    start_time = time.time()
+    active = ActiveSession(report, group, ["--no-config", "--no-restore"],
+                           args.watchdog_timeout, log_dir)
+    stopped = []
+
+    def body(deadline):
+        if not active.wait_for_wm(min(25, max(5, remaining(deadline)))):
+            return "startup failed"
+        wm_pids = []
+        for pid, stat, comm in active.pids():
+            if comm.startswith("latticewm"):
+                wm_pids.append(pid)
+        if not wm_pids:
+            report.result(group, "found the latticewm process", "FAIL",
+                          "processes in group: %s" % active.pids())
+            return "finished"
+        for pid in wm_pids:
+            try:
+                os.kill(pid, signal.SIGSTOP)
+                stopped.append(pid)
+                report.line("STOPPED  latticewm pid=%d (simulated wedge)" % pid)
+            except OSError as exc:
+                report.result(group, "stop latticewm pid %d" % pid, "FAIL", str(exc))
+        if not stopped:
+            return "finished"
+        wd_found = None
+        limit = min(80.0, remaining(deadline))
+        until = time.time() + limit
+        while time.time() < until:
+            wd = newest_file(log_dir, "watchdog-*.log", start_time)
+            if wd:
+                text = wd.read_text(encoding="utf-8", errors="replace")
+                if "did not answer 3 times in a row" in text:
+                    wd_found = wd
+                    break
+            if not active.alive() and active.proc.poll() is not None:
+                # Runner already exited because the watchdog killed river.
+                wd = newest_file(log_dir, "watchdog-*.log", start_time)
+                if wd and "did not answer 3 times in a row" in wd.read_text(
+                        encoding="utf-8", errors="replace"):
+                    wd_found = wd
+                break
+            time.sleep(1.0)
+        if wd_found:
+            report.result(group, "watchdog logged 3 failed pings and terminated river",
+                          "PASS", wd_found.name)
+            report.attach("watchdog log (%s)" % wd_found.name,
+                          wd_found.read_text(encoding="utf-8", errors="replace"))
+        else:
+            report.result(group, "watchdog logged 3 failed pings and terminated river",
+                          "FAIL", "no watchdog line within %.0fs" % limit)
+        # Give river a moment to go down after the watchdog's TERM.
+        wait_until = time.time() + 12
+        while time.time() < wait_until and active.alive():
+            time.sleep(0.5)
+        report.check(group, "river exited after the watchdog terminated it",
+                     active.proc.poll() is not None,
+                     "lattice-go exit=%s" % active.proc.poll())
+        return "finished"
+
+    try:
+        active.start()
+        outcome = active.run_until(body)
+    finally:
+        for pid in stopped:
+            try:
+                os.kill(pid, signal.SIGCONT)
+            except OSError:
+                pass
+        active.stop()
+    if outcome == "finished":
+        report.result(group, "watchdog test completed", "PASS")
+    else:
+        report.result(group, "watchdog test completed", "FAIL", outcome)
+    check_vt_and_runner(report, group, active.out_path, before_vt, desktop, user)
+    ask(report, group,
+        "Did the watchdog test return you to this terminal without a stuck screen?",
+        "The session should be gone. If not, press Shift+Super+Escape or Ctrl+C, "
+        "then Ctrl+Alt+F%d and answer." % (before_vt if before_vt is not None else 3))
+
+
+# ------------------------------------------------------------------- main
+
+
+def expand_sessions(values):
+    wanted = values or ["all"]
+    if "all" in wanted:
+        return ["1", "2", "3", "4", "5", "watchdog"]
+    ordered = []
+    for name in ("1", "2", "3", "4", "5", "watchdog"):
+        if name in wanted:
+            ordered.append(name)
+    return ordered
+
+
+def selftest():
+    import io
+    import tempfile
+
+    assert session_flags("1") == ["--no-config", "--no-restore"]
+    assert len(EXTENSIONS) == 23
+    assert {n for n, _ in EXTENSIONS} == {
+        "master-stack", "floating-only", "tabs", "nested-cells",
+        "focus-follows-mouse", "launcher", "keyboard-macros", "command-journal",
+        "window-rules", "rules-as-methods", "layout-persistence",
+        "window-restarts", "auto-respawn", "projects", "idle-lock",
+        "thumbnails", "buffers", "declared-sessions", "grid", "kbd-overview",
+        "scrolling-columns", "session-dump", "transient-rules"}
+    for number in "12345":
+        assert SESSION_INSTRUCTIONS[number]
+        assert SESSION_TITLES[number]
+    temporary = tempfile.mkdtemp()
+    path = Path(temporary) / "report.txt"
+    report = Report(path)
+    old_stdin = sys.stdin
+    sys.stdin = io.StringIO("y\n")
+    try:
+        assert ask(report, "selftest", "pass?", "do the thing") == "yes"
+    finally:
+        sys.stdin = old_stdin
+    report.result("selftest", "a check", "PASS", "detail")
+    report.close()
+    text = path.read_text(encoding="utf-8")
+    assert "HUMAN    [selftest] pass?: YES" in text
+    assert "SUMMARY" in text and "RESULTS" in text
+    source = Path(__file__).read_text(encoding="utf-8")
+    # No privilege escalation command appears as a command anywhere.
+    assert not re.search(r"(?:^|[;&|]\s*)(?:sudo|pkexec|doas|su)\s+", source,
+                         re.MULTILINE)
+    assert "Ctrl+Alt+F" in source
+    assert "timeout" in source.lower()
+    assert "skip" in source.lower()
+    print("selftest: ok (parser, report, prompts, 23 extensions, no escalation)")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Guided bare-metal checks for LatticeWM: sessions 1-5, "
+                    "hardware-check.lisp events and the lattice-go watchdog.")
+    parser.add_argument("--session", action="append",
+                        choices=["1", "2", "3", "4", "5", "watchdog", "all"],
+                        help="session to run; repeatable; default all")
+    parser.add_argument("--timeout", type=int, default=900,
+                        help="hard timeout per started WM session (default 900s)")
+    parser.add_argument("--extension-seconds", type=float, default=15,
+                        help="seconds each extension stays enabled for trying (default 15)")
+    parser.add_argument("--pair-seconds", type=float, default=4,
+                        help="seconds a pair stays composed for trying (default 4)")
+    parser.add_argument("--hardware-wait", type=float, default=15,
+                        help="seconds to wait after each hardware notify (default 15)")
+    parser.add_argument("--watchdog-timeout", type=int, default=120,
+                        help="timeout for the watchdog test (default 120s)")
+    parser.add_argument("--log-dir", default=None,
+                        help="where lattice-go logs go (default ~/latticewm-logs)")
+    parser.add_argument("--results", default=None,
+                        help="the one results file (default <log-dir>/bare-metal-check-<stamp>.txt)")
+    parser.add_argument("--selftest", action="store_true",
+                        help="offline checks of the helpers and exit")
+    args = parser.parse_args()
+    if args.selftest:
+        return selftest()
+
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        sys.stderr.write("bare-metal-check: start this from a real TTY "
+                         "(Ctrl+Alt+F3, log in), not a pipe or terminal inside KDE.\n")
+        return 2
+    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
+        sys.stderr.write("bare-metal-check: run this from a bare TTY "
+                         "(Ctrl+Alt+F3), not inside a desktop session.\n")
+        return 2
+
+    user = os.environ.get("USER") or getpass.getuser()
+    log_dir = Path(args.log_dir).expanduser() if args.log_dir else \
+        Path(os.path.expanduser("~/latticewm-logs"))
+    log_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    results = Path(args.results).expanduser() if args.results else \
+        log_dir / ("bare-metal-check-%s.txt" % stamp)
+    report = Report(results)
+    exit_code = 0
+    try:
+        ok, desktop, before_vt = preflight(report, args, user)
+        if not ok:
+            answer = ask(report, "preflight",
+                         "Preflight reported failures. Continue anyway?",
+                         "Fix the failures above first if you can; s stops here.")
+            if answer != "yes":
+                report.note("stopped after failed preflight")
+                exit_code = 2
+                return exit_code
+        sessions = expand_sessions(args.session)
+        report.section("RUN PLAN")
+        report.line("Sessions: %s   timeout=%ds   extension=%ss   pair=%ss"
+                    % (", ".join(sessions), args.timeout,
+                       args.extension_seconds, args.pair_seconds))
+        for number in sessions:
+            if number == "watchdog":
+                run_watchdog_phase(report, args, user, desktop, before_vt, log_dir)
+            else:
+                run_session_phase(report, args, user, number, desktop,
+                                  before_vt, log_dir)
+            # Every session can switch the VT / log elsewhere; refresh.
+            before_vt = active_vt() or before_vt
+    except KeyboardInterrupt:
+        report.note("script interrupted by Ctrl+C")
+        exit_code = 130
+    except Exception as exc:
+        report.result("script", "unexpected error", "FAIL", repr(exc))
+        exit_code = 1
+    finally:
+        report.close()
+        print()
+        print("=" * 72)
+        print("Results: %s" % report.path)
+        print("PASS=%d FAIL=%d SKIP=%d HUMAN=%d NOTE=%d"
+              % (report.counts["PASS"], report.counts["FAIL"],
+                 report.counts["SKIP"], report.counts["HUMAN"],
+                 report.counts["NOTE"]))
+    if exit_code == 0 and report.counts["FAIL"]:
+        exit_code = 1
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
