@@ -1383,6 +1383,93 @@ EQUALIZE-CELLS and flattening every column and row you had set."
       (when address
         (unset-cell-scale grid address)))))
 
+(defun track-columns (grid)
+  "Every column on GRID: the occupied ones and the ones already resized."
+  (sort (remove-duplicates
+         (append (loop for x being the hash-keys of (grid-col-widths grid)
+                       collect x)
+                 (loop for address being the hash-keys of (grid-cells grid)
+                       collect (cell-x address))))
+        #'<))
+
+(defun track-rows (grid)
+  "Every row on GRID: the occupied ones and the ones already resized."
+  (sort (remove-duplicates
+         (append (loop for y being the hash-keys of (grid-row-heights grid)
+                       collect y)
+                 (loop for address being the hash-keys of (grid-cells grid)
+                       collect (cell-y address))))
+        #'<))
+
+(defun resize-column-range (grid from to amount)
+  "Adjust columns FROM through TO by AMOUNT each."
+  (loop for x from from to to
+        do (setf (col-width grid x) (+ (col-width grid x) amount))))
+
+(defun resize-row-range (grid from to amount)
+  "Adjust rows FROM through TO by AMOUNT each."
+  (loop for y from from to to
+        do (setf (row-height grid y) (+ (row-height grid y) amount))))
+
+(r:defcommand resize-columns (&optional (amount 1/10) from to)
+  "Widen a range of columns at once by AMOUNT each, across every row.
+
+DESIGN D12: resizing works on more than one thing at a time.  RESIZE-COLUMN
+changes the current column's width; this changes every column from FROM to TO,
+inclusive, whichever way round the two were given.  With FROM and TO omitted
+the range is every column that holds a cell or has already been resized — the
+whole plane's columns, which is the 'resize all cells' half of D12."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :fraction :number :number)
+  (with-grid (grid)
+    (let ((columns (track-columns grid)))
+      (when columns
+        (warn-about-pan-resize grid)
+        (let* ((from (or from (first columns)))
+               (to (or to (car (last columns))))
+               (low (min from to))
+               (high (max from to)))
+          (resize-column-range grid low high amount)
+          (r:notify "resized columns ~d..~d by ~a" low high amount))))))
+
+(r:defcommand resize-rows (&optional (amount 1/10) from to)
+  "Make a range of rows taller at once by AMOUNT each, across every column.
+
+DESIGN D12's other half: the range counterpart of RESIZE-ROW.  With FROM and
+TO omitted every row that holds a cell or has already been resized gets the
+change."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :fraction :number :number)
+  (with-grid (grid)
+    (let ((rows (track-rows grid)))
+      (when rows
+        (warn-about-pan-resize grid)
+        (let* ((from (or from (first rows)))
+               (to (or to (car (last rows))))
+               (low (min from to))
+               (high (max from to)))
+          (resize-row-range grid low high amount)
+          (r:notify "resized rows ~d..~d by ~a" low high amount))))))
+
+(r:defcommand resize-all (&optional (amount 1/10))
+  "Make every column and every row bigger by AMOUNT, which resizes all cells.
+
+DESIGN D12's 'resize all cells': a uniform growth of the whole plane's tracks
+rather than one boundary.  It composes RESIZE-COLUMNS and RESIZE-ROWS over the
+columns and rows that exist; EQUALIZE-CELLS is the way back to the uniform
+lattice."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :fraction)
+  (with-grid (grid)
+    (let ((columns (track-columns grid))
+          (rows (track-rows grid)))
+      (warn-about-pan-resize grid)
+      (when columns
+        (resize-column-range grid (first columns) (car (last columns)) amount))
+      (when rows
+        (resize-row-range grid (first rows) (car (last rows)) amount))
+      (r:notify "resized all columns and rows by ~a" amount))))
+
 (defun warn-about-pan-resize (grid)
   "Say, once, what the first resize costs under :FIT zoom.
 

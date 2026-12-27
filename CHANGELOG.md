@@ -940,6 +940,15 @@ New since 0.2.0: 68 entries below, closing #10 through #151.
   `select-region` does not exist yet. Unit tests in `tests/test-lattice.lisp`
   cover each command and assert that the set of windows is unchanged.
 
+- **Resizing works over a range, not just one boundary (DESIGN D12).**
+  `resize-columns [amount from to]` widens every column from FROM through TO
+  by AMOUNT, whichever way round the bounds are given, and `resize-rows` does
+  the same for rows; with the range omitted both cover every column or row
+  that holds a cell or has already been resized. `resize-all [amount]`
+  RESIZE-COLUMNS and RESIZE-ROWS across the whole plane, the "resize all
+  cells" half of D12. Unit tests in `tests/test-lattice.lisp` check that the
+  columns or rows inside the range change and the ones outside do not.
+
 - **The per-relayout costs the lattice paid on every keystroke are smaller.**
   A grid sorted every offscreen cell on every relayout to answer
   `container-addresses`, and the answer only changes when a cell appears,

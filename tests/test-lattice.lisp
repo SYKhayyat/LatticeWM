@@ -945,6 +945,53 @@ side the neighbour was on"))))
       (is (equal "b" (at grid (list (l:cell 1 0))))
           "a transpose is its own inverse"))))
 
+(test resize-columns-changes-a-range-of-columns-and-leaves-the-rest
+  ;; DESIGN D12: a range of columns resizes together, not one boundary at a
+  ;; time.
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil) '(2 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (c:child-at grid (l:cell 2 0)) (leaf "c"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:resize-columns 1/2 0 1)
+      (is (= 3/2 (l:col-width grid 0)) "column 0 grew by the amount")
+      (is (= 3/2 (l:col-width grid 1)) "column 1 grew by the same amount")
+      (is (= 1 (l:col-width grid 2)) "column 2, outside the range, is untouched")
+      (l:resize-columns 1/2)
+      (is (= 2 (l:col-width grid 2)) "with no range, every column is resized"))))
+
+(test resize-rows-changes-a-range-of-rows-and-leaves-the-rest
+  (let* ((grid (grid-of '(0 0 nil) '(0 1 nil) '(0 2 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 0 1)) (leaf "b")
+          (c:child-at grid (l:cell 0 2)) (leaf "c"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:resize-rows 1/4 2 1)
+      (is (= 5/4 (l:row-height grid 1))
+          "rows 1 and 2 were resized whichever way round they were given")
+      (is (= 5/4 (l:row-height grid 2)))
+      (is (= 1 (l:row-height grid 0)) "row 0 stayed at the default height"))))
+
+(test resize-all-resizes-every-column-and-row
+  (let* ((grid (grid-of '(0 0 nil) '(2 1 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 2 1)) (leaf "b"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:resize-all 1/5)
+      (dolist (x '(0 1 2))
+        (is (= 6/5 (l:col-width grid x)) "column ~d grew" x))
+      (dolist (y '(0 1))
+        (is (= 6/5 (l:row-height grid y)) "row ~d grew" y)))))
+
 (test container-addresses-tells-the-truth-after-every-edit
   "The offscreen half is memoised (#92), and this is the check that would fail
 if the memo outlived what it describes.  Every kind of change the plane allows
