@@ -2299,3 +2299,105 @@ The option text is what --list-options and the generated documents print."
     (dolist (key p::+window-rule-keys+)
       (is-true (search (string-downcase (format nil "~s" key)) documentation)
                "the option's reference lists ~s" key))))
+
+;;; ----------------------------------------- #244/#245: removing a pane
+
+(test remove-pane-on-a-single-pane-workspace-empties-it-in-place
+  "Removing the only pane of a workspace must not delete the workspace node
+from the workspace stack and renumber every later workspace (D19)."
+  (let* ((world (c:make-world
+                 :root (c:make-stack (list (c:make-leaf) (c:make-leaf)) 0)))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*echo-message* nil))
+    (setf (c:world-cursor world) '(0))
+    (r:remove-pane)
+    (is (= 2 (c:container-count (c:world-workspaces world)))
+        "the workspace stack still has both workspaces")
+    (is (null (c:leaf-window (c:child-at (c:world-workspaces world) 0)))
+        "the first workspace survives as an empty pane")
+    (is (equal '(0) (c:world-cursor world))
+        "and the cursor stays on it")))
+
+(test remove-pane-on-an-occupied-pane-closes-its-window
+  "Removing a pane that holds a window must dispose of the window through the
+ordinary close path rather than ignoring it and leaving it alive in no place."
+  (let* ((window (win "a"))
+         (world (c:make-world
+                 :root (c:make-stack
+                        (list (c:make-split :horizontal
+                                            (list (c:make-leaf window)
+                                                  (c:make-leaf)))
+                              (c:make-leaf))
+                        0)))
+         (r:*server* (make-instance 'r::server))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*echo-message* nil))
+    (setf (c:window-proxy window) :proxy
+          (c:world-cursor world) '(0 0))
+    (r:remove-pane)
+    (is (member window (r::server-pending-closes r:*server*))
+        "the window was asked to close through the normal path")
+    (is (null (c:leaf-holding (c:world-root world) window))
+        "its leaf went with the pane")
+    (is (= 2 (c:container-count (c:world-workspaces world)))
+        "both workspaces remain")
+    (is (null (c:leaf-window (c:child-at (c:world-workspaces world) 0)))
+        "and the vacated pane collapsed to an empty leaf in place")))
+
+
+;;; ------------------------------------- #246: restoring shows the home workspace
+
+(test restoring-a-minimized-window-shows-its-home-workspace
+  "ON-RESTORE moves the cursor to the window's home slot, and a cursor move
+does not switch the output.  Restoring a window whose home is on another
+workspace used to leave the screen on the old workspace while the restored
+window and the keyboard focus were on a workspace no output displayed."
+  (let* ((window (win "w"))
+         (world (c:make-world
+                 :root (c:make-stack (list (c:make-leaf window)
+                                           (c:make-leaf))
+                                     0)))
+         (output (make-instance 'c:output :name "one"
+                                :rect (c:make-rect 0 0 1000 800)))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*echo-message* nil))
+    (setf (c:world-outputs world) (list output)
+          (c:prop output :workspace) 0
+          (c:world-cursor world) '(0))
+    (r:minimize-window window)
+    (r:workspace 2)
+    (is (= 1 (c:prop output :workspace)))
+    (r:restore-last)
+    (is (= 0 (c:prop output :workspace))
+        "the output now displays the restored window's workspace")
+    (is (equal '(0) (c:world-cursor world)))
+    (is (eq window (r:current-window))
+        "and the restored window is the one on screen")))
+
+(test restoring-all-windows-shows-the-workspace-they-came-back-to
+  (let* ((window (win "w"))
+         (world (c:make-world
+                 :root (c:make-stack (list (c:make-leaf window)
+                                           (c:make-leaf))
+                                     0)))
+         (output (make-instance 'c:output :name "one"
+                                :rect (c:make-rect 0 0 1000 800)))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*echo-message* nil))
+    (setf (c:world-outputs world) (list output)
+          (c:prop output :workspace) 0
+          (c:world-cursor world) '(0))
+    (r:minimize-window window)
+    (r:workspace 2)
+    (is (= 1 (r:restore-all)))
+    (is (= 0 (c:prop output :workspace))
+        "restore-all leaves the screen on the restored window's workspace")
+    (is (eq window (r:current-window)))))

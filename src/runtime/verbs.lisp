@@ -532,19 +532,50 @@ The window itself is closed; what survives is the place."
           (when window
             (close-window-later window)))))))
 
+(defun workspace-node-p (node)
+  "T when NODE is one of the workspaces themselves, not something inside one."
+  (let ((stack (c:world-workspaces *world*)))
+    (and stack
+         (loop for i below (c:container-count stack)
+               thereis (eq node (c:child-at stack i))))))
+
 (defcommand remove-pane ()
-  "Remove the focused pane entirely, whether or not it holds anything."
+  "Remove the focused pane entirely, whether or not it holds anything.
+
+A pane holding a window closes that window through the ordinary close path
+before the pane goes, so a window is never left alive with no place.  A
+workspace whose whole content is the focused pane is emptied in place: the
+workspace survives at its index as an empty pane (DESIGN D19), rather than
+being deleted from the workspace stack and renumbering every later one."
   (:no-key "Reachable by name through M-x; no default keybinding.")
   (with-relayout
-    (let ((path (current-path)))
-      (when path
-        (multiple-value-bind (removed root landed)
-            (c:tree-remove-at (c:world-root *world*) path
-                              :simplify (lambda (node)
-                                          (p:should-collapse-p (policy) node)))
-          (declare (ignore removed))
-          (setf (c:world-root *world*) root)
-          (p:jump-cursor (policy) *world* landed))))))
+    (let* ((path (current-path))
+           (leaf (and path (current-leaf path))))
+      (when leaf
+        (let ((window (c:leaf-window leaf)))
+          (cond
+            ((workspace-node-p leaf)
+             ;; The pane IS the workspace node: empty it in place.  Removing it
+             ;; from the stack would delete the workspace and shift every
+             ;; later index.
+             (when window
+               (setf (c:leaf-window leaf) nil)
+               (close-window-later window))
+             (p:jump-cursor (policy) *world*
+                            (c:repair-path (c:world-root *world*) path)))
+            (t
+             ;; An occupied pane closes its window through the normal path
+             ;; before its leaf is removed; the window is not left unplaced.
+             (when window
+               (setf (c:leaf-window leaf) nil)
+               (close-window-later window))
+             (multiple-value-bind (removed root landed)
+                 (c:tree-remove-at (c:world-root *world*) path
+                                   :simplify (lambda (node)
+                                               (p:should-collapse-p (policy) node)))
+               (declare (ignore removed))
+               (setf (c:world-root *world*) root)
+               (p:jump-cursor (policy) *world* landed)))))))))
 
 (defcommand move (direction &key (join nil))
   "Move the focused pane DIRECTION, onto whatever is there.
@@ -912,6 +943,9 @@ Wrapping *backwards* is not a limitation and does not follow *WORKSPACE-NAV*:
       (when stack
         (let ((index (1+ (c:container-selection stack))))
           (c:insert-child stack index (fresh-workspace index))
+          ;; Inserting in the middle shifts every later stack position, so the
+          ;; outputs and pins that name those workspaces must move with them.
+          (shift-workspace-references index)
           ;; SHOW-WORKSPACE rather than the four lines it replaced, because one
           ;; of the four was missing here and the screen stayed where it was.
           (show-workspace stack index))))))
@@ -1045,7 +1079,7 @@ workspaces away from where they were."
           ;; the move, because the move may collapse the workspace the cursor
           ;; was standing in.
           (output (and follow (current-output))))
-      (when (and stack (> (length from) 1))
+      (when (and stack from)
         (let* ((workspace (grow-workspaces-to stack index))
                ;; The path is rebuilt from the *node* rather than written as
                ;; (LIST INDEX), because the workspace stack is only the root by
@@ -1056,23 +1090,51 @@ workspaces away from where they were."
                           (policy) workspace
                           (c:node-path-to (c:world-root *world*) workspace) nil))
                        (list index))))
-          (multiple-value-bind (root landed)
-              ;; One call for both cases: TREE-MOVE already rules that an empty
-              ;; pane simply becomes the thing moved, so 'the target is empty'
-              ;; needs no branch here and never needed one.
-              (c:tree-move (c:world-root *world*) from to
-                           :join (p:move-into-occupied (policy) *world* from to))
-            (setf (c:world-root *world*) root)
-            (cond
-              (follow
-               ;; Going with the pane is a workspace switch: the output has
-               ;; to display the target and trade with anyone already showing
-               ;; it, and the cursor lands on the pane just moved.
-               (show-workspace stack index :output output :place landed))
-              (t
-               (p:repair-cursor (policy) *world* from)
-               (notify "sent to ~a ~d" (p:world-role-name *world* stack) (1+ index))))
-            landed))))))
+          (cond
+            ;; THE FOCUSED PANE IS THE WORKSPACE NODE ITSELF.  A workspace
+            ;; holding one leaf has no path inside it to move: that leaf is
+            ;; the workspace's child of the stack, and handing it to
+            ;; TREE-MOVE would remove the workspace from the stack.  Leave the
+            ;; workspace standing as an empty pane in place (D19) and put a
+            ;; fresh leaf holding the window into the target instead.
+            ((<= (length from) 1)
+             (let* ((root (c:world-root *world*))
+                    (leaf (c:resolve-path root from))
+                    (window (and (typep leaf 'c:leaf) (c:leaf-window leaf))))
+               (when (and window (not (c:path-equal from to)))
+                 (setf (c:leaf-window leaf) nil)
+                 (let ((landed (p:place-node (policy) *world* (c:make-leaf window)
+                                           to
+                                           (if (eq (p:move-into-occupied
+                                                    (policy) *world* from to)
+                                                   :stack)
+                                               :stack :split))))
+                   (cond
+                     (follow
+                      (show-workspace stack index :output output :place landed))
+                     (t
+                      (p:repair-cursor (policy) *world* from)
+                      (notify "sent to ~a ~d" (p:world-role-name *world* stack)
+                              (1+ index))))
+                   landed))))
+            (t
+             (multiple-value-bind (root landed)
+                 ;; One call for both cases: TREE-MOVE already rules that an empty
+                 ;; pane simply becomes the thing moved, so 'the target is empty'
+                 ;; needs no branch here and never needed one.
+                 (c:tree-move (c:world-root *world*) from to
+                              :join (p:move-into-occupied (policy) *world* from to))
+               (setf (c:world-root *world*) root)
+               (cond
+                 (follow
+                  ;; Going with the pane is a workspace switch: the output has
+                  ;; to display the target and trade with anyone already showing
+                  ;; it, and the cursor lands on the pane just moved.
+                  (show-workspace stack index :output output :place landed))
+                 (t
+                  (p:repair-cursor (policy) *world* from)
+                  (notify "sent to ~a ~d" (p:world-role-name *world* stack) (1+ index))))
+               landed))))))))
 
 ;;; ------------------------------------------------------- selection
 

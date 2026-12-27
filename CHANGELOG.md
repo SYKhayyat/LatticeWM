@@ -41,6 +41,23 @@ level (#251).  The README now names `raise-float` (#253), `with` and `close`
 the documents generated from it list `:snap` and `:pin` alongside the other
 already-implemented override keys (#257).
 
+Five core-tree and layout fixes.  Inserting a workspace with `new-workspace`
+in the middle of the stack now shifts every output's `:workspace` prop and
+every `*workspace-pins*` entry that pointed past the insertion, so the other
+screen keeps displaying the same workspace instead of jumping to the new one
+(or trading its old workspace away) and a pin still names its workspace
+(#243).  `remove-pane` on the only pane of a workspace empties that workspace
+in place rather than deleting it from the workspace stack and renumbering
+later ones (#244), and on an occupied pane it closes the window through the
+ordinary close path before removing the leaf instead of leaving the window
+unplaced and unreachable (#245).  Restoring a minimized window now shows its
+home workspace on the output through `show-workspace-on`, so `restore-last`,
+`restore-all` and `restore-app` no longer leave the restored window and the
+keyboard focus on a workspace no output displays (#246).  Sending the only pane
+of a workspace to another workspace (including batches) works instead of being
+a silent no-op: the source workspace survives as an empty pane and the window
+arrives on the target (#247).
+
 Four IPC, completion and configuration fixes.  Argument prompts whose
 `:candidates` form returned a function (`:output`, `:app-id`,
 `:scratchpad-with-claim`, launcher's `:launcher-entry` and tabs' `:live-app-id`)

@@ -2921,7 +2921,7 @@ needed, and the stack grows; this option only decides what happens when a
 
 *workspace-pins*
   now: NIL
-  read by: pin-workspace, pinned-output-name, pins, unpin-workspace
+  read by: pin-workspace, pinned-output-name, pins, shift-workspace-references, unpin-workspace
   Which screen each workspace belongs to: an alist of number and output name.
 
     ((3 . "HDMI-A-1") (5 . "eDP-1"))

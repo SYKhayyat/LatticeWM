@@ -2408,22 +2408,30 @@ a cell of ~d window~:p"
                      "send-to-workspace takes one with it")
               (verb "workspace" 2)
               (check (= 1 (on-screen-count)) "and it is there when you follow")
-              ;; A WORKSPACE HOLDING ONE PANE *IS* THAT PANE, and sending it
-              ;; away would move the workspace out of the stack rather than the
-              ;; window out of the workspace.  SEND-TO-WORKSPACE declines, which
-              ;; is a real invariant and worth saying out loud: it is the reason
-              ;; the obvious `send my only window back' does nothing.
-              (let ((before (on-screen-count)))
-                (verb "send-to-workspace" 1)
-                (check (= before (on-screen-count))
-                       "and a workspace that is a single pane declines to send ~
-                        itself away"))
-              ;; Give it a pane to move and it moves.
-              (verb "split")
-              (verb "focus-previous")
-              (check (current-window) "with somewhere to stand, the cursor is on a window")
+              ;; A WORKSPACE HOLDING ONE PANE USED TO DECLINE TO SEND IT: the
+              ;; pane was the workspace's own child of the stack, and TREE-MOVE
+              ;; would have deleted the workspace with it (#247).  The send now
+              ;; moves the window and leaves the workspace standing in place as
+              ;; an empty pane (D17/D19), so the screen the cursor still stands
+              ;; on is empty and the window is on the target workspace.
               (verb "send-to-workspace" 1)
-              (check (= 0 (on-screen-count)) "which then leaves")
+              (check (= 0 (on-screen-count))
+                     "a workspace that is a single pane sends its window away")
+              (check (= 2 (c:container-count (c:world-workspaces *world*)))
+                     "and the workspace it emptied still stands at its index")
+              (verb "workspace" 1)
+              (check (= 2 (on-screen-count))
+                     "and the sent window is there on the workspace it went to")
+              ;; With more than one pane there is a path inside the workspace
+              ;; to move, and standing on a window is what selects that pane.
+              (check (stand-on a) "with somewhere to stand, the cursor is on a window")
+              (verb "send-to-workspace" 2)
+              (check (= 1 (on-screen-count)) "the pane still leaves")
+              (verb "workspace" 2)
+              (check (= 1 (on-screen-count)) "and is there when you follow")
+              ;; Back to where the sections below expect them: both windows on
+              ;; workspace 1, and that workspace on the screen.
+              (verb "send-to-workspace" 1)
               (verb "workspace" 1)
               (check (= 2 (on-screen-count)) "and comes back")))))
 

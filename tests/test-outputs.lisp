@@ -214,3 +214,37 @@ used to move the cursor without updating the workspace stack's selection."
     (is (equal '(1 0) (c:world-cursor r:*world*)))
     (is (= 1 (c:container-selection (c:world-workspaces r:*world*)))
         "the stack selection is the workspace the cursor now occupies")))
+
+;;; --------------------------------- insertion keeps outputs on their workspace
+
+(test new-workspace-in-the-middle-keeps-outputs-and-pins-on-their-workspace
+  "Workspace indices are raw stack positions, and INSERT-CHILD in the middle
+renumbers every later position.  Output :WORKSPACE props and *WORKSPACE-PINS*
+keys are positions too: leaving them alone makes the other screen silently jump
+to the new workspace (and trade away the old one) and a pin point at the wrong
+workspace."
+  (with-two-screens
+    (let ((r:*workspace-pins* '((2 . "right")))
+          (left (first (c:world-outputs r:*world*)))
+          (right (second (c:world-outputs r:*world*))))
+      (setf (c:world-root r:*world*)
+            (c:make-stack (list (c:make-split :horizontal (list (leaf-with "a")))
+                                (c:make-split :horizontal (list (leaf-with "b")))
+                                (c:make-split :horizontal (list (leaf-with "c"))))
+                          0)
+            (c:prop left :workspace) 0
+            (c:prop right :workspace) 1
+            (c:world-cursor r:*world*) '(0 0))
+      (let ((old-second (c:child-at (c:world-workspaces r:*world*) 1)))
+        (r:new-workspace)
+        (is (= 4 (c:container-count (c:world-workspaces r:*world*)))
+            "the stack gained one workspace")
+        (is (= 1 (c:prop left :workspace))
+            "the cursor's screen shows the newly created workspace")
+        (is (= 2 (c:prop right :workspace))
+            "the other screen's index shifted with the workspace it was showing")
+        (is (eq old-second (c:child-at (c:world-workspaces r:*world*)
+                                       (c:prop right :workspace)))
+            "so it still displays the same workspace node, not the new one")
+        (is (equal '((3 . "right")) r:*workspace-pins*)
+            "and the pin now names the renumbered workspace")))))
