@@ -717,6 +717,16 @@ is different on every row, which is what makes it a glyph."
    (canvas :initform nil :accessor overlay-canvas
            :documentation
            "The one ENSURE-OVERLAY chose for this frame — the back buffer.")
+   (draw-started :initform nil :accessor overlay-draw-started
+                 :documentation
+                 "When ENSURE-OVERLAY handed out the canvas for this frame.
+
+The journal's :OVERLAY entry measures from here, not from the commit: the
+drawing is the frame's cost, and a commit by itself is a few attach and
+damage calls that read as 0.0 ms while the help screen spent 136 ms putting
+text into the buffer.  NIL between frames; set by ENSURE-OVERLAY at the start
+of a frame, consumed and cleared by OVERLAY-COMMIT, and cleared by
+OVERLAY-HIDE.")
    (committed :initform nil :accessor overlay-committed
               :documentation
               "The buffer the compositor is showing, which is the one the
@@ -1003,6 +1013,11 @@ there is more than one."
         (manager (server-manager *server*))
         (scale (overlay-scale overlay)))
     (unless (and compositor shm manager) (return-from ensure-overlay nil))
+    ;; The frame starts here, before any buffer is resized or erased and before
+    ;; the drawer reads the keymap or lays out a line of text.  OVERLAY-COMMIT
+    ;; reads this stamp for the journal's :OVERLAY entry, so its :MS covers the
+    ;; drawing and not only the commit at the end of it.
+    (setf (overlay-draw-started overlay) (get-internal-real-time))
     (unless (overlay-surface overlay)
       (let ((surface (wl:wl-compositor.create-surface compositor)))
         (setf (overlay-surface overlay) surface
@@ -1155,12 +1170,26 @@ Forgetting our reference is the whole of what a client does here."
   (setf (overlay-frame overlay) nil
         (overlay-redraw overlay) nil))
 
+(defun overlay-timing-start (overlay)
+  "The internal-real-time at which OVERLAY's frame began drawing.
+
+That is the stamp ENSURE-OVERLAY leaves when it hands out the canvas, so the
+:OVERLAY journal entry's :MS covers the drawer's work and not only the attach,
+damage and commit at the end of it.  Falls back to now for a commit that did
+not draw through ENSURE-OVERLAY."
+  (or (overlay-draw-started overlay)
+      (get-internal-real-time)))
+
 (defun overlay-commit (overlay &key (rect (overlay-rect overlay)))
   "Attach the canvas, damage what changed, commit, and position the surface."
   (let ((surface (overlay-surface overlay))
         (canvas (overlay-canvas overlay))
-        (started (get-internal-real-time))
+        ;; From when ENSURE-OVERLAY handed out the canvas, so the drawer's work
+        ;; is part of the frame's cost; an overlay committed without going
+        ;; through ENSURE-OVERLAY has no draw stamp and starts its clock here.
+        (started (overlay-timing-start overlay))
         (damage-summary nil))
+    (setf (overlay-draw-started overlay) nil)
     (when (and surface canvas)
       (setf (overlay-rect overlay) rect)
       ;; Tell the compositor how many device pixels per logical one this buffer
@@ -1257,6 +1286,9 @@ Forgetting our reference is the whole of what a client does here."
   ;; callback would wait out +FRAME-PATIENCE+ and then draw into a hidden
   ;; overlay, which is a second of latency to produce nothing.
   (forget-frame overlay)
+  ;; A draw that ended in a hide rather than a commit must not leave its start
+  ;; time behind to be charged to whatever frame comes next.
+  (setf (overlay-draw-started overlay) nil)
   (when (and (overlay-canvases overlay)
              (p:overlay-buffer-idle-p (overlay-kind overlay)))
     (release-canvases overlay))
