@@ -1,6 +1,6 @@
 ============================================================================
 LatticeWM extension surface
-71 generics, 126 options.  Generated from the running image.
+73 generics, 126 options.  Generated from the running image.
 ============================================================================
 
 Every generic below dispatches on a policy as its first argument.  To change
@@ -1093,7 +1093,7 @@ underneath for people who do.
 
 ============================================================================
 INPUT-POLICY -- keys, the pointer, and the devices
-13 generics
+15 generics
 ============================================================================
 
 ----------------------------------------------------------------------------
@@ -1309,6 +1309,29 @@ express, and precisely the case that matters to the person who has one:
     (input-policy t)                    ; devices.lisp
 
 ----------------------------------------------------------------------------
+modifiers-changed (latticewm/policy:policy latticewm/policy::world
+                   latticewm/policy::old latticewm/policy::new)
+----------------------------------------------------------------------------
+The watched modifier keys changed from OLD to NEW, as canonical keyword
+lists.  Called once per modifiers_update event, inside the manage sequence that
+follows it and before the relayout, so a policy may change what is on screen in
+the same sequence.
+
+Both lists carry the complete modifier state the compositor reported, not only
+the watched ones -- the protocol says so -- so a method tests membership rather
+than assuming OLD and NEW contain nothing else:
+
+    (defmethod modifiers-changed ((policy my-policy) world old new)
+      (cond ((and (not (member :mod4 old)) (member :mod4 new)) (begin-glance))
+            ((and (member :mod4 old) (not (member :mod4 new))) (end-glance))))
+
+WATCHED-MODIFIERS says which changes cause this to be called at all.  The
+default method does nothing.
+
+  methods:
+    (input-policy t t t)                ; input.lisp
+
+----------------------------------------------------------------------------
 on-key (latticewm/policy:policy latticewm/policy::world latticewm/policy::key)
 ----------------------------------------------------------------------------
 A bound key fired.  Returns non-NIL when the policy handled it itself.
@@ -1407,6 +1430,28 @@ harmless for anything a table does not mention.
 
   methods:
     (input-policy t)                    ; keys.lisp
+
+----------------------------------------------------------------------------
+watched-modifiers (latticewm/policy:policy)
+----------------------------------------------------------------------------
+The modifier keys whose changes POLICY wants to hear about, as a canonical
+keyword list -- the form river's modifier bitfield takes.  The default is NIL,
+which watches nothing.
+
+The runtime sends river_xkb_bindings_seat_v1.modifiers_watch with this list on
+the next manage sequence that follows a change (and with the empty list when a
+policy stops wanting it), then calls MODIFIERS-CHANGED during the manage
+sequence that follows each modifiers_update event.  It is the mechanism behind
+hold-to-peek: a modifier held down opens a glance, and letting it go closes the
+one the policy opened.
+
+Return a list drawn from :SHIFT, :CTRL, :MOD1, :MOD3, :MOD4 and :MOD5 -- SUPER is
+:MOD4 -- or NIL to watch nothing.  Aliases such as :SUPER are accepted and
+canonicalized.  The request is only sent while the compositor offers version 3
+of river_xkb_bindings_v1, which is the version this program requires anyway.
+
+  methods:
+    (input-policy)                      ; input.lisp
 
 ============================================================================
 POLICY -- answered on POLICY itself, or not yet answered at all
@@ -1623,7 +1668,7 @@ completely quiet while a float is up.
 
 *debug-on-error*
   now: NIL
-  read by: echo-content (appearance-policy t), make-workspace (structure-policy t t), on-window-open (lifecycle-policy t window), window-rule-for (lifecycle-policy window), adopt-toplevel, apply-cursor-theme, apply-device-settings, apply-input-if-needed, apply-keyboard-layout, apply-lock-state, apply-pointer-delta, apply-repeat-info, apply-seat-keyboard-focus, arm-capture, attach-gesture-seat, attach-input-manager, attach-layer-shell-output, attach-layer-shell-seat, attach-libinput-config, attach-libinput-device, attach-output, attach-pointer-bindings, attach-seat, attach-xkb-config, attach-xkb-keyboard, begin-capture-frame, bind-capture-globals, bind-globals, bind-one-global, candidates-for, capture-armed-now-p, capture-key-list, capture-toplevel, clear-gestures, collect-dimension-work, completion-list, compute-layout, declare-window-capabilities, detach-gesture-seat, detach-output, detach-seat, detach-window, drain-manage-work, drain-render-work, drain-wm-queue, draw-empty-panes, draw-overlays, echo-segments, emit-borders, emit-dimension-work, emit-floats, emit-pending-closes, emit-render-order, emit-rendering-state, emit-window-management-state, emit-window-visible, end-pointer-op, end-prompt, ensure-capture-bindings, ensure-workspaces-for-outputs, evlambda-for-window, finish-capture-job, float-window-now, forget-overlays-for-output, frame-arrived, fresh-workspace, handle-input-device-event, handle-key, handle-manager-event, handle-unbound-key, hide-overlays, hide-unplaced-windows, ipc-accept-loop, ipc-form-thunk, ipc-refuse-connection, keymap-from-text, libinput-result-hook, load-profile, load-scratchpad-claims, load-state, make-canvas, maybe-show-welcome, minimize-window, name-of-window, next-keyboard-layout, on-pointer-enter, on-window-interaction, output-contents, overlay-commit, overlay-hide, overlay-request-frame, place-rect, place-unplaced-windows, pointer-binding-pressed, pointer-binding-released, pointer-moved, quit, read-node, register-bindings, relayout, request-manage, restore-snapshot, restore-window, restore-window-facts, run-due-timers, run-event-loop, run-found-command, run-hooks, run-key-target, save-replay-snapshot, save-scratchpad-claims, save-state, send-device-setting, send-libinput-setting, send-path-to-workspace, set-default-layer-output, snap-window, solo-windows, spawn, spawn-for-empty-pane, start, start-capture-job, start-pointer-op-1, sync-gestures, warp-pointer, watch-gesture, workspace-rule-path, world-role-name
+  read by: echo-content (appearance-policy t), make-workspace (structure-policy t t), on-window-open (lifecycle-policy t window), window-rule-for (lifecycle-policy window), adopt-toplevel, apply-cursor-theme, apply-device-settings, apply-input-if-needed, apply-keyboard-layout, apply-lock-state, apply-pointer-delta, apply-repeat-info, apply-seat-keyboard-focus, arm-capture, attach-gesture-seat, attach-input-manager, attach-layer-shell-output, attach-layer-shell-seat, attach-libinput-config, attach-libinput-device, attach-output, attach-pointer-bindings, attach-seat, attach-xkb-config, attach-xkb-keyboard, begin-capture-frame, bind-capture-globals, bind-globals, bind-one-global, candidates-for, capture-armed-now-p, capture-key-list, capture-toplevel, clear-gestures, collect-dimension-work, completion-list, compute-layout, declare-window-capabilities, detach-gesture-seat, detach-output, detach-seat, detach-window, drain-manage-work, drain-render-work, drain-wm-queue, draw-empty-panes, draw-overlays, echo-segments, emit-borders, emit-dimension-work, emit-floats, emit-pending-closes, emit-render-order, emit-rendering-state, emit-window-management-state, emit-window-visible, end-pointer-op, end-prompt, ensure-capture-bindings, ensure-workspaces-for-outputs, evlambda-for-window, finish-capture-job, float-window-now, forget-overlays-for-output, frame-arrived, fresh-workspace, handle-input-device-event, handle-key, handle-manager-event, handle-unbound-key, hide-overlays, hide-unplaced-windows, ipc-accept-loop, ipc-form-thunk, ipc-refuse-connection, keymap-from-text, libinput-result-hook, load-profile, load-scratchpad-claims, load-state, make-canvas, maybe-show-welcome, minimize-window, name-of-window, next-keyboard-layout, on-pointer-enter, on-window-interaction, output-contents, overlay-commit, overlay-hide, overlay-request-frame, place-rect, place-unplaced-windows, pointer-binding-pressed, pointer-binding-released, pointer-moved, process-modifier-changes, quit, read-node, register-bindings, relayout, request-manage, restore-snapshot, restore-window, restore-window-facts, run-due-timers, run-event-loop, run-found-command, run-hooks, run-key-target, save-replay-snapshot, save-scratchpad-claims, save-state, send-device-setting, send-libinput-setting, send-path-to-workspace, set-default-layer-output, snap-window, solo-windows, spawn, spawn-for-empty-pane, start, start-capture-job, start-pointer-op-1, sync-gestures, sync-modifier-watch, warp-pointer, watch-gesture, watched-modifiers-now, workspace-rule-path, world-role-name
   Let errors reach the debugger instead of being logged and swallowed.
 
 For a REPL that is attached to a running window manager, which is what this
@@ -2604,6 +2649,17 @@ window rule that sets :BORDER-WIDTH still wins, on the window it names.
   :SPLIT       split the focused pane and put it beside — Emacs, hyprland.
   :FILL-FIRST  drop it in the nearest empty pane if there is one, else split.
   :STACK       add it as a tab on the focused pane.
+
+The lattice extension adds D14's two plane placements, each taking a
+direction:
+
+  (:next-to :right)     the cell adjacent to the focused one, in that direction.
+  (:outer-edge :down)   the cell just outside the occupied region, in that
+                        direction.
+
+A bare :next-to or :outer-edge means :right.  Both are also commands —
+`spawn-next-to' and `spawn-outer-edge' — which place one window and leave the
+default alone.
 
 :SPLIT is the shipped default because it is the behaviour nobody has to be
 taught.

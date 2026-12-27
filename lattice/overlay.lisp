@@ -43,15 +43,20 @@ are, which is the point at which an orientation aid becomes clutter.")
 
 Not when the drawn map is up: the map labels its own cells, and two overlays
 labelling the same cell put the coordinate on it twice, in two places, which
-looks like a rendering fault rather than emphasis."
+looks like a rendering fault rather than emphasis.
+
+:ZOOMED-OUT also answers true while the hold gesture is showing the overlay on
+a one-cell plane -- D5's hold-to-show key at 1x1.  :NEVER still wins, because
+somebody who turned the overlay off meant it."
   (and grid
        (not (map-mode-p grid rect))
        (ecase *coordinate-overlay*
          (:never nil)
          (:always t)
-         (:zoomed-out (let ((viewport (grid-viewport grid)))
-                        (> (* (viewport-cols viewport) (viewport-rows viewport))
-                           1))))))
+         (:zoomed-out (or (hold-overlay-active-p)
+                          (let ((viewport (grid-viewport grid)))
+                            (> (* (viewport-cols viewport) (viewport-rows viewport))
+                               1)))))))
 
 (defun cell-label (grid address)
   "What to write on the cell at ADDRESS: its name if it has one, else its

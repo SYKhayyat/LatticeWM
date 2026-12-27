@@ -331,3 +331,121 @@ into an empty prompt.  The form must evaluate to the list of titles."
         (is (not (functionp candidates)))
         (is-true (find "note" candidates :test #'string=)
                  "the action's title is offered: ~s" candidates)))))
+
+;;; =========================================== replaceable scoring generics
+
+(defclass matches-every-title () ()
+  (:documentation "A pattern object that FUZZY-SCORE has been taught to answer."))
+
+(defmethod l:fuzzy-score ((pattern matches-every-title) (string string))
+  "A replacement score: the shorter the title, the better."
+  (- 100 (length string)))
+
+(test fuzzy-score-and-rank-records-are-generic-functions
+  "The scoring and ranking are published as generics with docstrings, so a
+user replaces them with methods instead of redefining the module's functions."
+  (is-true (typep (fdefinition 'l:fuzzy-score) 'generic-function))
+  (is-true (typep (fdefinition 'l:rank-records) 'generic-function))
+  (is-true (stringp (documentation 'l:fuzzy-score 'function)))
+  (is-true (plusp (length (documentation 'l:fuzzy-score 'function))))
+  (is-true (stringp (documentation 'l:rank-records 'function)))
+  (is-true (plusp (length (documentation 'l:rank-records 'function))))
+  (let ((records (mapcar (lambda (title) (list :title title))
+                         '("beta" "a" "gamma"))))
+    (is (equal '("a" "beta" "gamma")
+               (mapcar (lambda (record) (getf record :title))
+                       (l:rank-records records (make-instance 'matches-every-title))))
+        "a method on FUZZY-SCORE changes the ranking without editing the file")))
+
+;;; ======================================================= the default key
+
+(test the-default-key-is-free-in-the-shipped-keymap
+  (let ((keymap (p:make-keymap :name "shipped-for-launcher-test")))
+    (p:install-default-keymap keymap)
+    (is (null (p:lookup-key keymap (p:kbd l:*key*)))
+        "the launcher's default key, ~a, is not already bound by the shipped keymap"
+        l:*key*)))
+
+(test enable-binds-a-free-key-and-disable-restores-the-keymap
+  (let* ((p:*keymap* (p:make-keymap :name "launcher-key-test"))
+         (p:*warn-on-rebinding* nil)
+         (l::*enabled* nil)
+         (l::*bound-key* nil)
+         (l:*actions* '())
+         (l:*extra-sources* '())
+         (l:*key* "Super+r"))
+    (is (null (p:lookup-key p:*keymap* (p:kbd "Super+r"))))
+    (l:enable)
+    (is-true (l:enabled-p))
+    (is (equal '("launcher") (p:lookup-key p:*keymap* (p:kbd "Super+r")))
+        "enabling binds the default key to the launcher command")
+    (l:disable)
+    (is (null (p:lookup-key p:*keymap* (p:kbd "Super+r")))
+        "disabling removes the key it bound, leaving the keymap as it was")
+    ;; A key the user already owns is not stolen.
+    (p:define-key p:*keymap* "Super+r" '("help"))
+    (l:enable)
+    (is (equal '("help") (p:lookup-key p:*keymap* (p:kbd "Super+r")))
+        "an occupied key keeps its meaning")
+    (l:disable)
+    (is (equal '("help") (p:lookup-key p:*keymap* (p:kbd "Super+r")))
+        "and disabling leaves the user's own binding alone")))
+
+;;; ============================================================== frecency
+
+(test frecency-is-off-by-default-and-never-touches-state
+  (with-launcher
+    (let ((l:*frecency* nil)
+          (l:*frecency-file*
+            (merge-pathnames "never-written.sexp"
+                             (t*:fresh-temporary-directory "lp-frecency"))))
+      (let ((ran nil))
+        (l:define-action "note" "a note" (lambda () (setf ran :ran)))
+        (is (equal "note" (l:run-entry (l:entry-by-title "note")))
+            "RUN-ENTRY answers the title it ran")
+        (is (eq :ran ran) "and the action itself ran"))
+      (is (null (probe-file l:*frecency-file*))
+          "with frecency off, running an entry writes no state file")
+      (is (= 0 (l:frecency-count (list :title "note" :source "action")))
+          "and nothing is remembered"))))
+
+(test frecency-rewards-repeated-use-and-persists-under-xdg-state-home
+  (let* ((dir (t*:fresh-temporary-directory "lp-frecency"))
+         (home (namestring (uiop:pathname-directory-pathname dir)))
+         (old (uiop:getenv "XDG_STATE_HOME")))
+    (unwind-protect
+         (progn
+           (sb-posix:setenv "XDG_STATE_HOME" home 1)
+           (with-launcher
+             (let ((l:*frecency* t)
+                   (l:*frecency-file* nil)
+                   (l::*frecency-table* '())
+                   (l::*frecency-loaded* nil)
+                   (records (mapcar (lambda (title)
+                                      (list :title title :source "test"))
+                                    '("firefox" "falkon" "foot"))))
+               (is (search home (namestring (l:frecency-file)))
+                   "the state file is under $XDG_STATE_HOME")
+               (is (search "launcher-frecency.sexp"
+                           (namestring (l:frecency-file))))
+               (is (equal '("foot" "falkon" "firefox")
+                          (mapcar (lambda (record) (getf record :title))
+                                  (l:rank-records records "fo")))
+                   "before use, ranking is the match score alone")
+               (let ((firefox (find "firefox" records
+                                    :key (lambda (record) (getf record :title))
+                                    :test #'string=)))
+                 (dotimes (i 4) (l:note-use firefox))
+                 (is (= 4 (l:frecency-count firefox)))
+                 (is (equal '("firefox" "foot" "falkon")
+                            (mapcar (lambda (record) (getf record :title))
+                                    (l:rank-records records "fo")))
+                     "four remembered uses put firefox first"))
+               ;; A fresh image reads the same counts back from disk.
+               (setf l::*frecency-table* '() l::*frecency-loaded* nil)
+               (is (= 4 (l:frecency-count
+                         (list :title "firefox" :source "test"))))
+               (is (probe-file (l:frecency-file))))))
+      (if old
+          (sb-posix:setenv "XDG_STATE_HOME" old 1)
+          (sb-posix:unsetenv "XDG_STATE_HOME")))))

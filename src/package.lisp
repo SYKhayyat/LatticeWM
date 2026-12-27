@@ -457,6 +457,7 @@ You never edit this package.")
    #:default-float-rect #:window-rule-for
    ;; --- input ----------------------------------------------------------
    #:key-unbound #:on-key #:pointer-focus #:capture-keys #:capture-wanted-p
+   #:watched-modifiers #:modifiers-changed
    #:*readline-chords*
    #:pointer-drag-rect #:pointer-resize-edges #:pointer-press
    ;; #19: which new windows may take the cursor, and the evidence for it.

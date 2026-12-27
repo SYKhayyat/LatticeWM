@@ -661,6 +661,290 @@ side the neighbour was on"))))
       (is (equal "a" (at (c:world-root world) (list (l:cell 0 0))))
           "and undo puts the windows back"))))
 
+;;; ========================= the rest of the cell verbs (issue 004)
+;;;
+;;; split-cell-at, split-cell-into, combine-all, flatten-cell, swap-cell-with,
+;;; swap-cell-pair, clone-cell, clear-cell and the three transforms.  One rule
+;;; holds for every one of them: no command closes or loses a window.  A cell
+;;; operation rearranges what is on the plane; it never empties it.
+
+(test split-cell-at-splits-the-cell-it-names
+  (let* ((grid (grid-of '(0 0 nil) '(2 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 2 0)) (leaf "b"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:split-cell-at 2 0 :horizontal)
+      (is (equal '(:leaf nil) (t*::shape (c:child-at grid (l:cell 3 0))))
+          "the cell named, not the one the cursor was in, was split")
+      (is (equal "a" (at grid (list (l:cell 0 0))))
+          "the cursor's own cell is untouched")
+      (is (equal (list (l:cell 3 0)) (c:world-cursor world))
+          "and the cursor stepped into the new half")
+      (l:split-cell-at 2 0 :vertical)
+      (is (equal '(:leaf nil) (t*::shape (c:child-at grid (l:cell 2 1))))
+          "a vertical split makes the half above the named cell"))))
+
+(test split-cell-at-refuses-an-occupied-neighbour
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:split-cell-at 0 0 :horizontal)
+      (is (equal "b" (at grid (list (l:cell 1 0))))
+          "nothing was created over the occupied neighbour")
+      (is (equal (list (l:cell 0 0)) (c:world-cursor world))
+          "and the cursor did not move"))))
+
+(test split-cell-into-makes-count-cells-in-a-line
+  (let* ((grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:split-cell-into 4 :horizontal)
+      (dolist (column '(1 2 3))
+        (is (equal '(:leaf nil) (t*::shape (c:child-at grid (l:cell column 0))))
+            "cell ~d holds an empty pane" column))
+      (is (equal "a" (at grid (list (l:cell 0 0))))
+          "the cell you were in keeps its window")
+      (is (equal (list (l:cell 3 0)) (c:world-cursor world))
+          "the cursor stepped into the last one made"))))
+
+(test split-cell-into-refuses-whole-when-a-cell-is-in-the-way
+  (let* ((grid (grid-of '(0 0 nil) '(2 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 2 0)) (leaf "b"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:split-cell-into 4 :horizontal)
+      (is (null (c:child-at grid (l:cell 1 0)))
+          "nothing was created before the refusal")
+      (is (equal "b" (at grid (list (l:cell 2 0))))
+          "and the cell in the way keeps its window")
+      (is (equal (list (l:cell 0 0)) (c:world-cursor world))
+          "the cursor did not move"))))
+
+(test combine-all-merges-every-cell-into-the-cursor-s-cell
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil) '(0 1 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (c:child-at grid (l:cell 0 1)) (leaf "c"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (is (= 2 (l:combine-all)) "both other cells were folded in")
+      (is (null (c:child-at grid (l:cell 1 0))) "the absorbed cell is a hole")
+      (is (null (c:child-at grid (l:cell 0 1))))
+      (is (equal '("a" "b" "c")
+                 (sort (mapcar #'c:window-app-id
+                               (c:node-windows (c:child-at grid (l:cell 0 0))))
+                       #'string<))
+          "all three windows are in the one remaining cell, none closed"))))
+
+(test combine-all-can-be-given-a-region
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil) '(2 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (c:child-at grid (l:cell 2 0)) (leaf "c"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (is (= 1 (l:combine-all 1 0 1 0)))
+      (is (equal 2 (length (c:node-windows (c:child-at grid (l:cell 0 0)))))
+          "only the cell inside the region was folded in")
+      (is (equal "c" (at grid (list (l:cell 2 0))))
+          "and the one outside the region stayed where it was"))))
+
+(test flatten-cell-turns-the-cell-s-splits-into-one-tab-group
+  (let* ((grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0))
+          (c:make-split :horizontal (list (leaf "a") (leaf "b"))))
+    (setf (c:world-cursor world) (list (l:cell 0 0) 1))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:flatten-cell)
+      (let ((node (c:child-at grid (l:cell 0 0))))
+        (is (typep node 'c:stack)
+            "the split is gone: one tab group stands in its place")
+        (is (equal 2 (length (c:node-windows node)))
+            "and every window is still in the cell")
+        (is (= 1 (c:container-selection node))
+            "the selected tab is the pane the cursor was on")
+        ;; A cell with no splits in it is left alone.
+        (l:flatten-cell)
+        (is (eq node (c:child-at grid (l:cell 0 0))))))))
+
+(test swap-cell-with-swaps-with-a-named-cell
+  (let* ((grid (grid-of '(0 0 nil) '(3 1 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 3 1)) (leaf "b"))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (setf (c:world-cursor world) (list (l:cell 3 1)))
+      (l:name-cell "mail")
+      (setf (c:world-cursor world) (list (l:cell 0 0)))
+      (l:swap-cell-with "mail")
+      (is (equal "b" (at grid (list (l:cell 0 0))))
+          "the named cell's window is now here")
+      (is (equal "a" (at grid (list (l:cell 3 1))))
+          "and the current cell's went there"))))
+
+(test swap-cell-with-refuses-a-name-it-does-not-know
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:swap-cell-with "nope")
+      (is (equal "a" (at grid (list (l:cell 0 0)))) "nothing was swapped"))))
+
+(test swap-cell-pair-swaps-two-cells-and-leaves-the-cursor-alone
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil) '(4 2 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "z")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (c:child-at grid (l:cell 4 2)) (leaf "c"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:swap-cell-pair 1 0 4 2)
+      (is (equal "c" (at grid (list (l:cell 1 0)))))
+      (is (equal "b" (at grid (list (l:cell 4 2)))))
+      (is (equal (list (l:cell 0 0)) (c:world-cursor world))
+          "the cursor stays on the pane it was on"))))
+
+(test clone-cell-clones-the-shape-into-the-next-free-cell
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0))
+          (c:make-split :vertical (list (leaf "a") (leaf "b")))
+          (c:child-at grid (l:cell 1 0)) (leaf "c"))
+    (setf (c:world-cursor world) (list (l:cell 0 0) 0))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:clone-cell)
+      (is (equal '(:v (:leaf nil) (:leaf nil))
+                 (t*::shape (c:child-at grid (l:cell 2 0))))
+          "the first free cell to the right got the shape")
+      (is (equal '(:v (:leaf "a") (:leaf "b"))
+                 (t*::shape (c:child-at grid (l:cell 0 0))))
+          "and the source is untouched"))))
+
+(test clone-cell-refuses-a-destination-that-holds-windows
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:clone-cell 1 0)
+      (is (equal "b" (at grid (list (l:cell 1 0))))
+          "the live cell keeps its window; cloning is not a euphemism for move"))))
+
+(test clear-cell-moves-the-windows-next-door-and-keeps-the-cell
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0))
+          (c:make-split :horizontal (list (leaf "a") (leaf "b")))
+          (c:child-at grid (l:cell 1 0)) (c:make-leaf))
+    (setf (c:world-cursor world) (list (l:cell 0 0) 0))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:clear-cell)
+      (is (equal '(:leaf nil) (t*::shape (c:child-at grid (l:cell 0 0))))
+          "the cell is still there, standing as one empty pane")
+      (is (equal '(:h (:leaf "a") (:leaf "b"))
+                 (t*::shape (c:child-at grid (l:cell 1 0))))
+          "and its windows moved into the neighbour, as a split")
+      (is (equal (list (l:cell 0 0)) (c:world-cursor world))
+          "the cursor stays in the cell it emptied"))))
+
+(test clear-cell-refuses-an-empty-cell
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (c:make-leaf)
+          (c:child-at grid (l:cell 1 0)) (leaf "b"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:clear-cell)
+      (is (equal "b" (at grid (list (l:cell 1 0)))))
+      (is (equal '(:leaf nil) (t*::shape (c:child-at grid (l:cell 0 0))))))))
+
+(test rotate-cells-turns-the-plane-clockwise-and-keeps-every-window
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil) '(0 1 nil) '(1 1 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (c:child-at grid (l:cell 0 1)) (leaf "c")
+          (c:child-at grid (l:cell 1 1)) (leaf "d"))
+    (setf (c:world-cursor world) (list (l:cell 0 1)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (is (= 1 (l:rotate-cells)))
+      (is (equal "a" (at grid (list (l:cell 0 1)))) "top-left to top-left")
+      (is (equal "c" (at grid (list (l:cell 1 1)))) "top-left went to top-right")
+      (is (equal "b" (at grid (list (l:cell 0 0)))) "bottom-right to bottom-left")
+      (is (equal "d" (at grid (list (l:cell 1 0)))) "and the last one round")
+      (is (equal (list (l:cell 1 1)) (c:world-cursor world))
+          "the cursor follows its own pane round")
+      (is (= 0 (l:rotate-cells 4)) "four turns are the identity")
+      (is (equal "c" (at grid (list (l:cell 1 1))))))))
+
+(test flip-cells-mirrors-the-plane-and-keeps-every-window
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b"))
+    (setf (c:world-cursor world) (list (l:cell 0 0))
+          (l:cell-scale grid (l:cell 0 0)) 2)
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:flip-cells :horizontal)
+      (is (equal "b" (at grid (list (l:cell 0 0)))) "right became left")
+      (is (equal "a" (at grid (list (l:cell 1 0)))) "and left became right")
+      (is (= 2 (l:cell-scale grid (l:cell 1 0)))
+          "the cell's scale mirrored with its cell")
+      (is (equal (list (l:cell 1 0)) (c:world-cursor world))
+          "and the cursor followed its pane"))))
+
+(test transpose-cells-swaps-rows-and-columns
+  (let* ((grid (grid-of '(0 0 nil) '(1 0 nil) '(0 1 nil) '(1 1 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (c:child-at grid (l:cell 0 1)) (leaf "c")
+          (c:child-at grid (l:cell 1 1)) (leaf "d"))
+    (setf (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* (pol)))
+      (l:transpose-cells)
+      (is (equal "b" (at grid (list (l:cell 0 1))))
+          "(1, 0) moved to (0, 1)")
+      (is (equal "c" (at grid (list (l:cell 1 0))))
+          "(0, 1) moved to (1, 0)")
+      (is (equal "a" (at grid (list (l:cell 0 0))))
+          "the diagonal stayed put")
+      (l:transpose-cells)
+      (is (equal "b" (at grid (list (l:cell 1 0))))
+          "a transpose is its own inverse"))))
+
 (test container-addresses-tells-the-truth-after-every-edit
   "The offscreen half is memoised (#92), and this is the check that would fail
 if the memo outlived what it describes.  Every kind of change the plane allows
@@ -816,6 +1100,144 @@ Returns (values world stack source-grid target-grid)."
       (is (eq a (r:current-window))
           "the cursor followed the pane it was standing in, and did not tour")
       (is (null (r:selected-windows)) "the selection is spent"))))
+
+;;; ---------------------------------------- DESIGN D14's two plane modes
+;;;
+;;; :SPLIT, :FILL-FIRST and :STACK are the conventional layer's answers to
+;;; 'where does a new window go' (test-lifecycle).  D14's other two modes are
+;;; the plane's: 'next to' the adjacent cell, and 'outer edge' beyond the
+;;; occupied region, each in a direction.  They ride the same SPAWN-TARGET
+;;; seam and the same *SPAWN-MODE* option, so the core is untouched.
+
+(test spawn-mode-next-to-lands-in-the-adjacent-cell
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* '(:next-to :right)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (p:on-window-open policy world (t*::win "b"))
+    (is (equal "b" (at (c:world-root world) (list (l:cell 1 0))))
+        "the arrival went into the cell beside the cursor's, not into it")
+    (is (equal "a" (at (c:world-root world) (list (l:cell 0 0))))
+        "and the focused cell is untouched")))
+
+(test spawn-mode-next-to-joins-an-occupied-neighbour
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil) '(1 0 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* '(:next-to :right)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (p:on-window-open policy world (t*::win "c"))
+    (is (equal "a" (at (c:world-root world) (list (l:cell 0 0))))
+        "the focused cell kept its window")
+    (is (typep (c:child-at grid (l:cell 1 0)) 'c:split)
+        "the neighbour's own tree split to receive the arrival")
+    (is (equal '(:h (:leaf "b") (:leaf "c"))
+               (t*::shape (c:child-at grid (l:cell 1 0))))
+        "with the existing pane before the new one, as :AFTER says")))
+
+(test spawn-mode-next-to-reads-up-as-increasing-y
+  ;; The plane's +Y is up (D2); a direction's sign is not the screen's.
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* '(:next-to :up)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (p:on-window-open policy world (t*::win "b"))
+    (is (equal "b" (at (c:world-root world) (list (l:cell 0 1))))
+        "up is the next row, not the one below")))
+
+(test spawn-mode-outer-edge-clears-the-occupied-region
+  ;; NEXT-TO names the cell next door.  OUTER-EDGE names the cell past every
+  ;; occupied one, so a second window in the neighbour must not pull the
+  ;; placement inwards onto it.
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil) '(1 0 nil) '(0 1 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* '(:outer-edge :right)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (c:child-at grid (l:cell 0 1)) (leaf "c")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (p:on-window-open policy world (t*::win "d"))
+    (is (equal "d" (at (c:world-root world) (list (l:cell 2 0))))
+        "one column past the rightmost occupied cell, on the cursor's row")
+    (is (equal "b" (at (c:world-root world) (list (l:cell 1 0))))
+        "and the occupied neighbour was not disturbed")))
+
+(test spawn-mode-outer-edge-goes-below-the-occupied-region
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil) '(0 1 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* '(:outer-edge :down)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 0 1)) (leaf "b")
+          (c:world-cursor world) (list (l:cell 0 1)))
+    (p:on-window-open policy world (t*::win "c"))
+    (is (equal "c" (at (c:world-root world) (list (l:cell 0 -1))))
+        "down is the row below the lowest occupied cell")))
+
+(test a-bare-next-to-mode-means-right
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* :next-to))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (p:on-window-open policy world (t*::win "b"))
+    (is (equal "b" (at (c:world-root world) (list (l:cell 1 0)))))))
+
+(test a-shipped-spawn-mode-still-passes-through-the-lattice
+  ;; The lattice method must not swallow the conventional answers.
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid))
+         (p:*spawn-mode* :stack))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (p:on-window-open policy world (t*::win "b"))
+    (is-true (typep (c:child-at grid (l:cell 0 0)) 'c:stack)
+             "the tab bar grew in the focused cell, as :STACK says")
+    (is (equal (list "a" "b")
+               (list (at (c:world-root world) (list (l:cell 0 0) 0))
+                     (at (c:world-root world) (list (l:cell 0 0) 1))))
+        "holding both windows, the old one first")))
+
+(test spawn-next-to-command-arms-the-latch-for-the-adjacent-cell
+  ;; D14: the modes ship as commands too, so one placement can be asked for
+  ;; without changing the configured default.
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* policy))
+      (l:spawn-next-to :right)
+      (is-true (c:child-at grid (l:cell 1 0))
+               "the target cell exists, so the latch names a place")
+      (p:on-window-open policy world (t*::win "b"))
+      (is (equal "b" (at (c:world-root world) (list (l:cell 1 0))))
+          "and the next window landed there")
+      (is (null p:*spawn-target*) "the one-shot latch was spent"))))
+
+(test spawn-outer-edge-command-skips-the-occupied-region
+  (let* ((policy (pol))
+         (grid (grid-of '(0 0 nil) '(1 0 nil)))
+         (world (c:make-world :root grid)))
+    (setf (c:child-at grid (l:cell 0 0)) (leaf "a")
+          (c:child-at grid (l:cell 1 0)) (leaf "b")
+          (c:world-cursor world) (list (l:cell 0 0)))
+    (let ((r:*world* world)
+          (p:*policy* policy))
+      (l:spawn-outer-edge :right)
+      (p:on-window-open policy world (t*::win "c"))
+      (is (equal "c" (at (c:world-root world) (list (l:cell 2 0))))
+          "the window opened past the whole occupied row"))))
 
 (test target-here-cell-sends-the-next-spawn-into-the-whole-cell
   ;; TARGET-HERE targets a pane, so the next window subdivides the pane you are
@@ -2524,6 +2946,119 @@ a mode after all."
     (is (null (l:peek-active-p)))
     (is (null (l:peek-off)) "taking down nothing answers NIL")))
 
+;;; ----------------------------------------- holding the modifier (L13, L14)
+;;;
+;;; The hold is a glance opened by P:MODIFIERS-CHANGED when the matching
+;;; modifiers_update arrives, and closed by the release.  Nothing touches the
+;;; viewport, so releasing restores the previous view exactly.
+
+(test a-held-super-peeks-the-whole-plane-and-releasing-restores-the-view
+  "Holding Super shows the plane map at any zoom larger than one cell, and
+letting go puts everything back without having moved the camera at all."
+  (with-lattice-world ((l:*peek* nil))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid))
+           (rect (c:make-rect 0 0 1920 1080)))
+      (setf (c:child-at grid (l:cell 4 2)) (leaf "far"))
+      (is (equal '(:mod4) (p:watched-modifiers p:*policy*))
+          "the lattice watches Super, in wayflan's keyword-list form")
+      (let ((before (list (l:viewport-cols viewport) (l:viewport-rows viewport)
+                          (l:viewport-origin viewport))))
+        (p:modifiers-changed p:*policy* r:*world* '() '(:mod4))
+        (is-true (l:hold-view-active-p))
+        (is-true (l:peek-active-p) "the whole plane map is up")
+        (is-true (l:map-shown-p grid rect))
+        (is (equal before (list (l:viewport-cols viewport)
+                                 (l:viewport-rows viewport)
+                                 (l:viewport-origin viewport)))
+            "the camera never moved: the peek is drawn over the session")
+        (p:modifiers-changed p:*policy* r:*world* '(:mod4) '())
+        (is-false (l:hold-view-active-p))
+        (is-false (l:peek-active-p))
+        (is (equal before (list (l:viewport-cols viewport)
+                                 (l:viewport-rows viewport)
+                                 (l:viewport-origin viewport)))
+            "releasing restored exactly the previous view")))))
+
+(test a-held-super-over-a-one-cell-plane-shows-the-coordinate-overlay
+  "At 1x1 there is no larger plane to map, so the hold shows D5's coordinate
+overlay on the one cell instead -- and :NEVER still turns it off."
+  (with-lattice-world ((l:*peek* nil) (l:*coordinate-overlay* :zoomed-out))
+    (let* ((grid (l:current-grid))
+           (viewport (l:grid-viewport grid))
+           (rect (c:make-rect 0 0 1920 1080)))
+      (setf (c:child-at grid (l:cell 0 0)) (leaf "editor")
+            (l:viewport-cols viewport) 1 (l:viewport-rows viewport) 1
+            (l:viewport-origin viewport) (l:cell 0 0))
+      (is-false (l::overlay-wanted-p grid rect) "not drawn at 1x1 by default")
+      (p:modifiers-changed p:*policy* r:*world* '() '(:mod4))
+      (is-false (l:peek-active-p) "nothing to zoom out to, so no map")
+      (is-true (l:hold-overlay-active-p))
+      (is-true (l::overlay-wanted-p grid rect) "the overlay is shown while held")
+      (p:modifiers-changed p:*policy* r:*world* '(:mod4) '())
+      (is-false (l:hold-overlay-active-p))
+      (is-false (l::overlay-wanted-p grid rect) "and put away on release")
+      (let ((l:*coordinate-overlay* :never))
+        (p:modifiers-changed p:*policy* r:*world* '() '(:mod4))
+        (is-false (l::overlay-wanted-p grid rect)
+                  "one who turned the overlay off meant it")
+        (p:modifiers-changed p:*policy* r:*world* '(:mod4) '())))))
+
+(test a-super-chord-takes-the-hold-down-before-the-chord-runs
+  "A key pressed during the hold still does its own job, and releasing Super
+afterwards does not resurrect a glance the keystroke already ended."
+  (with-lattice-world ((l:*peek* nil))
+    (let* ((grid (l:current-grid))
+           (world r:*world*))
+      (setf (c:child-at grid (l:cell 3 0)) (leaf "far"))
+      (p:modifiers-changed p:*policy* world '() '(:mod4))
+      (is-true (l:peek-active-p))
+      (is (null (p:on-key p:*policy* world (cons 38 '())))
+          "the key was not swallowed")
+      (is-false (l:hold-view-active-p) "the chord ended the hold")
+      (is-false (l:peek-active-p))
+      (p:modifiers-changed p:*policy* world '(:mod4) '())
+      (is-false (l:peek-active-p)
+                "releasing Super after the chord does not put the glance back"))))
+
+(test releasing-a-hold-restores-a-peek-that-was-already-up
+  "The previous view is whatever was there before Super went down, not always
+nothing: an explicit peek survives a hold and release."
+  (with-lattice-world ((l:*peek* nil))
+    (l:peek-begin)
+    (p:modifiers-changed p:*policy* r:*world* '() '(:mod4))
+    (is-true (l:peek-active-p))
+    (p:modifiers-changed p:*policy* r:*world* '(:mod4) '())
+    (is-true (l:peek-active-p) "the explicit peek was already the view")
+    (l:peek-end)
+    (is-false (l:peek-active-p))))
+
+(test modifiers-update-is-normalized-and-delivered-in-the-manage-sequence
+  "Wayflan speaks modifier bitfields as keyword lists, so the runtime accepts
+that form (and an integer), records the transition, and hands it to the policy
+when the manage sequence runs."
+  (is (equal '(:shift :mod4) (r::modifier-keywords '(:mod4 :shift :none))))
+  (is (equal '(:ctrl :mod4) (r::modifier-keywords 68)))
+  (with-lattice-world ((l:*peek* nil))
+    (let* ((r:*server* (make-instance 'r::server))
+           (seat (make-instance 'r::seat :proxy nil)))
+      (setf (r::server-seats r:*server*) (list seat)
+            (r::server-default-seat r:*server*) seat)
+      (setf (c:child-at (l:current-grid) (l:cell 3 0)) (leaf "far"))
+      (r::note-modifiers-update seat '() '(:mod4))
+      (is (equal '(:mod4) (r::seat-modifiers seat)))
+      (r::process-modifier-changes)
+      (is-true (l:peek-active-p) "the policy heard the press")
+      (r::note-modifiers-update seat '(:mod4) '())
+      (r::process-modifier-changes)
+      (is-false (l:peek-active-p) "and the release"))))
+
+(test the-shipped-policy-watches-no-modifier
+  "The default answers keep the runtime quiet for a policy that did not ask."
+  (let ((policy (make-instance 'p:conventional-policy)))
+    (is-false (p:watched-modifiers policy))
+    (is-false (p:modifiers-changed policy (c:make-world) '() '(:mod4)))))
+
 ;;; ================================================== clicking on the map (#30)
 ;;;
 ;;; The map is a picture of the cells with their addresses on it, so a click on
@@ -3343,3 +3878,59 @@ layer has to survive the cell being empty."
              "an empty cell with a name on it is labelled")
     (is (equal "mail" (l:cell-label grid (l:cell 0 0)))
         "and what it says is the name, not the coordinate")))
+
+;;; ================================================ THE RECORDER'S CELL
+;;;
+;;; PLAN log7's open item: "The cell column in the recorder is unreliable
+;;; during move: it reported cell (0 . 0) while the cursor was at (-4 . 0)."
+;;; It was not the hook reading before the layout settles.  The recorder was
+;;; reading the :LATTICE/ADDRESS property, which the layout pass writes
+;;; (TAG-CELL, from LAYOUT-CHILDREN), while :FOCUS-CHANGED fires from the
+;;; cursor move itself -- so a pane that had just been moved still carried the
+;;; address of the cell it came from.  The recorder asks the cursor now.
+
+(defun hardware-check-cell-function ()
+  "Define and return the recorder's cell column, read out of its own file.
+
+tools/hardware-check.lisp is a file a user LOADS, so loading it here would
+attach its hooks, replace ON-KEY and add a key to the keymap.  Its cell
+column is one function with no side effects; taking that definition out of
+the file asks the recorder's own code without any of the rest."
+  (let* ((path (merge-pathnames "tools/hardware-check.lisp"
+                                (asdf:system-source-directory "latticewm")))
+         (name "CURSOR-CELL-ADDRESS")
+         (found nil))
+    (with-open-file (in path :external-format :utf-8)
+      (let ((*package* (find-package '#:latticewm/user))
+            (*read-eval* nil))
+        (loop for form = (read in nil in)
+              until (eq form in)
+              when (and (consp form)
+                        (eq (first form) 'cl:defun)
+                        (string= (symbol-name (second form)) name))
+                do (setf found (eval form)))))
+    (or found (error "tools/hardware-check.lisp defines no ~a" name))))
+
+(test the-recorders-cell-column-names-the-cell-the-cursor-is-in
+  (with-lattice-world ()
+    (let* ((grid (l:current-grid))
+           (recorder (hardware-check-cell-function)))
+      (setf (c:child-at grid (l:cell 0 0)) (leaf "mover"))
+      (l:goto 0 0)
+      ;; One layout pass tags the pane with the cell it was laid out in.
+      (p:layout-children p:*policy* grid (c:make-rect 0 0 800 600))
+      (is (equal (l:cell 0 0)
+                 (c:prop (c:world-node-at world) :lattice/address))
+          "the pane is tagged with the cell the layout put it in")
+      ;; Move the focused pane four cells left, as MOVE-TO-CELL does.  The
+      ;; :focus-changed hook fires inside JUMP-CURSOR, before any relayout.
+      (l:move-to-cell -4 0)
+      (is (l:cell-equal (l:cell -4 0) (l:cursor-cell world))
+          "the cursor is now in cell (-4 . 0)")
+      (is (equal (l:cell -4 0) (funcall recorder))
+          "the recorder answers the cell the cursor is in, not the stale
+property the moved pane still carries from the last layout")
+      (is (equal (l:cell 0 0)
+                 (c:prop (c:world-node-at world) :lattice/address))
+          "which is the whole defect: the property still says the old cell
+until the next layout pass"))))

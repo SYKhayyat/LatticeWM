@@ -691,7 +691,17 @@ only ones that exist."
 
 Lives in the user package under a name nothing else wants, so that the second
 expression you type can use the first one's answer without having said in
-advance that it would want to.")
+advance that it would want to.  The two answers before it are kept in $$ and
+$$$, so a form can reach back two further.")
+
+(defvar latticewm/user::$$ nil
+  "What EVAL-EXPRESSION returned one call before $.
+
+The ring rolls: each new answer moves $ to $$ and $$ to $$$, and what $$$ held
+falls off.")
+
+(defvar latticewm/user::$$$ nil
+  "What EVAL-EXPRESSION returned two calls before $.")
 
 (defcommand eval-expression ()
   "Type a Lisp form and evaluate it.  Emacs's M-:.
@@ -705,7 +715,8 @@ thread, so it may touch the compositor:
     (mapcar #'window-app-id (all-windows))
 
 The result appears in the echo area and in the log, and is bound to $ for the
-next expression.  This is the whole live-image argument reduced to one
+next expression; the two answers before it stay in $$ and $$$, so a form can
+use the last three.  This is the whole live-image argument reduced to one
 keystroke: no SWANK, no editor, no second machine — the running window manager
 will simply answer a question about itself."
   (read-string "M-: "
@@ -715,7 +726,9 @@ will simply answer a question about itself."
                        (let* ((*package* (find-package '#:latticewm/user))
                               (form (read-from-string text))
                               (value (eval form)))
-                         (setf latticewm/user::$ value)
+                         (setf latticewm/user::$$$ latticewm/user::$$
+                               latticewm/user::$$ latticewm/user::$
+                               latticewm/user::$ value)
                          (notify "~a" (truncate-text (prin1-to-string value) 200))
                          (after-command))
                      (error (condition)

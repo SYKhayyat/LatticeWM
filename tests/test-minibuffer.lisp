@@ -271,3 +271,76 @@ swallowed into an empty list."
       "a blank line survives, because that is where the paragraph was")
   (is (equal '("supercalifragilistic") (r::wrap-text "supercalifragilistic" 5))
       "a word longer than the line is not cut in half"))
+
+;;; ------------------------------------------------------- the answer ring
+
+(defun eval-and-answer (text)
+  "Open the real M-: prompt and deliver TEXT, as Return does."
+  (r:eval-expression)
+  (r::end-prompt text))
+
+(test eval-expression-keeps-the-last-three-answers-in-a-ring
+  "THE REGRESSION TEST FOR $ being one value rather than a ring.  Each answer
+rolls the previous one down: $ is the newest, $$ the one before it, $$$ the one
+before that, and a fifth answer pushes the oldest out.  The prompt's callback
+is the only place the ring turns, so the real prompt is driven."
+  (let ((latticewm/user::$ nil)
+        (latticewm/user::$$ nil)
+        (latticewm/user::$$$ nil)
+        (r::*prompt* nil)
+        (r::*input* "")
+        (r::*point* 0)
+        (r::*completions* '())
+        (r::*prompt-callback* nil)
+        (r::*kill* "")
+        (r::*history-name* nil)
+        (r::*history-index* nil)
+        (r::*history-saved* nil)
+        (r:*world* nil)
+        (r:*server* nil)
+        (p:*echo-message* nil))
+    (eval-and-answer "(+ 1 2)")
+    (is (eql 3 latticewm/user::$))
+    (is (null latticewm/user::$$) "there is nothing older yet")
+    (is (null latticewm/user::$$$))
+    (eval-and-answer "(* $ 10)")
+    (is (eql 30 latticewm/user::$))
+    (is (eql 3 latticewm/user::$$) "the first answer moved down one")
+    (is (null latticewm/user::$$$))
+    (eval-and-answer "(+ $ $$)")
+    (is (eql 33 latticewm/user::$))
+    (is (eql 30 latticewm/user::$$))
+    (is (eql 3 latticewm/user::$$$) "the first answer is now two back")
+    (eval-and-answer "(list $ $$ $$$)")
+    (is (equal '(33 30 3) latticewm/user::$))
+    (is (eql 33 latticewm/user::$$))
+    (is (eql 30 latticewm/user::$$$))
+    (eval-and-answer "(list $$ $$$)")
+    (is (equal '(33 30) latticewm/user::$))
+    (is (equal '(33 30 3) latticewm/user::$$))
+    (is (eql 33 latticewm/user::$$$))
+    (is (not (member 3 (list latticewm/user::$$$)))
+        "the answer that was three old fell out of the ring")))
+
+(test a-failed-evaluation-leaves-the-ring-alone
+  "An error is not an answer: $, $$ and $$$ keep what they held before the
+form that signalled."
+  (let ((latticewm/user::$ 'newest)
+        (latticewm/user::$$ 'older)
+        (latticewm/user::$$$ 'oldest)
+        (r::*prompt* nil)
+        (r::*input* "")
+        (r::*point* 0)
+        (r::*completions* '())
+        (r::*prompt-callback* nil)
+        (r::*kill* "")
+        (r::*history-name* nil)
+        (r::*history-index* nil)
+        (r::*history-saved* nil)
+        (r:*world* nil)
+        (r:*server* nil)
+        (p:*echo-message* nil))
+    (eval-and-answer "(error \"no answer\")")
+    (is (eq 'newest latticewm/user::$))
+    (is (eq 'older latticewm/user::$$))
+    (is (eq 'oldest latticewm/user::$$$))))

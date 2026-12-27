@@ -14,9 +14,18 @@ configuration language, a notification path.  So this module is only the
 #+begin_src lisp
 ;; ~/.config/latticewm/init.lisp
 (load-extension "launcher")
+(launcher:enable)
 #+end_src
 
-Then press the key you bind to =M-x launcher= and type part of a name:
+=ENABLE= binds =Super+r= to the launcher when that key is free in the
+global keymap, so one key opens the prompt without any further setup.
+=Super+r= is not used by the shipped keymap.  If you would rather choose the
+key, set =launcher:*key*= to your chord (or to =NIL= for no default key) and
+bind =launcher:launcher= yourself with =define-key=; =ENABLE= never steals a
+key that already has a meaning.  =DISABLE= removes the key =ENABLE= bound and
+leaves any other binding alone.
+
+Then press =Super+r= (or =M-x launcher=) and type part of a name:
 =3le= finds Firefox long before you finish the word.  What you can find:
 
 - every *desktop application* (XDG =~/.desktop= files);
@@ -69,9 +78,22 @@ program.
 
 * Ranking
 
-Ranking is =fuzzy-score= + =rank-records= — one function each, documented,
-and the whole file has no other place anything is ordered.  If you want
-frecency, replace =rank-records=: nothing else needs to know.
+Ranking is =fuzzy-score= + =rank-records= — one generic function each, with
+docstrings, and the whole file has no other place anything is ordered.
+Replace either with a =defmethod= rather than editing this module: a method
+specialised differently on the pattern, for instance, changes how everything
+is matched without touching the source registry.
+
+* Frecency
+
+Frecency is optional and off by default.  Set =launcher:*frecency*= to =T=
+and the launcher counts every entry you successfully run in
+=$XDG_STATE_HOME/latticewm/launcher-frecency.sexp= (falling back to
+=~/.local/state/= when the variable is unset).  =RANK-RECORDS= then adds
+=*FRECENCY-WEIGHT*= points per remembered use (up to twenty uses) to that
+entry's match score.  =launcher:*frecency-file*= overrides the path, which is
+what the tests use.  A missing or corrupt file simply means nothing is
+remembered; it never prevents the launcher from opening.
 
 * The calculator
 
@@ -85,8 +107,6 @@ way to say no.
 
 * Not built, and why
 
-No frecency persists yet — the ranking question is answered with one
-replaceable function and the storage would be a second file to corrupt and a
-second policy to argue about.  No network search, for the same reason no
-native renderer: this module is a prompt with sources, and both of those are
-deliberately left to be added as sources if the day calls for them.
+No network search, for the same reason no native renderer: this module is a
+prompt with sources, and both of those are deliberately left to be added as
+sources if the day calls for them.

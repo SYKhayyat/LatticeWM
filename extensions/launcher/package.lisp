@@ -36,8 +36,11 @@ touching this file.")
    #:parse-desktop-entry #:exec-argv #:desktop-files
    #:fuzzy-score #:rank-records
    #:calculate #:expression-p
+   ;; frecency
+   #:frecency-file #:load-frecency #:frecency-count #:note-use
+   #:*frecency* #:*frecency-weight* #:*frecency-file*
    ;; options
-   #:*limit* #:*desktop-directories* #:*path-command-limit*
+   #:*key* #:*limit* #:*desktop-directories* #:*path-command-limit*
    #:*actions* #:*extra-sources*
    #:*source-timeout-seconds* #:*enable-path-source* #:*enable-desktop-source*
    #:*path-directories* #:path-directories #:source-enabled-p

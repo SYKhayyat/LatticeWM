@@ -104,7 +104,8 @@ when we send something new, and users in between keep working.")
   "The oldest river_xkb_bindings_v1 we accept.  Below it, keybindings are off.
 
 THREE RATHER THAN TWO, AND THE REASON IS THE EXTENSION SURFACE.
-`modifiers_watch' is since=\"3\", and this program does not call it — but it is
+`modifiers_watch' is since=\"3\", and the runtime calls it
+(through P:WATCHED-MODIFIERS) — and it is
 aliased in wire/wrappers.lisp and exported, so it belongs to anybody's config.
 A floor of 2 would mean a user's own keymap could send a request their river
 has never heard of, and the protocol error lands on them rather than on us.

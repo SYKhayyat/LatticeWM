@@ -198,7 +198,8 @@ LatticeWM commands.
       (mapcar #'window-app-id (all-windows))
   
   The result appears in the echo area and in the log, and is bound to $ for the
-  next expression.  This is the whole live-image argument reduced to one
+  next expression; the two answers before it stay in $$ and $$$, so a form can
+  use the last three.  This is the whole live-image argument reduced to one
   keystroke: no SWANK, no editor, no second machine — the running window manager
   will simply answer a question about itself.
 

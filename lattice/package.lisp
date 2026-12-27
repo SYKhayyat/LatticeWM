@@ -63,6 +63,9 @@ motion runs straight through the cell boundary as though it were not there.")
    ;; window is resized for the privilege.
    #:*peek* #:peek-active-p #:peek-begin #:peek-end
    #:peek-viewport #:plane-viewport
+   ;; L13/L14: the hold modifier, and what releasing it restores.
+   #:*hold-view* #:hold-view-active-p #:hold-overlay-active-p
+   #:hold-view-begin #:hold-view-end #:hold-view-dismiss
    ;; #30: the map is a picture with addresses on it, so a click on one is a
    ;; request to go there.
    #:map-cell-at #:map-area #:goto-pointer

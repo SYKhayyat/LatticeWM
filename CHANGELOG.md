@@ -26,6 +26,40 @@ be able to do before anyone else can depend on it.
 
 ## Unreleased
 
+The launcher extension now meets the rest of its issue. `launcher:enable`
+binds `Super+r` (or `launcher:*key*`) to the launcher when that key is free in
+the global keymap, so one key opens the prompt with no configuration, and
+`disable` removes exactly the binding it added without touching a key the user
+already owns. `fuzzy-score` and `rank-records` are documented generic functions
+that can be replaced with methods. Optional frecency is available behind
+`launcher:*frecency*`: successful runs are counted in
+`$XDG_STATE_HOME/latticewm/launcher-frecency.sexp` (falling back to
+`~/.local/state/`) and add `*frecency-weight*` points per use when ranking; it
+is off by default.
+DESIGN D14's two plane spawn placements now exist, on the existing
+`spawn-target` seam.  `*spawn-mode*` accepts `(:next-to :direction)` — the
+cell adjacent to the focused one — and `(:outer-edge :direction)` — the cell
+just outside the occupied region, aligned with the cursor's row or column;
+a bare keyword means `:right`.  The lattice extension answers both with a
+`spawn-target` method specialised on `lattice-mixin`, so the conventional
+`:split`, `:fill-first` and `:stack` answers, the `target-here` latch and the
+empty-pane rule all keep working; the two modes also ship as the one-shot
+commands `spawn-next-to` and `spawn-outer-edge`.  `lattice/cell-step` moved
+from `lattice/commands.lisp` to `lattice/grid.lisp` so the placement and the
+motion commands share it.
+Hold-to-peek and hold-to-show coordinates, wired through river's
+`modifiers_watch` request. Holding the modifier (`Super` by default, held
+through `*modifier*`) opens a glance over the session: the whole-plane map when
+there is more than one cell to see, or the coordinate overlay when the plane is
+a single cell (D5's hold-to-show key at 1x1). Releasing restores exactly what
+was there before — the viewport is never touched. A bound key pressed during
+the hold dismisses the glance first and still runs its own command, so Super
+chords are not swallowed. The runtime gains two policy generics,
+`watched-modifiers` and `modifiers-changed`, and sends
+`river_xkb_bindings_seat_v1.modifiers_watch` inside the manage sequence; the
+shipped policy watches nothing, so a session without the lattice sees no
+change.
+
 Documentation-versus-code fixes, with three small code changes that make the
 documented behaviour true.  The auto-respawn package now answers to
 the nickname `ar` the README promises (#248), and declared-sessions registers
@@ -294,6 +328,16 @@ passthrough containers, and addresses lattice grid cells by the cell cons
 (#230, #231, #232).  kbd-overview passes float components to `r:argb` for
 its badges, so the letter is a dark glyph on a light box instead of white
 on white (#233).
+
+`eval-expression` keeps its last three answers: each form's value becomes
+`$`, the answer before it moves to `$$` and the one before that to `$$$`.
+A form that signals leaves the ring untouched.  The `cell` column of the
+session recorder in `tools/hardware-check.lisp` now asks
+`lattice:cursor-cell` for the cell the cursor is in instead of reading the
+`:lattice/address` property off the node.  That property is written by the
+layout pass, and `:focus-changed` fires from the cursor move before the
+pass, so during a move the column reported the cell the pane came from —
+cell (0 . 0) while the cursor was at (-4 . 0).
 
 ## 0.3.0
 
@@ -869,6 +913,32 @@ New since 0.2.0: 68 entries below, closing #10 through #151.
   scale; `delete-cell` closes every window in the cell and takes the cell
   itself away rather than emptying it pane by pane. Each is one tree step, so
   one undo puts it back.
+
+- **The rest of the cell manipulation vocabulary is a command.** From
+  `issues/004-cell-manipulation.md`, and one rule holds across all of them: no
+  command closes or loses a window. `split-cell-at (x y axis)` splits the cell
+  at a coordinate rather than the one the cursor is in, and
+  `split-cell-into (count axis)` makes COUNT cells of the current one in a
+  line, refusing whole when a cell is in the way. `combine-all [x0 y0 x1 y1]`
+  folds every occupied cell in the region (the whole plane by default) into the
+  current cell as splits, in reading order, leaving the coordinates it took
+  them from as holes for TIDY; `flatten-cell` turns a cell's split tree into
+  one tab group, which is the only honest way to remove the splits without
+  closing the windows the cell holds. `swap-cell-with (name)` swaps with a cell
+  by its durable name and `swap-cell-pair (x1 y1 x2 y2)` swaps any two cells
+  while the cursor stays on its own pane; both share the exchange SWAP-CELL and
+  SWAP-CELLS already used. `clone-cell [x y]` is the name the issue asked for
+  and `copy-cell` with the destination chosen for you — the nearest free cell
+  to the right — since a clone of a window's contents cannot be made, only its
+  shape. `clear-cell [direction]` empties a cell by moving its windows into the
+  neighbour in DIRECTION (right by default) and leaves the cell standing as one
+  empty pane, which is the distinction from `delete-cell`, the one verb here
+  that closes what it removes. `rotate-cells [quarter-turns]`,
+  `flip-cells (axis)` and `transpose-cells` move every cell's subtree to a new
+  coordinate about the bounding box of the plane, carrying scales, names and
+  the column and row tracks with it; the region is the bounding box because
+  `select-region` does not exist yet. Unit tests in `tests/test-lattice.lisp`
+  cover each command and assert that the set of windows is unchanged.
 
 - **The per-relayout costs the lattice paid on every keystroke are smaller.**
   A grid sorted every offscreen cell on every relayout to answer

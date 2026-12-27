@@ -115,6 +115,7 @@ two cells side by side rather than two narrow ones and a hole."
 
 (defmethod c:default-address ((grid grid-container))
   "Focus repair lands on the first cell, which is where a reader starts."
+  (declare (ignore grid))
   0)
 
 (defmethod c:simplify-node ((grid grid-container))

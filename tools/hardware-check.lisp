@@ -77,12 +77,28 @@ and the instrumentation was the reason."
 
 ;;; --------------------------------------------------------- what happened
 
+(defun cursor-cell-address ()
+  "The cell the cursor is standing in, or NIL when no plane is loaded.
+
+ASKED OF THE CURSOR'S PATH, NOT READ OFF THE NODE.  The :LATTICE/ADDRESS
+property a cell carries is written by the lattice's layout pass (TAG-CELL,
+called from LAYOUT-CHILDREN), and half of what this file records fires when
+the thing happens rather than after the next layout.  :FOCUS-CHANGED runs
+from the cursor move itself, so a pane that has just been moved into another
+cell still carries the address of the cell it came from: during a move this
+column reported cell (0 . 0) while the cursor was at (-4 . 0).
+LATTICE:CURSOR-CELL derives the address from the cursor's path, which is the
+fact the property is only a cached copy of."
+  (ignore-errors
+   (let ((cell (find-symbol "CURSOR-CELL" "LATTICE")))
+     (when (and cell (fboundp cell))
+       (funcall cell *world*)))))
+
 (defun note-window-opened (window)
   (note "WINDOW  opened ~s at ~s~@[  cell ~s~]"
         (or (window-app-id window) "?")
         (world-cursor *world*)
-        (let ((node (world-node-at *world*)))
-          (and node (prop node :lattice/address)))))
+        (cursor-cell-address)))
 
 (defun note-window-closed (window)
   (note "WINDOW  closed ~s -- ~d left"
@@ -94,8 +110,7 @@ and the instrumentation was the reason."
   (unless (equal old new)
     (note "FOCUS   ~s -> ~s~@[  cell ~s~]~:[~;  (empty pane)~]"
         old new
-        (let ((node (world-node-at *world*)))
-          (and node (prop node :lattice/address)))
+        (cursor-cell-address)
         (latticewm/runtime::cursor-on-empty-pane-p))))
 
 (defun note-workspace (index) (note "WKSPACE now ~a" index))
@@ -227,8 +242,7 @@ which is the thing that reads as a bug and is not one."
 (defun note-state (why)
   (note "STATE   ~a: ~d window~:p, cursor ~s~@[, cell ~s~]"
         why (length (all-windows)) (world-cursor *world*)
-        (let ((node (world-node-at *world*)))
-          (and node (prop node :lattice/address))))
+        (cursor-cell-address))
   (let ((v (current-viewport))) (when v (note "STATE   viewport ~a" v)))
   (note "STATE   the status line reads: ~{~a~^ | ~}"
         (remove "" (mapcar #'car (ignore-errors

@@ -101,7 +101,7 @@ edited.
 | [[#d11][D11]] | Pan and zoom never resize a window | *Overturned by [[#d22][D22]], in this document.* |
 | [[#d12][D12]] | Bulk resize | *Shipped* as ~equalize~, ~equalize-all~ and ~equalize-cells~. |
 | [[#d13][D13]] | ~compact~ as an explicit command | *Not built*, on merit rather than budget: [[#d6][D6]] made the plane infinite, so there is no scarcity to compact for. The opening/closing half of the decision shipped. |
-| [[#d14][D14]] | Spawn placement: three modes, config picks | *Shipped* as ~*spawn-mode*~, with ~spawn-target~ underneath it for anyone who wants a fourth. |
+| [[#d14][D14]] | Spawn placement: three modes, config picks | *Shipped.* ~*spawn-mode*~ carries ~:split~, ~:fill-first~ and ~:stack~; the lattice extension adds ~:next-to~ and ~:outer-edge~, each taking a direction, with a command apiece. ~spawn-target~ is underneath it all for anyone who wants another. |
 | [[#d15][D15]] | Shift semantics, row-local versus plane-wide | *Not built.* No trace of it in the tree. |
 | [[#d16][D16]] | Glue means bond, not merge | *Not built.* Cut in [[file:PLAN.org::#cuts][PLAN §cuts]] and never restored. |
 | [[#d17][D17]] | Closing collapses, clearing does not, the empty pane is first-class | *Shipped*, and the empty pane turned out to be more central than this section expected — see [[#d18][D18]]. |

@@ -139,6 +139,16 @@ readline maximalist wants more -- and because it is the one part of
 CAPTURE-KEYS somebody might reasonably want to change without writing a
 method.")
 
+(defmethod watched-modifiers ((policy input-policy))
+  "The shipped policy watches no modifier keys."
+  (declare (ignore policy))
+  '())
+
+(defmethod modifiers-changed ((policy input-policy) world old new)
+  "The shipped policy ignores modifier changes."
+  (declare (ignore policy world old new))
+  nil)
+
 (defmethod capture-keys ((policy input-policy))
   "Printable ASCII bare and shifted, the keys that move and delete, and the
 readline chords.

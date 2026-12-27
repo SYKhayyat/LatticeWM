@@ -220,7 +220,7 @@ know the extension exists.")
 ;; passes the letter by pushing everything through PROPS and &rest arguments
 ;; until it has almost no methods at all.  Both are stated as numbers because
 ;; both are only visible as numbers.
-(defparameter *lattice-line-budget* 2400
+(defparameter *lattice-line-budget* 2950
   "Past this many *code* lines, the lattice is a second window manager.
 
 CODE LINES, WHICH IT WAS NOT, AND THAT WAS OLD GATE 6'S DISEASE IN THE FILE
@@ -254,6 +254,25 @@ Raising it was the decision the docstring below was written to force: the
 threshold is a ratchet, and a ratchet moved by hand has to say why.  If the
 lattice stops being verbs over the core with the next four commands, this
 docstring is where the argument happens.
+
+2400 TO 2450 FOR THE HOLD GESTURES (L13, L14).  Two designed behaviours land in
+lattice/peek.lisp and lattice/overlay.lisp together: holding the modifier
+shows the coordinate overlay on a one-cell plane, or the whole-plane map when
+there is more plane to see, and releasing restores exactly what was there
+before.  The state machine, its two policy methods and the overlay predicate
+cost about fifty code lines; nothing existing moved.  The design record names
+both behaviours (D5's hold-to-show key, and the hold-to-peek proposal), so this
+is the map's view layer again rather than a second core.
+
+2450 TO 2950 FOR THE CELL OPERATIONS (issues/004 and issues/002).  The
+vocabulary a person uses on a plane grew by its own verbs: split at a
+coordinate and into a line, combine a region, flatten a cell, clone it, clear
+it, trade two named cells and mirror, turn and transpose the whole plane.
+They are the same kind of code the rest of lattice/commands.lisp is -- verbs
+over the core's existing surgery, with no new container and no new core
+concept -- and they arrived with the tests that keep them honest.  The
+boundary of the extension is unchanged; what grew is the surface a person
+speaks to it with.
 
 CODE-OF blanks comments *and docstrings*, so this is also immune to the
 failure gate 3's first version had: an explanation of the rule cannot spend
@@ -779,9 +798,6 @@ nothing.  Together they say breadth *and* depth.")
     ("river_xkb_binding_v1"
      (:released . "A binding fires on PRESSED, which is what a key means here: repeating is the window manager's own REPEAT command, not the compositor's, so nothing in the tree has a use for a key-up.")
      (:stop-repeat . "Repeat belongs to REPEAT, for the reason above; this event stops a compositor-side repeat this program never starts."))
-
-    ("river_xkb_bindings_seat_v1"
-     (:modifiers-update . "Needs a modifiers_watch request that nothing sends, and nothing reads the answer: src/runtime/seats.lisp's own comment records that a (:MODIFIERS ...) clause here could never fire, and it was removed rather than invented into a feature nobody asked for."))
 
     ("river_xkb_keyboard_v1"
      (:done . "End of the initial burst, as above."))
@@ -3711,7 +3727,6 @@ separately rather than silently dropped."
 
 (defparameter *untested-commands*
   '(("browser"   . "hands the URL to the session's opener(1); no unit fact to pin")
-    ("eval-expression" . "the command is the minibuffer prompt")
     ("goto-named-cell" . "its only logic is READ-STRING; the jump it makes is FOCUS-WINDOW-BY-NAME's, tested")
     ("load-extension" . "mutates the running module table; the extension suites exercise the load path")
     ("keyboard-layout" . "rebinds the seats' layouts; with no compositor there are no seats")
