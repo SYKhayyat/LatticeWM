@@ -148,6 +148,12 @@ path after reinsertion, the way `tree-move` already did.  When the insertion
 landed before the source parent, the old literal path named a different node,
 so the emptied one-child split was never simplified out of the tree.
 
+`untab` now refuses to dissolve the root workspace stack and says "no tabs
+here".  With no nested tab stack it used to collect the workspaces and replace
+the world root with a horizontal split, removing the workspace layer from the
+session: every workspace verb silently no-opped and every workspace was laid
+out side by side.  A nested tab stack still dissolves as before.
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each

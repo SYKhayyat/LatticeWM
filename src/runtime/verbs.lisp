@@ -754,16 +754,22 @@ alternatives stop being alternatives and all become visible at once."
   (with-relayout
     (multiple-value-bind (container prefix) (enclosing-alternatives)
       (when container
-        (let* ((children (loop for address in (c:container-addresses container)
-                               for child = (c:child-at container address)
-                               when child collect child))
-               (split (c:make-split :horizontal children)))
-          (when children
-            (setf (c:world-root *world*)
-                  (c:tree-replace-at (c:world-root *world*) prefix split))
-            (p:jump-cursor (policy) *world*
-                           (c:repair-path (c:world-root *world*) (current-path)))
-            t))))))
+        (if (eq container (workspace-stack))
+            ;; The root's alternatives are *workspaces*, not tabs: dissolving
+            ;; them into a split would remove the workspace layer from the
+            ;; session and lay every workspace out side by side.
+            (notify "no tabs here")
+            (let* ((children (loop for address in (c:container-addresses container)
+                                   for child = (c:child-at container address)
+                                   when child collect child))
+                   (split (c:make-split :horizontal children)))
+              (when children
+                (setf (c:world-root *world*)
+                      (c:tree-replace-at (c:world-root *world*) prefix split))
+                (p:jump-cursor (policy) *world*
+                               (c:repair-path (c:world-root *world*)
+                                              (current-path)))
+                t)))))))
 
 ;;; =========================================================== workspaces
 

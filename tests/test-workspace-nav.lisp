@@ -264,3 +264,45 @@ stood in a hidden one.  Switching the root stack is a workspace switch."
     (r:tab-previous)
     (is (= 0 (c:prop output :workspace))
         "and back, with the output following the selection both ways")))
+
+(test untab-at-the-root-workspace-stack-leaves-the-workspaces-alone
+  "With no nested tab stack, ENCLOSING-ALTERNATIVES finds the root workspace
+stack -- which is a stack of alternatives too.  UNTAB collected the workspaces
+and replaced the whole world root with a split, destroying the workspace layer:
+every workspace verb then silently no-opped and every workspace was laid out
+side by side.  UNTAB must only dissolve a nested tab stack."
+  (let* ((world (c:make-world
+                 :root (c:make-stack
+                        (list (c:make-split :horizontal (list (leaf-with "a")))
+                              (c:make-split :horizontal (list (leaf-with "b"))))
+                        0)))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*echo-message* nil))
+    (setf (c:world-cursor world) '(0 0))
+    (r:untab)
+    (let ((root (c:world-root world)))
+      (is (eq root (c:world-workspaces world))
+          "the world root is still the workspace stack")
+      (is (= 2 (c:container-count root))
+          "with both workspaces, not one side-by-side split of their contents"))
+    (is-true (search "no tabs" (p:current-message))
+             "and the refusal is said out loud")))
+
+(test untab-still-dissolves-a-nested-tab-stack
+  "The root refusal must not stop UNTAB from doing its ordinary job one level
+down."
+  (let* ((world (fresh-world))
+         (workspace (c:make-split
+                     :horizontal
+                     (list (leaf-with "a")
+                           (c:make-stack (list (leaf-with "b") (leaf-with "c")) 0)))))
+    (setf (c:world-root world) (c:make-stack (list workspace) 0)
+          (c:world-cursor world) '(0 1 0))
+    (let ((r:*world* world) (p:*policy* (policy)) (p:*seat* nil)
+          (p:*echo-message* nil))
+      (r:untab)
+      (is (equal '(:stack 0 (:h (:leaf "a") (:h (:leaf "b") (:leaf "c"))))
+                 (shape (c:world-root world)))
+          "the nested tab stack became a horizontal split of its tabs"))))
