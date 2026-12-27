@@ -323,3 +323,44 @@ pair the nearest screen showing a different workspace is the third one."
       (r:focus-output :right)
       (is (= 2 (first (c:world-cursor world)))
           "and focus-output lands on that same screen's workspace"))))
+
+(test unplugging-a-screen-the-cursor-is-not-on-keeps-the-cursor-visible
+  "The cursor is in workspace 1 on the left screen; the right screen is on
+workspace 2 and is unplugged.  Adopting workspace 2 onto the left screen would
+hide the workspace the cursor is in (#291)."
+  (multiple-value-bind (world left right) (two-output-world)
+    (let ((r:*world* world)
+          (r:*server* (make-instance 'r::server))
+          (p:*policy* (policy))
+          (p:*seat* nil)
+          (p:*echo-message* nil)
+          (p:*log-level* nil)
+          (p:*debug-on-error* nil)
+          (r::*unannounced-outputs* '()))
+      (setf (c:world-cursor world) (list 0))
+      (is (= 0 (c:prop left :workspace)))
+      (is (= 1 (c:prop right :workspace)))
+      (detach-for-test right)
+      (is (= 0 (c:prop left :workspace))
+          "the surviving screen keeps showing the cursor's workspace")
+      (is (= 0 (first (c:world-cursor world)))
+          "and the cursor is still in a workspace that is displayed"))))
+
+(test unplugging-the-screen-the-cursor-is-on-still-adopts-its-workspace
+  "The other direction still holds: the cursor's own workspace is the orphan,
+so the surviving screen takes it."
+  (multiple-value-bind (world left right) (two-output-world)
+    (let ((r:*world* world)
+          (r:*server* (make-instance 'r::server))
+          (p:*policy* (policy))
+          (p:*seat* nil)
+          (p:*echo-message* nil)
+          (p:*log-level* nil)
+          (p:*debug-on-error* nil)
+          (r::*unannounced-outputs* '()))
+      (setf (c:world-cursor world) (list 1))
+      (is (= 1 (c:prop right :workspace)))
+      (detach-for-test right)
+      (is (= 1 (c:prop left :workspace))
+          "the surviving screen shows the workspace the cursor is in")
+      (is (= 1 (first (c:world-cursor world)))))))

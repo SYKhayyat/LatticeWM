@@ -346,14 +346,20 @@ ENSURE-WORKSPACES-FOR-OUTPUTS gives it one before anything is drawn."
   "Make sure the workspace INDEX was showing is still on a screen somewhere.
 
 Called when the output showing it is unplugged.  If another output is already
-showing it there is nothing to do; otherwise the cursor's own output adopts it,
-which is the answer that keeps you looking at what you were looking at.  With
-no outputs left at all there is nothing to be done and nothing to see."
-  (let ((outputs (all-outputs)))
+showing it there is nothing to do.  Otherwise it is adopted only when it is
+the workspace the CURSOR is in: that is the one that must stay visible.
+Adopting an orphan the cursor is not on used to overwrite the cursor's own
+screen with it, hiding the workspace the keyboard was in while the cursor
+path stayed there (#291); an orphan nobody is looking at can simply stay
+unshown until the user asks for it.  With no outputs left at all there is
+nothing to be done and nothing to see."
+  (let ((outputs (all-outputs))
+        (cursor-index (first (current-path))))
     (when (and (integerp index) outputs
+               (eql index cursor-index)
                (notany (lambda (output) (eql index (c:prop output :workspace)))
                        outputs))
-      (let ((adopter (or (p:output-showing *world* (first (current-path)))
+      (let ((adopter (or (p:output-showing *world* cursor-index)
                          (first outputs))))
         (when (and adopter (c:world-focused-float *world*))
           (setf (c:world-focused-float *world*) nil))
