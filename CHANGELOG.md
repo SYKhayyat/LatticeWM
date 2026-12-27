@@ -143,6 +143,11 @@ the stack selection and the cursor, leaving the screen on the old workspace
 while the echo line reported the new one.  Nested tab stacks keep their
 selection-only behaviour.
 
+`tree-transplant` now captures the source parent by identity and re-derives its
+path after reinsertion, the way `tree-move` already did.  When the insertion
+landed before the source parent, the old literal path named a different node,
+so the emptied one-child split was never simplified out of the tree.
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each
