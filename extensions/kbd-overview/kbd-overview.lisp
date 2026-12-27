@@ -277,6 +277,24 @@ lifetime.  RET gathers, ESC cancels."
 
 ;;; ============================================================== overlays
 
+(defvar *badge-fill* (r:argb 1.0 0.98 0.98)
+  "Badge background, a light rectangle.
+
+R:ARGB takes floats in [0,1]; the byte channels this used to pass (#xff
+250 250 250) all clamped to 1.0 and came out opaque white, the same
+colour as the letter on top of it.")
+
+(defvar *badge-ink* (r:argb 0.08 0.08 0.08)
+  "Badge letter colour, dark against *BADGE-FILL* so the letter reads.")
+
+(defun draw-badge (canvas x y letter)
+  "Draw one keyboard badge for LETTER at (X, Y) on CANVAS."
+  (let* ((w (+ 8 (* 4 (r:text-width letter :scale 2))))
+         (h (+ 6 (* 2 (r:text-height :scale 2))))
+         (box (c:make-rect x y w h)))
+    (r:canvas-fill canvas *badge-fill* box)
+    (r:canvas-text canvas (+ x 3) (+ y 2) letter *badge-ink* :scale 2)))
+
 (defun draw-badges ()
   "Called from :DRAW-OVERLAYS while the overview is active.
 
@@ -299,15 +317,10 @@ changes shape is noise."
               (destructuring-bind (letter . window) assignment
                 (let ((rect (ignore-errors (c:window-rect window))))
                   (when rect
-                    (let* ((x (max 0 (- (c:rect-x rect) ox)))
-                           (y (max 0 (- (c:rect-y rect) oy)))
-                           (w (+ 8 (* 4 (r:text-width letter :scale 2))))
-                           (h (+ 6 (* 2 (r:text-height :scale 2))))
-                           (box (c:make-rect x y w h)))
-                      (r:canvas-fill canvas (r:argb #xff 250 250 250) box)
-                      (r:canvas-text canvas (+ x 3) (+ y 2) letter
-                                     (r:argb #xff 20 20 20)
-                                     :scale 2))))))))))))
+                    (draw-badge canvas
+                                (max 0 (- (c:rect-x rect) ox))
+                                (max 0 (- (c:rect-y rect) oy))
+                                letter)))))))))))
 
 (defun disable ()
   "Turn the keyboard overview off, snapping back if it is on screen."

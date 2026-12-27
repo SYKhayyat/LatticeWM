@@ -191,3 +191,35 @@ the same ruling the core makes about hand-edited state files."
         (t*:unblock-the-replacement blocked))
       (is-false (probe-file (r:temporary-state-path file))
                 "with no temporary left behind"))))
+
+;;; ------------------------------------------ a successful NIL return is not a failure
+;;;
+;;; #229.  REPLAY-JOURNAL read the command's return value as the success
+;;; flag, so any command that returns NIL on success (SPAWN and many focus
+;;; and move verbs do) was reported as failed.  These two commands stand in
+;;; for the two outcomes the report must tell apart.
+
+(r:defcommand cj-test-nil ()
+  "Succeed by returning NIL, the way SPAWN does."
+  nil)
+
+(r:defcommand cj-test-boom ()
+  "Signal, so the replay counts it as failed."
+  (error "boom"))
+
+(test replay-counts-a-normally-returning-nil-command-as-replayed
+  "A journal entry whose command returns NIL without signalling is replayed,
+not failed."
+  (with-journal
+    (setf cj::*journal* '(("cj-test-nil")))
+    (multiple-value-bind (total failed) (cj:replay-journal)
+      (is (= 1 total))
+      (is (= 0 failed) "the NIL-returning success was not counted failed"))))
+
+(test replay-counts-a-signalling-or-unknown-command-as-failed
+  "A command that signals and an unknown name are both reported failed."
+  (with-journal
+    (setf cj::*journal* '(("cj-test-boom") ("no-such-command-here")))
+    (multiple-value-bind (total failed) (cj:replay-journal)
+      (is (= 2 total))
+      (is (= 2 failed)))))

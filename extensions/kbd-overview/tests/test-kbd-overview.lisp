@@ -241,3 +241,38 @@ disabled, DISABLE snaps back if active, and enabling twice is safe."
     (ko:enable)
     (is-true (ko:enabled-p) "enabling a second time after disable works")
     (ko:disable)))
+
+;;; ------------------------------------------------- readable badge colours
+;;;
+;;; #233.  The badge colours were passed as 0-255 channels to R:ARGB, which
+;;; takes floats in [0,1] and clamps every component to 1.0.  Fill and letter
+;;; both packed to opaque white, so every badge was a blank white rectangle.
+
+(defun canvas-pixel (canvas x y)
+  "The device pixel at (X, Y) of CANVAS, as a 32-bit word."
+  (sb-sys:sap-ref-32 (r::canvas-data canvas)
+                     (* 4 (+ (* y (r::canvas-width canvas)) x))))
+
+(test badges-are-a-light-box-with-a-dark-readable-letter
+  "A badge is a light box with a visibly darker letter in it."
+  (with-overview
+    (let* ((w 80) (h 48)
+           (vector (make-array (* 4 w h) :element-type '(unsigned-byte 8)
+                                           :initial-element 0)))
+      (sb-sys:with-pinned-objects (vector)
+        (let ((canvas (r::%make-canvas
+                       :width w :height h :scale 1 :stride (* 4 w)
+                       :size (length vector)
+                       :data (sb-sys:vector-sap vector))))
+          (ko::draw-badge canvas 0 0 "a")
+          (is (= ko::*badge-fill* (canvas-pixel canvas 1 1))
+              "the box is painted in the light fill colour")
+          (is (not (= ko::*badge-fill* ko::*badge-ink*))
+              "the letter colour differs from the fill")
+          (is (< (ldb (byte 8 16) ko::*badge-ink*) 128)
+              "the letter colour is dark, not white-on-white")
+          (is (loop for py below h
+                    thereis (loop for px below w
+                                  thereis (= ko::*badge-ink*
+                                             (canvas-pixel canvas px py))))
+              "the letter was actually inked in that colour on the box"))))))
