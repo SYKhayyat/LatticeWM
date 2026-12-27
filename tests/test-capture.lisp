@@ -163,3 +163,25 @@ next test — the failure ADD-HOOK's own docstring warns about."
           "two things being recorded, not two sessions on one"))
     (r::note-capture-sessions window 0)
     (is (search "REC" (funcall text)) "the screen is still being recorded")))
+
+;;; ---------------------------------------------------- the subject accessors
+
+(test a-count-can-be-read-and-written-on-a-window-or-an-output
+  (let ((window (win "firefox"))
+        (output (make-instance 'c:output :name "DP-1")))
+    (is (null (r::capture-sessions-of window)))
+    (setf (r::capture-sessions-of window) 2)
+    (is (eql 2 (c:window-capture-sessions window)))
+    (is (null (r::capture-sessions-of output)))
+    (setf (r::capture-sessions-of output) 3)
+    (is (eql 3 (c:output-capture-sessions output)))))
+
+(test the-subject-is-named-the-way-a-user-knows-it
+  (let ((p:*policy* (policy)))
+    (is (equal "firefox" (r::capture-subject-name (win "firefox"))))
+    (is (equal "screen DP-1"
+               (r::capture-subject-name
+                (make-instance 'c:output :name "DP-1"))))
+    (is (equal "screen ?"
+               (r::capture-subject-name (make-instance 'c:output)))
+        "an output whose name river has not sent yet is still a screen")))

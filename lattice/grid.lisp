@@ -112,6 +112,14 @@ rather than by absence of a binding.")
    (names :initform (make-hash-table :test #'equal) :accessor grid-names
           :documentation "NAME -> (X . Y).  DESIGN D1 layer 3: durable names
 are the layer humans actually remember.")
+   (bonds :initform nil :accessor grid-bonds
+          :documentation
+          "Glued cell groups, each a canonical list of at least two addresses.
+
+DESIGN D16: glued cells keep their own coordinates, split trees and borders —
+they are not fused into one larger cell.  A bond group displaces as a unit
+under the D15 shift commands, which is the only sense in which they travel
+together; nothing else about them changes.")
    (epoch :initform 0 :accessor grid-epoch
           :documentation "Bumped by every change to CELLS, and by nothing else.")
    (offscreen :initform nil :accessor grid-offscreen
@@ -132,6 +140,76 @@ Discrete geometry is dramatically more memorable than continuous space.
 
 Two dimensions is still more than twice as hard to hold in your head as
 niri's one, and that remains the single biggest design risk in the project."))
+
+;;; ------------------------------------------------------------- glued cells
+
+(defun cell-address< (a b)
+  "A stable coordinate order for bond members: X, then Y."
+  (or (< (cell-x a) (cell-x b))
+      (and (= (cell-x a) (cell-x b)) (< (cell-y a) (cell-y b)))))
+
+(defun sort-addresses (addresses)
+  "ADDRESSES in stable coordinate order."
+  (sort (copy-list addresses) #'cell-address<))
+
+(defun normalize-bonds (bonds)
+  "BONDS in canonical form: every group deduplicated, sorted and at least two."
+  (sort (loop for group in bonds
+              for clean = (sort-addresses
+                           (remove-duplicates (copy-list group)
+                                              :test #'cell-equal))
+              when (>= (length clean) 2) collect clean)
+        (lambda (a b) (cell-address< (first a) (first b)))))
+
+(defun bond-group (grid address)
+  "The glued group ADDRESS belongs to, or NIL."
+  (find-if (lambda (group) (member address group :test #'cell-equal))
+           (grid-bonds grid)))
+
+(defun bonded-p (grid address)
+  "True when ADDRESS is glued to at least one other cell."
+  (and (bond-group grid address) t))
+
+(defun add-bond (grid addresses)
+  "Glue ADDRESSES together, joining every group any of them already belongs to."
+  (let* ((clean (sort-addresses
+                 (remove-duplicates (copy-list addresses) :test #'cell-equal)))
+         (touching (remove-if-not
+                    (lambda (group)
+                      (some (lambda (address)
+                              (member address group :test #'cell-equal))
+                            clean))
+                    (grid-bonds grid)))
+         (merged (sort-addresses
+                  (remove-duplicates
+                   (append clean
+                           (loop for group in touching
+                                 append (copy-list group)))
+                   :test #'cell-equal)))
+         (rest-groups (remove-if (lambda (group)
+                                   (member group touching :test #'eq))
+                                 (copy-list (grid-bonds grid)))))
+    (setf (grid-bonds grid) (normalize-bonds (cons merged rest-groups)))
+    (and (>= (length merged) 2) merged)))
+
+(defun unbond-address (grid address)
+  "Remove ADDRESS from its glued group, dissolving a group left with one cell."
+  (let ((old (grid-bonds grid)))
+    (let ((new (normalize-bonds
+                (loop for group in old
+                      for kept = (remove address group :test #'cell-equal)
+                      when (>= (length kept) 2) collect kept))))
+      (unless (equal old new)
+        (setf (grid-bonds grid) new)
+        t))))
+
+(defun expand-bonded-movers (grid addresses)
+  "ADDRESSES plus every cell glued to one of them, so a group moves as a unit."
+  (let ((out (copy-list addresses)))
+    (dolist (address addresses)
+      (dolist (member (bond-group grid address))
+        (pushnew member out :test #'cell-equal)))
+    out))
 
 ;;; ---------------------------------------------------------- the cell table
 ;;;
@@ -233,6 +311,7 @@ command for when you want it.  A cell that goes away takes its size with it —
 the scale is part of the cell, so the removal paths agree with TIDY-GRID and
 FORGET-EMPTY-CELL."
   (prog1 (gethash address (grid-cells grid))
+    (unbond-address grid address)
     (unset-cell-scale grid address)
     (forget-grid-cell grid address)))
 
@@ -314,7 +393,8 @@ so nothing here has to know that a cell address is a coordinate."
         (grid-col-widths new) (copy-table (grid-col-widths old))
         (grid-row-heights new) (copy-table (grid-row-heights old))
         (grid-cell-scales new) (copy-table (grid-cell-scales old))
-        (grid-names new) (copy-table (grid-names old))))
+        (grid-names new) (copy-table (grid-names old))
+        (grid-bonds new) (normalize-bonds (copy-tree (grid-bonds old)))))
 
 (defun sorted-table (table)
   "TABLE as a sorted alist, so two equal tables compare EQUAL."
@@ -339,8 +419,7 @@ makes the two rings independent: the tree ring sees only the tree, a zoom is
 not a tree step, and undoing a tree change does not drag the camera with it.
 Two grids with the same cells and the same node identities compare EQUAL here,
 which is exactly the comparison the tree ring needs to make."
-  (declare (ignore grid))
-  (list* :lattice/grid
+  (list* :lattice/grid (normalize-bonds (copy-tree (grid-bonds grid)))
          (call-next-method)))
 
 (defmethod r:serialize-node ((grid grid))
@@ -374,6 +453,10 @@ of this file is that a human can open it."
                                    (or (< (first a) (first b))
                                        (and (= (first a) (first b))
                                             (< (second a) (second b)))))))
+        :bonds (loop for group in (grid-bonds grid)
+                     collect (loop for address in group
+                                   collect (list (cell-x address)
+                                                 (cell-y address))))
         :cells (let ((out '()))
                  (dolist (address (c:container-addresses grid))
                    (let ((child (c:child-at grid address)))
@@ -412,6 +495,16 @@ result is a valid grid — at least one cell — whatever came out of the file."
                     (realp (third entry)))
             do (setf (cell-scale grid (cell (first entry) (second entry)))
                      (third entry)))
+    (loop for group in (getf plist :bonds)
+          when (consp group)
+            do (let ((addresses
+                       (loop for pair in group
+                             when (and (consp pair) (= 2 (length pair))
+                                       (integerp (first pair))
+                                       (integerp (second pair)))
+                               collect (cell (first pair) (second pair)))))
+                 (when (>= (length addresses) 2)
+                   (add-bond grid addresses))))
     (loop for entry in (getf plist :cells)
           when (and (consp entry) (= 3 (length entry)))
             do (destructuring-bind (x y form) entry
@@ -485,7 +578,8 @@ reason nothing else here is automatic."
   (let ((doomed '()))
     (maphash (lambda (address node)
                (when (and (c:node-empty-p node)
-                          (not (member address keep :test #'cell-equal)))
+                          (not (member address keep :test #'cell-equal))
+                          (not (bonded-p grid address)))
                  (push address doomed)))
              (grid-cells grid))
     (dolist (address doomed)
@@ -525,6 +619,7 @@ is written for."
                (c:leaf-empty-p node)
                (> (hash-table-count (grid-cells grid)) 1)
                (not (cell-named-p grid address))
+               (not (bonded-p grid address))
                (not (nth-value 1 (gethash address (grid-cell-scales grid)))))
       (unset-cell-scale grid address)
       (forget-grid-cell grid address)

@@ -33,7 +33,8 @@ motion runs straight through the cell boundary as though it were not there.")
    #:cell #:cell-x #:cell-y #:cell-equal #:cell-string
    ;; the plane
    #:grid #:make-grid #:grid-cells #:grid-viewport #:grid-names
-   #:grid-col-widths #:grid-row-heights #:grid-cell-scales
+   #:grid-col-widths #:grid-row-heights #:grid-cell-scales #:grid-bonds
+   #:bond-group #:bonded-p #:normalize-bonds #:expand-bonded-movers
    #:col-width #:row-height #:cell-scale #:unset-cell-scale #:uniform-p
    #:plane-state #:apply-plane-state #:collect-planes #:apply-planes
    #:ensure-cell #:occupied-cells #:tidy-grid #:forget-empty-cell #:cell-named-p

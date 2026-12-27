@@ -1,0 +1,221 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="wlr_layer_shell_unstable_v1">
+  <copyright>
+    Copyright © 2017 Drew DeVault
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice (including the next
+    paragraph) shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+    OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+    ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+    OTHER DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <!-- THIS FILE IS THE CLIENT HALF OF wlr-layer-shell-unstable-v1 ONLY, and
+       it lives under tools/ rather than src/protocol/ on purpose.  It is not
+       a protocol LatticeWM binds or sends: it is the protocol the headless
+       layer-shell client in tools/integration.lisp speaks to the compositor,
+       so that the exclusive-zone path in src/runtime/layer.lisp is driven by
+       a real layer surface instead of by constructed state.
+
+       It is not vendored into src/protocol/ because it is not the window
+       manager's: tests/test-wire-census.lisp reads every XML in src/protocol/
+       and requires a checked wrapper for every request declared there, and
+       the wire layer is the window manager's door to river, not a test
+       client's.  The request and event order below is the upstream order,
+       because the wire protocol is positional: opcodes are the declaration
+       order, so this copy may be trimmed of descriptions but never of a
+       request or an event in the middle of an interface. -->
+
+  <interface name="zwlr_layer_shell_v1" version="4">
+    <description summary="create surfaces that are layers of the desktop">
+      Clients can use this interface to assign the surface_layer role to
+      wl_surfaces. Such surfaces are assigned to a "layer" of the output and
+      arranged by the compositor with no further action required by the
+      client.
+    </description>
+
+    <request name="get_layer_surface">
+      <description summary="create a layer_surface from a surface">
+        Create a layer surface for an existing surface. This assigns the role
+        of layer_surface, or raises a protocol error if another role is
+        already set.
+      </description>
+      <arg name="id" type="new_id" interface="zwlr_layer_surface_v1"
+        summary="the new layer surface"/>
+      <arg name="surface" type="object" interface="wl_surface"
+        summary="the surface to make a layer surface"/>
+      <arg name="output" type="object" interface="wl_output" allow-null="true"
+        summary="the output to create a layer surface on"/>
+      <arg name="layer" type="uint" enum="layer"
+        summary="the layer to put the surface in"/>
+      <arg name="namespace" type="string"
+        summary="lifespan of this layer surface"/>
+    </request>
+
+    <enum name="error">
+      <entry name="role" value="0" summary="wl_surface has another role"/>
+      <entry name="invalid_layer" value="1" summary="layer value is invalid"/>
+      <entry name="already_constructed" value="2"
+        summary="wl_surface has a buffer attached or committed"/>
+    </enum>
+
+    <enum name="layer">
+      <description summary="available layers for surfaces">
+        These values indicate which layers a surface can be rendered in.
+      </description>
+      <entry name="background" value="0" summary="for the desktop background"/>
+      <entry name="bottom" value="1" summary="for the bottom layer"/>
+      <entry name="top" value="2" summary="the top layer"/>
+      <entry name="overlay" value="3" summary="for the overlay layer"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the layer_shell object">
+        This request indicates that the client will not use the layer_shell
+        object any more. Objects that have been created through this instance
+        are not affected.
+      </description>
+    </request>
+  </interface>
+
+  <interface name="zwlr_layer_surface_v1" version="4">
+    <description summary="layer metadata interface">
+      An interface that may be implemented by a wl_surface, for surfaces that
+      are designed to be rendered as a layer of the desktop.
+    </description>
+
+    <request name="set_size">
+      <description summary="sets the size of the surface">
+        Sets the size of the surface in surface-local coordinates. The
+        compositor will display the surface centered with respect to its
+        anchors.  A value of zero means the surface is sized by the compositor.
+      </description>
+      <arg name="width" type="uint" summary="width of the surface in pixels"/>
+      <arg name="height" type="uint" summary="height of the surface in pixels"/>
+    </request>
+
+    <request name="set_anchor">
+      <description summary="configures the anchor point of the surface">
+        Sets the anchor point of the surface.
+      </description>
+      <arg name="anchor" type="uint" enum="anchor" summary="the anchor point"/>
+    </request>
+
+    <request name="set_exclusive_zone">
+      <description summary="configures the exclusive geometry of this surface">
+        Configures the exclusive geometry of this surface. Should be called
+        before committing the surface. A positive value requests that the
+        surface's exclusive zone extends this many pixels from its anchored
+        edges; the compositor subtracts it from the output's usable area.
+      </description>
+      <arg name="zone" type="int" summary="the size of the exclusive zone"/>
+    </request>
+
+    <request name="set_margin">
+      <description summary="sets the margins of the surface">
+        Sets the margins of the surface. The margins only apply to anchored
+        edges.
+      </description>
+      <arg name="top" type="int" summary="the margin on the top edge"/>
+      <arg name="right" type="int" summary="the margin on the right edge"/>
+      <arg name="bottom" type="int" summary="the margin on the bottom edge"/>
+      <arg name="left" type="int" summary="the margin on the left edge"/>
+    </request>
+
+    <request name="set_keyboard_interactivity">
+      <description summary="configures keyboard interaction">
+        Sets how this surface will request keyboard interaction.
+      </description>
+      <arg name="keyboard_interactivity" type="uint"
+        enum="keyboard_interactivity"
+        summary="the keyboard interactivity mode"/>
+    </request>
+
+    <request name="get_popup">
+      <description summary="assign a popup to this layer surface">
+        When a layer surface has keyboard interactivity set to exclusive or
+        on-demand, a popup may be assigned to it. This client never calls
+        this request; it is declared here so that the opcodes of the
+        requests below it stay the ones the compositor has.
+      </description>
+      <arg name="popup" type="object" interface="xdg_popup"
+        summary="the popup to assign to this surface"/>
+    </request>
+
+    <request name="ack_configure">
+      <description summary="ack a configure event">
+        When a configure event is received, if a client commits the surface
+        in response to the configure event, then the client must make an
+        ack_configure request before the commit request.
+      </description>
+      <arg name="serial" type="uint"
+        summary="the serial from the configure event"/>
+    </request>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the layer_surface">
+        This request destroys the role layer surface and unsets the
+        wl_surface role. The surface is unmapped by this request.
+      </description>
+    </request>
+
+    <event name="configure">
+      <description summary="suggest a surface change">
+        The configure event asks the client to resize its surface.  The serial
+        in this event must be passed to ack_configure in response.
+      </description>
+      <arg name="serial" type="uint"
+        summary="the serial to use in the ack_configure request"/>
+      <arg name="width" type="uint"
+        summary="the new width in surface-local coordinates"/>
+      <arg name="height" type="uint"
+        summary="the new height in surface-local coordinates"/>
+    </event>
+
+    <event name="closed">
+      <description summary="surface should be closed">
+        The closed event is sent by the compositor when the surface will no
+        longer be shown.
+      </description>
+    </event>
+
+    <enum name="anchor" bitfield="true">
+      <entry name="top" value="1" summary="the top edge of the anchor rectangle"/>
+      <entry name="bottom" value="2" summary="the bottom edge of the anchor rectangle"/>
+      <entry name="left" value="4" summary="the left edge of the anchor rectangle"/>
+      <entry name="right" value="8" summary="the right edge of the anchor rectangle"/>
+    </enum>
+
+    <enum name="keyboard_interactivity">
+      <description summary="types of keyboard interaction possible for a layer shell surface">
+        The interaction policy.
+      </description>
+      <entry name="none" value="0" summary="this surface is not interested in the keyboard"/>
+      <entry name="exclusive" value="1" summary="the surface wants to be the only one to receive keyboard input"/>
+      <entry name="on_demand" value="2" since="4" summary="the surface wants to receive keyboard input when it is focused"/>
+    </enum>
+  </interface>
+
+  <!-- xdg_popup is xdg-shell's, not this protocol's.  It is named here only
+       because zwlr_layer_surface_v1.get_popup (request 5, which this client
+       never sends and must keep declared so the requests after it keep their
+       opcodes) takes one as its argument, and the scanner resolves every
+       interface an argument names.  This stub declares nothing: a popup is
+       never made through this client. -->
+  <interface name="xdg_popup" version="1">
+    <description summary="placeholder for the xdg-shell popup get_popup names"/>
+  </interface>
+</protocol>

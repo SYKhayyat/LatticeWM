@@ -896,8 +896,12 @@ alone."
                      (standing (c:resolve-path root (c:world-cursor r:*world*)))
                      (leaves (c:node-leaves node))
                      (selected (or (position standing leaves :test #'eq) 0)))
-                (setf (c:child-at grid here)
-                      (c:make-stack leaves selected))
+                ;; The name lives on the cell node's label, and the state file
+                ;; re-derives GRID-NAMES from it; a fresh stack with a NIL
+                ;; label would lose the name at the next load.
+                (let ((stack (c:make-stack leaves selected)))
+                  (setf (c:node-label stack) (c:node-label node))
+                  (setf (c:child-at grid here) stack))
                 (p:jump-cursor (p:current-policy) r:*world*
                                (or (and standing
                                         (c:node-path-to (c:world-root r:*world*)
@@ -1098,7 +1102,15 @@ COMBINE-CELLS do.  Refuses when the cell already holds nothing."
               (r:notify "cell ~a is already empty" (cell-string here)))
              (t
               (let* ((base (grid-path))
-                     (target (cell-step here direction)))
+                     (target (cell-step here direction))
+                     ;; The cell's own identity -- its name, its size and its
+                     ;; glue -- belongs to THIS coordinate, not to the windows
+                     ;; that are moving out of it.  C:REMOVE-CHILD (inside
+                     ;; TREE-MOVE) drops the scale and the bond, and the node
+                     ;; carries the label away, so record them first.
+                     (label (c:node-label node))
+                     (scale (cell-scale grid here))
+                     (group (bond-group grid here)))
                 (ensure-cell grid target)
                 (multiple-value-bind (root ignored)
                     (c:tree-move (c:world-root r:*world*)
@@ -1109,10 +1121,15 @@ COMBINE-CELLS do.  Refuses when the cell already holds nothing."
                                  :join :split)
                   (declare (ignore ignored))
                   (setf (c:world-root r:*world*) root))
+                ;; The moved node must not carry the cell's name next door.
+                (setf (c:node-label node) nil)
                 ;; The cell stays, as an empty pane.  That is the difference
                 ;; from DELETE-CELL, and the reason it is a leaf rather than
                 ;; nothing at all.
-                (ensure-cell grid here)
+                (let ((fresh (ensure-cell grid here)))
+                  (when label (setf (c:node-label fresh) label))
+                  (unless (= scale 1) (setf (cell-scale grid here) scale)))
+                (when group (add-bond grid group))
                 (p:repair-cursor (p:current-policy) r:*world*
                                  (append base (list here)))
                 t)))))))))
@@ -1163,6 +1180,8 @@ fire.  A check would only hide a transform that was not one."
         (columns (make-hash-table))
         (rows (make-hash-table))
         (names (make-hash-table :test #'equal))
+        (bonds (mapcar (lambda (group) (mapcar address-fn group))
+                       (grid-bonds grid)))
         (old '()))
     (maphash (lambda (address node)
                (push address old)
@@ -1195,6 +1214,7 @@ fire.  A check would only hide a transform that was not one."
     (maphash (lambda (name address)
                (setf (gethash name (grid-names grid)) address))
              names)
+    (setf (grid-bonds grid) (normalize-bonds bonds))
     (clrhash (grid-col-widths grid))
     (maphash (lambda (index width)
                (setf (gethash index (grid-col-widths grid)) width))
@@ -1326,6 +1346,481 @@ region selection yet."
       t)))
 
 ;;; ==================================================================
+;;; COMPACT — DESIGN D13's explicit closing of gaps
+;;; ==================================================================
+;;
+;; D13 says closing a window leaves a hole and nothing shifts on its own; the
+;; gaps are closed only when asked.  COMPACT is that ask.  It moves cells (not
+;; windows: every subtree travels whole) toward an edge, preserving their order
+;; within each row or column, and a movement is an ordinary coordinate change.
+
+(r:define-argument-type :compact-direction "direction: "
+  :documentation "left, right, up, down, or a diagonal corner such as up-left."
+  :candidates '("left" "right" "up" "down"
+                "up-left" "up-right" "down-left" "down-right")
+  :parse (lambda (text)
+           (let ((keyword (intern (string-upcase (string-trim " " text)) :keyword)))
+             (unless (member keyword '(:left :right :up :down
+                                       :up-left :up-right :down-left :down-right))
+               (error "~a is not a compact direction" text))
+             keyword)))
+
+(r:define-argument-type :compact-scope "scope: "
+  :documentation "plane, row, column or region."
+  :candidates '("plane" "row" "column" "region")
+  :parse (lambda (text)
+           (let ((keyword (intern (string-upcase (string-trim " " text)) :keyword)))
+             (unless (member keyword '(:plane :row :column :region))
+               (error "~a is not a compact scope" text))
+             keyword)))
+
+(defun compact-addresses (grid scope here bounds)
+  "The cells of GRID that SCOPE puts inside this compact."
+  (let ((all (loop for address being the hash-keys of (grid-cells grid)
+                   collect address)))
+    (case scope
+      (:plane all)
+      (:row (remove-if-not (lambda (address)
+                             (= (cell-y address) (cell-y here)))
+                           all))
+      (:column (remove-if-not (lambda (address)
+                                (= (cell-x address) (cell-x here)))
+                              all))
+      (:region (remove-if-not (lambda (address)
+                                (cell-in-bounds-p address bounds))
+                              all))
+      (t all))))
+
+(defun pack-pairs (entries horizontal direction moves)
+  "Add to MOVES the packing of ENTRIES along one line each.
+
+ENTRIES are (CURRENT . ORIGINAL) pairs; a two-pass diagonal compact needs the
+original address to update even after the first pass has moved the cell."
+  (let ((buckets (make-hash-table)))
+    (dolist (entry entries)
+      (push entry (gethash (if horizontal
+                               (cell-y (car entry))
+                               (cell-x (car entry)))
+                           buckets)))
+    (maphash (lambda (ignored bucket)
+               (declare (ignore ignored))
+               (let* ((sorted (sort (copy-list bucket) #'<
+                                    :key (lambda (entry)
+                                           (if horizontal
+                                               (cell-x (car entry))
+                                               (cell-y (car entry))))))
+                      (n (length sorted))
+                      (first (car (first sorted)))
+                      (last (car (car (last sorted))))
+                      (low (if horizontal (cell-x first) (cell-y first)))
+                      (high (if horizontal (cell-x last) (cell-y last)))
+                      (toward-low (member direction '(:left :down)))
+                      (start (if toward-low low (- high (1- n)))))
+                 (loop for entry in sorted
+                       for i from 0
+                       for to = (if horizontal
+                                    (cell (+ start i) (cell-y (car entry)))
+                                    (cell (cell-x (car entry)) (+ start i)))
+                       do (unless (cell-equal to (car entry))
+                            (setf (gethash (cdr entry) moves) to)))))
+             buckets)
+    moves))
+
+(defun compact-moves (grid direction scope here bounds)
+  "The moves COMPACT would make, as a GETHASH-able address -> address map."
+  (let ((moves (make-hash-table :test #'equal))
+        (addresses (compact-addresses grid scope here bounds)))
+    (flet ((pack (entries horizontal dir)
+             (pack-pairs entries horizontal dir moves)))
+      (case direction
+        ((:left :right)
+         (pack (mapcar (lambda (address) (cons address address)) addresses)
+               t direction))
+        ((:up :down)
+         (pack (mapcar (lambda (address) (cons address address)) addresses)
+               nil direction))
+        (t
+         ;; A diagonal is the horizontal pack then the vertical one, which is
+         ;; what closes gaps toward a corner while keeping order in each line.
+         (let ((horizontal (if (member direction '(:up-left :down-left))
+                               :left :right))
+               (vertical (if (member direction '(:up-left :up-right))
+                             :up :down)))
+           (pack (mapcar (lambda (address) (cons address address)) addresses)
+                 t horizontal)
+           (pack (mapcar (lambda (address)
+                           (cons (gethash address moves address) address))
+                         addresses)
+                 nil vertical)))))
+    moves))
+
+(defun moves-problem (grid moves)
+  "An address MOVES would collide at, or NIL when the move is safe."
+  (let ((seen (make-hash-table :test #'equal)))
+    (maphash (lambda (from to)
+               (declare (ignore from))
+               (cond
+                 ((gethash to seen) (return-from moves-problem to))
+                 ((and (gethash to (grid-cells grid))
+                       (not (nth-value 1 (gethash to moves))))
+                  (return-from moves-problem to))))
+             moves)
+    nil))
+
+(defun apply-cell-moves (grid moves)
+  "Move every cell of GRID whose address is a key in MOVES to its value.
+
+A cell's scale and name travel with it, and the movement is the ordinary
+set-grid-cell write, so the epoch and the derived order are invalidated."
+  (let ((old-cells '()) (new-cells '())
+        (old-scales '()) (new-scales '())
+        (names (make-hash-table :test #'equal))
+        (destination (lambda (address) (gethash address moves address))))
+    (maphash (lambda (address node)
+               (push address old-cells)
+               (push (cons (funcall destination address) node) new-cells))
+             (grid-cells grid))
+    (maphash (lambda (address scale)
+               (push address old-scales)
+               (push (cons (funcall destination address) scale) new-scales))
+             (grid-cell-scales grid))
+    (maphash (lambda (name address)
+               (setf (gethash name names) (funcall destination address)))
+             (grid-names grid))
+    (setf (grid-bonds grid)
+          (normalize-bonds
+           (mapcar (lambda (group) (mapcar destination group))
+                   (grid-bonds grid))))
+    (dolist (address old-cells) (forget-grid-cell grid address))
+    (dolist (entry new-cells) (set-grid-cell grid (car entry) (cdr entry)))
+    (clrhash (grid-cell-scales grid))
+    (dolist (entry new-scales)
+      (setf (gethash (car entry) (grid-cell-scales grid)) (cdr entry)))
+    (clrhash (grid-names grid))
+    (maphash (lambda (name address)
+               (setf (gethash name (grid-names grid)) address))
+             names)
+    grid))
+
+(r:defcommand compact (direction &optional (scope :plane) x0 y0 x1 y1)
+  "Close the gaps between cells, toward an edge and within a scope.
+
+DESIGN D13's explicit command: closing a window leaves a hole and nothing
+moves on its own, so this is how gaps are deliberately closed up.  DIRECTION
+is one of left, right, up, down, or a diagonal corner (up-left, up-right,
+down-left, down-right) — a diagonal compacts toward that corner by packing
+each row and then each column.  SCOPE is :plane (the default, every cell),
+:row (the cursor's row), :column (the cursor's column), or :region (the
+rectangle X0 Y0 X1 Y1, or the plane's bounding box when they are omitted).
+Within a line the cells keep their relative order — the leftmost stays
+leftmost — and only the gaps between them close.  No window is closed or lost:
+the whole subtree moves with its cell, and the cursor follows the pane it was
+standing on."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :compact-direction :compact-scope :number :number :number :number)
+  (with-grid (grid)
+    (let* ((here (current-cell))
+           (bounds (if (and x0 y0 x1 y1)
+                       (region-bounds x0 y0 x1 y1)
+                       (plane-bounds grid)))
+           (diagonal (member direction '(:up-left :up-right :down-left :down-right))))
+      (cond
+        ((and (member scope '(:row :column)) (null here))
+         (r:notify "the cursor is not in a cell"))
+        ((and diagonal (member scope '(:row :column)))
+         (r:notify "a diagonal compact needs :plane or :region"))
+        ((and (eq scope :row) (member direction '(:up :down)))
+         (r:notify "a row compacts left or right"))
+        ((and (eq scope :column) (member direction '(:left :right)))
+         (r:notify "a column compacts up or down"))
+        (t
+         (let ((standing (c:resolve-path (c:world-root r:*world*)
+                                         (c:world-cursor r:*world*)))
+               (moves (compact-moves grid direction scope here bounds)))
+           (cond
+             ((zerop (hash-table-count moves))
+              (r:notify "there is nothing to compact"))
+             (t
+              (let ((problem (moves-problem grid moves)))
+                (cond
+                  (problem
+                   (r:notify "cannot compact: ~a is in the way"
+                             (cell-string problem)))
+                  (t
+                   (apply-cell-moves grid moves)
+                   (after-transform standing)
+                   (r:notify "compacted ~d cell~:p ~a"
+                             (hash-table-count moves) direction)
+                   (hash-table-count moves))))))))))))
+
+;;; ==================================================================
+;;; SHIFT — DESIGN D15: insert cells (row-local) and insert a column
+;;; ==================================================================
+;;
+;; D15 has two commands that look similar and are not: "insert cells, shift
+;; right" slides content along one row through the fixed columns, while "insert
+;; column" moves the whole column, width included.  INSERT-CELLS is the local
+;; one (and the default), INSERT-COLUMN and INSERT-ROW are the plane-wide ones.
+
+(defun grid-addresses (grid)
+  "Every cell address GRID holds."
+  (loop for address being the hash-keys of (grid-cells grid) collect address))
+
+(defun shift-moves (addresses address-fn)
+  "The moves for ADDRESSES under ADDRESS-FN, dropping those that stay put."
+  (let ((moves (make-hash-table :test #'equal)))
+    (dolist (address addresses)
+      (let ((to (funcall address-fn address)))
+        (unless (cell-equal to address)
+          (setf (gethash address moves) to))))
+    moves))
+
+(defun try-cell-moves (grid moves)
+  "Apply MOVES unless they collide; answers T when they were applied."
+  (let ((problem (moves-problem grid moves)))
+    (cond
+      (problem (r:notify "cannot shift: ~a is in the way" (cell-string problem))
+               nil)
+      (t (apply-cell-moves grid moves) t))))
+
+(defun shift-track-table (table threshold delta count)
+  "Move the keys of TABLE on the moving side of THRESHOLD by COUNT.
+
+D15: in the plane-wide column and row shifts the track travels with the
+column or row, so a width moves to the column the content moved to."
+  (let ((entries '()))
+    (maphash (lambda (index value) (push (cons index value) entries)) table)
+    (clrhash table)
+    (dolist (entry entries)
+      (let ((index (car entry)))
+        (setf (gethash (cond ((and (> delta 0) (>= index threshold))
+                              (+ index count))
+                             ((and (< delta 0) (<= index threshold))
+                              (- index count))
+                             (t index))
+                       table)
+              (cdr entry))))))
+
+(r:defcommand insert-cells (direction &optional (count 1))
+  "Insert COUNT empty cells at the cursor, shifting cells in DIRECTION.
+
+DESIGN D15's row-local default: insert cells, shift right, which slides the cells
+at and beyond the cursor along its row (or column, for :up and :down) by
+COUNT, through fixed column widths, so a window that lands in a differently
+sized column takes that column's width.  The inserted coordinates become
+empty panes.  It is the default because on a uniform lattice it is invisible,
+and INSERT-COLUMN / INSERT-ROW are the explicit plane-wide pair."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :direction :number)
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((< count 1) (r:notify "count must be at least one"))
+        (t
+         (let* ((horizontal (c:direction-horizontal-p direction))
+                (delta (* count (if horizontal
+                                    (c:direction-sign direction)
+                                    (- (c:direction-sign direction)))))
+                (sign (if (> delta 0) 1 -1))
+                (hx (cell-x here))
+                (hy (cell-y here))
+                (movers (expand-bonded-movers
+                         grid
+                         (loop for address in (grid-addresses grid)
+                               when (if horizontal
+                                        (and (= (cell-y address) hy)
+                                             (if (> delta 0)
+                                                 (>= (cell-x address) hx)
+                                                 (<= (cell-x address) hx)))
+                                        (and (= (cell-x address) hx)
+                                             (if (> delta 0)
+                                                 (>= (cell-y address) hy)
+                                                 (<= (cell-y address) hy))))
+                                 collect address))))
+           (let ((moves (shift-moves
+                         movers
+                         (lambda (address)
+                           (if horizontal
+                               (cell (+ (cell-x address) delta) (cell-y address))
+                               (cell (cell-x address) (+ (cell-y address) delta)))))))
+             (let ((standing (c:resolve-path (c:world-root r:*world*)
+                                             (c:world-cursor r:*world*))))
+               (when (try-cell-moves grid moves)
+                 (loop for i from 0 below count
+                       do (ensure-cell
+                           grid
+                           (if horizontal
+                               (cell (+ hx (* i sign)) hy)
+                               (cell hx (+ hy (* i sign))))))
+                 (after-transform standing)
+                 (r:notify "inserted ~d cell~:p ~a" count direction)
+                 (hash-table-count moves))))))))))
+
+(r:defcommand insert-column (&optional (count 1) (direction :right))
+  "Insert COUNT columns at the cursor's column, moving the plane's columns.
+
+DESIGN D15's plane-wide insert column: every cell in the columns at or to
+the DIRECTION side of the cursor moves by COUNT, and the column widths move
+with them, so each column keeps its width — the difference from INSERT-CELLS,
+which leaves the widths in place and slides content through them.  A column
+has no height of its own; row heights are untouched."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :number :direction)
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((< count 1) (r:notify "count must be at least one"))
+        ((not (member direction '(:left :right)))
+         (r:notify "insert-column shifts columns left or right"))
+        (t
+         (let* ((delta (* count (c:direction-sign direction)))
+                (hx (cell-x here))
+                (movers (expand-bonded-movers
+                         grid
+                         (loop for address in (grid-addresses grid)
+                               when (if (> delta 0)
+                                        (>= (cell-x address) hx)
+                                        (<= (cell-x address) hx))
+                                 collect address)))
+                (moves (shift-moves
+                        movers
+                        (lambda (address)
+                          (cell (+ (cell-x address) delta) (cell-y address)))))
+                (standing (c:resolve-path (c:world-root r:*world*)
+                                          (c:world-cursor r:*world*))))
+           (when (try-cell-moves grid moves)
+             (shift-track-table (grid-col-widths grid) hx delta count)
+             (after-transform standing)
+             (r:notify "inserted ~d column~:p ~a" count direction)
+             (hash-table-count moves))))))))
+
+(r:defcommand insert-row (&optional (count 1) (direction :up))
+  "Insert COUNT rows at the cursor's row, moving the plane's rows and heights.
+
+The vertical twin of INSERT-COLUMN: every cell in the rows on the DIRECTION
+side moves by COUNT, and each row's height travels with its row.  Column
+widths are untouched."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :number :direction)
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((< count 1) (r:notify "count must be at least one"))
+        ((not (member direction '(:up :down)))
+         (r:notify "insert-row shifts rows up or down"))
+        (t
+         (let* ((delta (* count (- (c:direction-sign direction))))
+                (hy (cell-y here))
+                (movers (expand-bonded-movers
+                         grid
+                         (loop for address in (grid-addresses grid)
+                               when (if (> delta 0)
+                                        (>= (cell-y address) hy)
+                                        (<= (cell-y address) hy))
+                                 collect address)))
+                (moves (shift-moves
+                        movers
+                        (lambda (address)
+                          (cell (cell-x address) (+ (cell-y address) delta)))))
+                (standing (c:resolve-path (c:world-root r:*world*)
+                                          (c:world-cursor r:*world*))))
+           (when (try-cell-moves grid moves)
+             (shift-track-table (grid-row-heights grid) hy delta count)
+             (after-transform standing)
+             (r:notify "inserted ~d row~:p ~a" count direction)
+             (hash-table-count moves))))))))
+
+;;; ==================================================================
+;;; GLUE — DESIGN D16: glued cells travel together, they do not merge
+;;; ==================================================================
+
+(defun glue-pair (grid a b)
+  "Glue A and B in GRID when both are cells, answering the new group or NIL."
+  (cond
+    ((cell-equal a b)
+     (r:notify "a cell cannot be glued to itself") nil)
+    ((null (cell-subtree grid a))
+     (r:notify "there is no cell at ~a" (cell-string a)) nil)
+    ((null (cell-subtree grid b))
+     (r:notify "there is no cell at ~a" (cell-string b)) nil)
+    (t
+     (let ((group (add-bond grid (list a b))))
+       (when group
+         (r:notify "glued ~a, ~a" (cell-string a) (cell-string b)))
+       group))))
+
+(r:defcommand glue-cells (x1 y1 x2 y2)
+  "Glue the cells at X1, Y1 and X2, Y2 together so they travel as one.
+
+DESIGN D16: glued cells keep their own coordinates, their own split trees and
+their own borders — they are not fused into one larger cell.  What glue means
+is that a bonded group displaces as a unit under INSERT-CELLS, INSERT-COLUMN
+and INSERT-ROW.  Gluing cells that are already glued joins their groups."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :number :number :number :number)
+  (with-grid (grid)
+    (glue-pair grid (cell x1 y1) (cell x2 y2))))
+
+(r:defcommand glue-cell (direction)
+  "Glue the current cell to its neighbour in DIRECTION.
+
+The direction form of GLUE-CELLS, mirroring COMBINE-CELLS's neighbour: the
+cells stay where they are and keep their own borders; they simply travel
+together under a shift."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :direction)
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (when here
+        (glue-pair grid here (cell-step here direction))))))
+
+(r:defcommand glue-cell-with (name)
+  "Glue the current cell to the cell named NAME.
+
+The named form of GLUE-CELL, for a cell you gave a durable name with
+NAME-CELL and have since walked away from.  Refuses a name this plane's table
+does not know."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :name)
+  (with-grid (grid)
+    (let ((here (current-cell))
+          (other (gethash name (grid-names grid))))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((null other) (r:notify "no cell is named ~a" name))
+        (t (glue-pair grid here other))))))
+
+(r:defcommand unglue-cell ()
+  "Take the current cell out of its glued group.
+
+The rest of the group stays glued together; a group that falls to one cell
+dissolves, because a bond needs at least two ends."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (with-grid (grid)
+    (let ((here (current-cell)))
+      (cond
+        ((null here) (r:notify "the cursor is not in a cell"))
+        ((unbond-address grid here)
+         (r:notify "unglued ~a" (cell-string here))
+         t)
+        (t (r:notify "cell ~a is not glued" (cell-string here)))))))
+
+(r:defcommand unglue-all-cells ()
+  "Remove every glue bond on the plane, leaving every cell where it is."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (with-grid (grid)
+    (let ((count (length (grid-bonds grid))))
+      (if (zerop count)
+          (r:notify "no cells are glued")
+          (progn
+            (setf (grid-bonds grid) nil)
+            (r:notify "unglued ~d group~:p" count)
+            count)))))
+
+;;; ==================================================================
 ;;; SPREADSHEET GEOMETRY — D8 and D12
 ;;; ==================================================================
 
@@ -1382,6 +1877,93 @@ EQUALIZE-CELLS and flattening every column and row you had set."
     (let ((address (current-cell)))
       (when address
         (unset-cell-scale grid address)))))
+
+(defun track-columns (grid)
+  "Every column on GRID: the occupied ones and the ones already resized."
+  (sort (remove-duplicates
+         (append (loop for x being the hash-keys of (grid-col-widths grid)
+                       collect x)
+                 (loop for address being the hash-keys of (grid-cells grid)
+                       collect (cell-x address))))
+        #'<))
+
+(defun track-rows (grid)
+  "Every row on GRID: the occupied ones and the ones already resized."
+  (sort (remove-duplicates
+         (append (loop for y being the hash-keys of (grid-row-heights grid)
+                       collect y)
+                 (loop for address being the hash-keys of (grid-cells grid)
+                       collect (cell-y address))))
+        #'<))
+
+(defun resize-column-range (grid from to amount)
+  "Adjust columns FROM through TO by AMOUNT each."
+  (loop for x from from to to
+        do (setf (col-width grid x) (+ (col-width grid x) amount))))
+
+(defun resize-row-range (grid from to amount)
+  "Adjust rows FROM through TO by AMOUNT each."
+  (loop for y from from to to
+        do (setf (row-height grid y) (+ (row-height grid y) amount))))
+
+(r:defcommand resize-columns (&optional (amount 1/10) from to)
+  "Widen a range of columns at once by AMOUNT each, across every row.
+
+DESIGN D12: resizing works on more than one thing at a time.  RESIZE-COLUMN
+changes the current column's width; this changes every column from FROM to TO,
+inclusive, whichever way round the two were given.  With FROM and TO omitted
+the range is every column that holds a cell or has already been resized — the
+whole plane's columns, which is the 'resize all cells' half of D12."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :fraction :number :number)
+  (with-grid (grid)
+    (let ((columns (track-columns grid)))
+      (when columns
+        (warn-about-pan-resize grid)
+        (let* ((from (or from (first columns)))
+               (to (or to (car (last columns))))
+               (low (min from to))
+               (high (max from to)))
+          (resize-column-range grid low high amount)
+          (r:notify "resized columns ~d..~d by ~a" low high amount))))))
+
+(r:defcommand resize-rows (&optional (amount 1/10) from to)
+  "Make a range of rows taller at once by AMOUNT each, across every column.
+
+DESIGN D12's other half: the range counterpart of RESIZE-ROW.  With FROM and
+TO omitted every row that holds a cell or has already been resized gets the
+change."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :fraction :number :number)
+  (with-grid (grid)
+    (let ((rows (track-rows grid)))
+      (when rows
+        (warn-about-pan-resize grid)
+        (let* ((from (or from (first rows)))
+               (to (or to (car (last rows))))
+               (low (min from to))
+               (high (max from to)))
+          (resize-row-range grid low high amount)
+          (r:notify "resized rows ~d..~d by ~a" low high amount))))))
+
+(r:defcommand resize-all (&optional (amount 1/10))
+  "Make every column and every row bigger by AMOUNT, which resizes all cells.
+
+DESIGN D12's 'resize all cells': a uniform growth of the whole plane's tracks
+rather than one boundary.  It composes RESIZE-COLUMNS and RESIZE-ROWS over the
+columns and rows that exist; EQUALIZE-CELLS is the way back to the uniform
+lattice."
+  (:no-key "Reachable by name through M-x; no default keybinding.")
+  (:interactive :fraction)
+  (with-grid (grid)
+    (let ((columns (track-columns grid))
+          (rows (track-rows grid)))
+      (warn-about-pan-resize grid)
+      (when columns
+        (resize-column-range grid (first columns) (car (last columns)) amount))
+      (when rows
+        (resize-row-range grid (first rows) (car (last rows)) amount))
+      (r:notify "resized all columns and rows by ~a" amount))))
 
 (defun warn-about-pan-resize (grid)
   "Say, once, what the first resize costs under :FIT zoom.

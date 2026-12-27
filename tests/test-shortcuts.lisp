@@ -165,3 +165,16 @@ reinstall for a new *MODIFIER* does not delete the user's own bindings."
           "the user's own binding on the new modifier beats the default")
       (is (equal '("terminal") (p:lookup-key keymap (p:kbd "Alt+Return")))
           "and the unclaimed defaults still move"))))
+
+(test a-shortcut-row-is-one-line-even-when-the-docstring-is-long
+  "A full docstring in a table row is a wall, not a listing: the first line
+of the command's documentation is what the report shows."
+  (let ((command (p:find-command "focus")))
+    (is-true command)
+    (let ((line (r:shortcut-first-line command)))
+      (is (stringp line))
+      (is (plusp (length line)))
+      (is (not (search (string #\Newline) line))
+          "the first line, not the first paragraph")))
+  (is (string= "" (r:shortcut-first-line nil))
+      "a command that was never found has no line rather than signalling"))

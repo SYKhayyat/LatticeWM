@@ -339,6 +339,22 @@ layout pass, and `:focus-changed` fires from the cursor move before the
 pass, so during a move the column reported the cell the pane came from —
 cell (0 . 0) while the cursor was at (-4 . 0).
 
+The layer-shell exclusive-zone path is exercised against a real compositor
+now.  `src/runtime/layer.lisp` — river's `non_exclusive_area`, the edges
+derived from it, and the hook the layout insets the tree by — had never been
+asked about a layer surface: the integration suite ended that section in a
+structural skip, and the unit suite had no test of it at all.  A headless
+layer-shell client (`tools/layer-shell-client/`, its own small system under
+`tools/`) connects on a second display connection, makes one top-edge
+surface with a 40px exclusive zone and maps it with a `wl_shm` buffer, and
+the integration section asserts that the output reserves the strip, that
+river's area is the output less its top 40px, that the rectangle the tree is
+laid out in moves down by 40px and is 40px shorter, and that hanging the
+panel up gives the strip back.  `tests/test-layer.lisp` covers the
+arithmetic: every edge, an output away from the origin, the clamp against an
+overshooting area, `*honour-exclusive-zones*` off, the `:reserve-space` hook,
+and which of the three seat focus states holds the keyboard.
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each
@@ -939,6 +955,46 @@ New since 0.2.0: 68 entries below, closing #10 through #151.
   the column and row tracks with it; the region is the bounding box because
   `select-region` does not exist yet. Unit tests in `tests/test-lattice.lisp`
   cover each command and assert that the set of windows is unchanged.
+
+- **Resizing works over a range, not just one boundary (DESIGN D12).**
+  `resize-columns [amount from to]` widens every column from FROM through TO
+  by AMOUNT, whichever way round the bounds are given, and `resize-rows` does
+  the same for rows; with the range omitted both cover every column or row
+  that holds a cell or has already been resized. `resize-all [amount]`
+  RESIZE-COLUMNS and RESIZE-ROWS across the whole plane, the "resize all
+  cells" half of D12. Unit tests in `tests/test-lattice.lisp` check that the
+  columns or rows inside the range change and the ones outside do not.
+
+- **`compact` is the explicit command that closes gaps (DESIGN D13).**
+  Closing a window still leaves a hole and nothing shifts on its own; `compact
+  (direction &optional scope x0 y0 x1 y1)` is how gaps are deliberately closed.
+  It packs cells toward left, right, up or down, or a diagonal corner, within
+  the whole plane, the cursor's row or column, or a region. Cells keep their
+  relative order in each line, scales and names travel with them, and the
+  cursor follows the pane it was standing on. Unit tests cover every scope and
+  a diagonal, and assert that no window is lost.
+
+- **Insert-and-shift has both of DESIGN D15's forms.** `insert-cells
+  (direction &optional count)` is the row-local default: cells at and beyond
+  the cursor in its row (or column, for up and down) slide by COUNT through
+  fixed column widths, and the inserted coordinates become empty panes.
+  `insert-column [count direction]` is the explicit plane-wide form: every
+  cell in the plane's columns at or to the side of the cursor moves, and each
+  column's width travels with it; `insert-row` is the vertical twin. Cells,
+  their scales and their names move together and the cursor follows its own
+  pane. Unit tests cover the row-local and plane-wide shifts and the tracks.
+
+- **Glued cell groups travel together (DESIGN D16).** Cells can be glued with
+  `glue-cells (x1 y1 x2 y2)`, `glue-cell (direction)` or `glue-cell-with (name)`,
+  and taken out with `unglue-cell` or `unglue-all-cells`. Glued cells keep their
+  own coordinates, split trees and borders — a bond is not a merge — and the
+  group displaces as a unit under INSERT-CELLS, INSERT-COLUMN and INSERT-ROW:
+  a member outside the shifted row or column moves with its partner. Bonds are
+  part of a cell's arrangement, so they are saved in the state file, copied with
+  the tree and restored by undo; transforms carry a bond with the cells it
+  joins. Removing a cell or sweeping a hole leaves a glued cell alone, so a
+  bond is never broken behind the user's back. Unit tests cover gluing,
+  ungluing, shift-as-a-unit, serialisation, undo and the flip transform.
 
 - **The per-relayout costs the lattice paid on every keystroke are smaller.**
   A grid sorted every offscreen cell on every relayout to answer

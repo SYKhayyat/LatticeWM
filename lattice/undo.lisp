@@ -79,6 +79,26 @@ does."
                         0 (min (1+ (length ring)) r:*undo-depth*))))
       (setf (plane-redo-ring) '()))))
 
+(defun apply-plane-cameras (root captures)
+  "Put only the camera from CAPTURES back on the grids of ROOT.
+
+A tree undo restores a snapshot whose grid carries the whole plane table --
+names, cell scales, track sizes and bonds -- so the plane facts that moved
+with the cells come back with the cells.  Only the camera is the viewer's own
+and must not be dragged back to where it was when the snapshot was taken:
+undoing a tree change still does not undo the zoom the user did since."
+  (dolist (capture captures)
+    (let ((node (c:resolve-path root (car capture))))
+      (when (typep node 'grid)
+        (let* ((state (cdr capture))
+               (origin (getf state :origin))
+               (viewport (grid-viewport node)))
+          (setf (viewport-origin viewport)
+                (cell (cell-x origin) (cell-y origin))
+                (viewport-cols viewport) (max 1 (getf state :cols))
+                (viewport-rows viewport) (max 1 (getf state :rows)))))))
+  root)
+
 (defun note-plane-settled (command arguments before)
   "Record a plane step if the plane changed since the last settle.
 
@@ -98,7 +118,11 @@ do to the plane:
         (name (and command (p:command-name command))))
     (cond
       ((member name '("undo" "redo") :test #'string=)
-       (apply-planes (c:world-root r:*world*) before)
+       ;; Only the camera comes from BEFORE: the restored tree's grid already
+       ;; carries the plane tables (names, scales, track sizes) as they were
+       ;; when the snapshot was taken, and refilling them from the pre-undo
+       ;; state would leave a cell move's tables where the command put them.
+       (apply-plane-cameras (c:world-root r:*world*) before)
        (setf (plane-baseline) (collect-planes (c:world-root r:*world*))))
       ((member name '("undo-plane" "redo-plane") :test #'string=)
        (setf (plane-baseline) after))
