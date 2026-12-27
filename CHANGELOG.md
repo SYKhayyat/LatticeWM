@@ -136,6 +136,13 @@ monitor and the `:workspace-changed` hook).  They moved the pane and the cursor
 into the target workspace but left the output displaying the source one, so on
 one monitor the moved window simply vanished from view.
 
+`tab-next` / `tab-previous` at the root workspace stack now switch through
+`show-workspace`: the output's displayed workspace, any trade with another
+monitor and the `:workspace-changed` hook move too.  They used to change only
+the stack selection and the cursor, leaving the screen on the old workspace
+while the echo line reported the new one.  Nested tab stacks keep their
+selection-only behaviour.
+
 ## 0.3.0
 
 The release where the pieces that were built separately were wired to each

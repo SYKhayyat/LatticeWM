@@ -236,3 +236,31 @@ window were in the target workspace no output showed -- and the
         "and the cursor stands on the pane that was moved")
     (is (equal '(1) *follow-workspace-changes*)
         "with the workspace-changed hook fired for the switch")))
+
+(test tab-next-at-the-root-shows-the-workspace-it-switches-to
+  "With no nested tab stack, ENCLOSING-ALTERNATIVES finds the root workspace
+stack.  TAB-NEXT then switched the stack's selection but never called
+SHOW-WORKSPACE, so the output kept displaying the old workspace while the cursor
+stood in a hidden one.  Switching the root stack is a workspace switch."
+  (let* ((world (c:make-world
+                 :root (c:make-stack
+                        (list (c:make-split :horizontal (list (leaf-with "a")))
+                              (c:make-split :horizontal (list (leaf-with "b"))))
+                        0)))
+         (output (make-instance 'c:output :name "DP-1"
+                                :rect (c:make-rect 0 0 1000 800)))
+         (r:*world* world)
+         (p:*policy* (policy))
+         (p:*seat* nil)
+         (p:*echo-message* nil))
+    (setf (c:world-outputs world) (list output)
+          (c:prop output :workspace) 0
+          (c:world-cursor world) '(0 0))
+    (r:tab-next)
+    (is (= 1 (c:container-selection (c:world-workspaces world)))
+        "the workspace stack moved its selection")
+    (is (= 1 (c:prop output :workspace))
+        "and the output now displays the workspace the cursor is in")
+    (r:tab-previous)
+    (is (= 0 (c:prop output :workspace))
+        "and back, with the output following the selection both ways")))

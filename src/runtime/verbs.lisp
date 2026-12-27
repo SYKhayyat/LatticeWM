@@ -726,11 +726,21 @@ NEXT-WORKSPACE, which is this command aimed at the root."
       (when container
         (let ((n (c:container-count container)))
           (when (plusp n)
-            (setf (c:container-selection container)
-                  (mod (+ (or (c:container-selection container) 0) step) n))
-            (p:jump-cursor (policy) *world*
-                           (c:repair-path (c:world-root *world*) prefix))
-            t))))))
+            (let ((index (mod (+ (or (c:container-selection container) 0) step)
+                              n)))
+              (if (eq container (workspace-stack))
+                  ;; The root's alternatives are *workspaces*, so switching one
+                  ;; is a workspace switch and must move the output too -- the
+                  ;; same one-writer path SHOW-WORKSPACE uses, with the trade
+                  ;; and the workspace-changed hook.
+                  (progn (show-workspace container index) t)
+                  ;; A nested tab stack is visible within the workspace the
+                  ;; output already displays; only its selection changes.
+                  (progn
+                    (setf (c:container-selection container) index)
+                    (p:jump-cursor (policy) *world*
+                                   (c:repair-path (c:world-root *world*) prefix))
+                    t)))))))))
 
 (defcommand tab-previous ()
   "Show the previous tab of the nearest enclosing stack."
