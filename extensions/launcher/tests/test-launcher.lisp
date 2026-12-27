@@ -335,7 +335,7 @@ into an empty prompt.  The form must evaluate to the list of titles."
 ;;; =========================================== replaceable scoring generics
 
 (defclass matches-every-title () ()
-  "A pattern object that FUZZY-SCORE has been taught to answer.")
+  (:documentation "A pattern object that FUZZY-SCORE has been taught to answer."))
 
 (defmethod l:fuzzy-score ((pattern matches-every-title) (string string))
   "A replacement score: the shorter the title, the better."
