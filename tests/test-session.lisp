@@ -146,3 +146,62 @@ to the same value as its lowercase form."
              (is (search "w63-no-such-extension" output)
                  "and the report names the extension that failed")))
       (ignore-errors (uiop:delete-directory-tree dir :validate t)))))
+
+;;; ------------------------------------------------------- extension retry (#314)
+
+(test a-failed-extension-is-not-already-loaded-and-can-be-retried
+  "A system whose package.lisp ran before a later file failed has loaded
+  nothing.  It must not answer \"already loaded\" on the retry: the fixed
+  source has to be given to ASDF again in the same session."
+  (let* ((dir (fresh-temporary-directory "lw-extension-retry"))
+         (name "w63-retry-ext")
+         (system-file (merge-pathnames (format nil "~a.asd" name) dir))
+         (package-file (merge-pathnames "package.lisp" dir))
+         (main-file (merge-pathnames "main.lisp" dir))
+         (broken-flag (merge-pathnames "broken.flag" dir))
+         (asdf:*central-registry* (cons dir asdf:*central-registry*))
+         (p:*log-level* :error)
+         (p:*log-file* nil)
+         (p:*log-stream* (make-string-output-stream)))
+    (unwind-protect
+         (progn
+           (with-open-file (out system-file :direction :output
+                                           :if-exists :supersede
+                                           :if-does-not-exist :create)
+             (format out "(defsystem ~s :serial t ~
+                          :components ((:file \"package\") (:file \"main\")))~%"
+                     name))
+           (with-open-file (out package-file :direction :output
+                                            :if-exists :supersede
+                                            :if-does-not-exist :create)
+             (format out "(defpackage #:w63-retry-ext (:use #:cl))~%"))
+           (with-open-file (out main-file :direction :output
+                                         :if-exists :supersede
+                                         :if-does-not-exist :create)
+             (format out "(in-package #:w63-retry-ext)~%~
+                          (when (probe-file ~s) (error \"broken\"))~%~
+                          (defparameter *w63-loaded* :yes)~%"
+                     (namestring broken-flag)))
+           ;; The flag is the fixed source's replacement for the failing form:
+           ;; while it exists the extension fails after package.lisp ran.
+           (with-open-file (out broken-flag :direction :output
+                                            :if-exists :supersede
+                                            :if-does-not-exist :create)
+             (format out "broken~%"))
+           (handler-bind ((warning #'muffle-warning))
+             (is-false (r:load-extension name)
+                       "the broken extension does not load")
+             (is-false (r:extension-loaded-p name)
+                       "and a package left behind by the failure is not a load"))
+           (delete-file broken-flag)
+           (handler-bind ((warning #'muffle-warning))
+             (is-true (r:load-extension name)
+                      "the corrected extension loads on the retry")
+             (is-true (r:extension-loaded-p name)
+                      "and only now is it already loaded"))
+           (multiple-value-bind (symbol status)
+               (find-symbol "*W63-LOADED*" "W63-RETRY-EXT")
+             (is (eq :internal status) "the fixed file ran")
+             (is-true (boundp symbol)
+                      "the retry actually evaluated the fixed extension")))
+      (ignore-errors (uiop:delete-directory-tree dir :validate t)))))
