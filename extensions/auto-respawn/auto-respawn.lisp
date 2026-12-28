@@ -368,15 +368,31 @@ drop what is live."
     (when entry
       (list :path (copy-list (cdr entry))))))
 
+(defun leaf-path-of-window (window)
+  "The absolute path of the leaf showing WINDOW, or NIL when it has none."
+  (let* ((root (and r:*world* (c:world-root r:*world*)))
+         (leaf (and root (c:leaf-holding root window))))
+    (and leaf (c:node-path-to root leaf))))
+
 (defun fill-arrived-window (window)
   "Retire the arrival a window has just filled.
 
 One matching arrival per window: two terminals were recorded, two arrivals
 exist, each window consumes its own.  Called from :WINDOW-OPENED; the
-placement itself already happened through the rule bridge."
-  (let ((entry (assoc (c:window-app-id window) *pending-arrivals*
-                      :test #'equal)))
-    (when entry
+placement itself already happened through the rule bridge.
+
+A window another module's :WINDOW-RULE placed somewhere else has not filled
+THIS promise: retiring it here would orphan the pane still promised to the
+recorded application (#327)."
+  (let* ((entry (assoc (c:window-app-id window) *pending-arrivals*
+                       :test #'equal))
+         (path (and entry (cdr entry)))
+         (actual (leaf-path-of-window window)))
+    (when (and entry
+               ;; A synthetic window never placed (a unit test of this hook)
+               ;; has no path to compare; keep the old app-id rule.  A placed
+               ;; window consumes this promise only if it landed at it.
+               (or (null actual) (equal actual path)))
       (setf *pending-arrivals* (remove entry *pending-arrivals*)))))
 
 (defun spawn-command (argv)

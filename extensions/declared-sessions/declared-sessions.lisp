@@ -215,18 +215,34 @@ container protocol does, because they are the same mechanism."
                          (rest (substitute-apps spec path))
                          (make-hash-table :test #'equal)))))
 
+(defun leaf-path-of-window (window)
+  "The absolute path of the leaf showing WINDOW, or NIL when it has none."
+  (let* ((root (and r:*world* (c:world-root r:*world*)))
+         (leaf (and root (c:leaf-holding root window))))
+    (and leaf (c:node-path-to root leaf))))
+
 (defun fill-arrived-window (window)
   "Retire the arrival a window has just filled.
 
 Called from :WINDOW-OPENED.  The placement itself already happened -- the
 rule answered :PATH while the window was being managed -- so all that is
-left is to stop promising the pane to the next window of the same kind."
-  (let ((app-id (c:window-app-id window)))
+left is to stop promising the pane to the next window of the same kind.
+
+A window another module's :WINDOW-RULE placed somewhere else has not filled
+THIS promise: retiring it here would orphan the pane still waiting for its
+own arrival (#327)."
+  (let* ((app-id (c:window-app-id window))
+         (entry (assoc app-id *pending-arrivals* :test #'equal))
+         (path (and entry (cdr entry)))
+         (actual (leaf-path-of-window window)))
     ;; Remove ONE matching arrival per arriving window: two terminals were
     ;; declared, two arrivals exist, each window consumes its own.
-    (let ((entry (assoc app-id *pending-arrivals* :test #'equal)))
-      (when entry
-        (setf *pending-arrivals* (remove entry *pending-arrivals*))))))
+    (when (and entry
+               ;; A synthetic window that was never placed (a unit test of
+               ;; this hook) has no path to compare; keep the old app-id rule.
+               ;; A placed window consumes this promise only if it landed at it.
+               (or (null actual) (equal actual path)))
+      (setf *pending-arrivals* (remove entry *pending-arrivals*)))))
 
 (defun rule-hook-bridge (window)
   "Answer :WINDOW-RULE with the path of the pane waiting for this window."
