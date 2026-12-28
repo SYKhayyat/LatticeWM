@@ -492,12 +492,28 @@ socket and the slot it never took."
   (ignore-errors (sb-bsd-sockets:socket-close connection)))
 
 (defun ipc-accept-loop (socket)
-  "Accept connections until the socket is closed, at most the cap at a time."
+  "Accept connections until the socket is closed, at most the cap at a time.
+
+AN ACCEPT ERROR ENDS THE LOOP ONLY WHEN THE LISTENER IS BEING SHUT DOWN (#338).
+Every error used to `(return)` silently, leaving the listening socket open and
+unserved: clients connected into the kernel backlog and `latticewm --eval' hung
+in READ-LINE for ever.  STOP-IPC-SERVER unpublishes the socket before shutting
+it down, so the EINVAL that shutdown causes is the one expected error.  Any
+other error while this is still the live listener is logged, backed off briefly,
+and the loop keeps accepting."
   (loop
-    (let ((connection (handler-case (sb-bsd-sockets:socket-accept socket)
-                        (error () (return)))))
-      (unless connection (return))
-      (cond
+    (let ((connection
+            (handler-case (sb-bsd-sockets:socket-accept socket)
+              (error (condition)
+                (if (eq socket *ipc-listener*)
+                    (progn
+                      (logmsg :warn "control socket: accept on the live ~
+                                     listener failed: ~a" condition)
+                      (sleep 0.05)
+                      nil)
+                    (return nil))))))
+      (when connection
+        (cond
         ((not (ipc-claim-connection))
          (logmsg :warn "control socket: ~d connections already open, refusing one"
                  +ipc-max-connections+)
@@ -526,7 +542,7 @@ socket and the slot it never took."
              (ipc-release-connection)
              (ignore-errors (sb-bsd-sockets:socket-close connection))
              (logmsg :warn "control socket: could not start a connection thread: ~a"
-                     condition))))))))
+                     condition)))))))))
 
 (defun ipc-socket-in-use-p (path)
   "Is a live listener accepting connections on the socket at PATH?
