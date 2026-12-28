@@ -631,14 +631,21 @@ failure during startup — obeys it too, wherever the failure happens."
   ;; command-line flag still wins, because it arrives as a real value.
   (start-swank (if (eq swank-port :default) *swank-port* swank-port))
   (unless (eq ipc :default) (setf *ipc-socket* ipc))
-  (let ((display (handler-case (connect-to-compositor)
-                   (cannot-start (condition)
-                     (report-cannot-start condition)
-                     (return-from start nil)))))
-    (setf *server* (make-instance 'server :display display)
-          (server-running *server*) t)
+  (let ((display nil))
+    ;; THE CONNECT IS INSIDE THE UNWIND-PROTECT (#336).  It used to sit in the
+    ;; LET's initializer, so a compositor that could not be reached returned
+    ;; from START before the cleanup that clears *SESSION-STARTING* -- and a
+    ;; later caller then queued for a window manager thread that would never
+    ;; run, waiting out the IPC timeout for a session that was not there.
     (unwind-protect
-         (handler-case
+         (progn
+           (handler-case (setf display (connect-to-compositor))
+             (cannot-start (condition)
+               (report-cannot-start condition)
+               (return-from start nil)))
+           (setf *server* (make-instance 'server :display display)
+                 (server-running *server*) t)
+           (handler-case
              (progn
                (bind-globals *server*)
                (attach-manager-hooks *server*)
@@ -701,7 +708,7 @@ failure during startup — obeys it too, wherever the failure happens."
                               :advice "Run with --log-level debug for the whole
 sequence, and see the backtrace in the log."))
              (p:log-backtrace 40)
-             nil))
+             nil)))
       ;; OUR OWN CODE, GUARDED DELIBERATELY, AND THE REASON IS AT THE SITE
       ;; because GUARDED's docstring is otherwise a rule this breaks.  These
       ;; are UNWIND-PROTECT cleanup forms: a failure in the first must not
@@ -710,7 +717,8 @@ sequence, and see the backtrace in the log."))
       ;; socket.  Everything here has already been asked to save.
       (guarded "shutdown" (run-shutdown-once))
       (guarded "ipc shutdown" (stop-ipc-server))
-      (ignore-errors (wl:wl-display-disconnect display))
+      (when display
+        (ignore-errors (wl:wl-display-disconnect display)))
       (setf *server* nil
             ;; A START that failed before the loop leaves this set, and every
             ;; later caller would then queue for a thread that never ran.

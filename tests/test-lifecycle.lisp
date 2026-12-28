@@ -2751,3 +2751,37 @@ workspace that was left."
     (is (= 0 (c:prop output :workspace))
         "restore-all leaves the screen on the restored window's workspace")
     (is (eq window (r:current-window)))))
+
+(test a-start-that-cannot-connect-leaves-no-session-starting
+  "#336: a failed connect returns from START before the cleanup that clears
+*SESSION-STARTING*, leaving every later caller queued for a thread that never
+ran.  The connect now happens inside the unwind-protect, so the flag is cleared
+however the start ends."
+  (let ((r:*world* (fresh-world))
+        (r:*server* nil)
+        (r::*session-starting* nil)
+        (r::*session-restored* t)
+        (r::*shutdown-run* nil)
+        (r::*layout-saving-enabled* nil)
+        (p:*emergency-thunks* '())
+        (p:*hooks* (make-hash-table :test #'eq))
+        (p:*log-file* nil)
+        (p:*log-level* nil)
+        (p:*log-stream* (make-broadcast-stream))
+        (sb-ext:*invoke-debugger-hook* sb-ext:*invoke-debugger-hook*)
+        (*debugger-hook* *debugger-hook*)
+        (*error-output* (make-broadcast-stream)))
+    (let ((original (symbol-function 'r::connect-to-compositor)))
+      (unwind-protect
+           (progn
+             (setf (symbol-function 'r::connect-to-compositor)
+                   (lambda ()
+                     (error 'r::cannot-start
+                            :summary "no compositor in this test")))
+             (is (null (r:start :config nil :restore nil :save nil))
+                 "a connect that cannot start makes START return NIL")
+             (is (null r::*session-starting*)
+                 "and leaves *SESSION-STARTING* cleared rather than stuck true")
+             (is-true (r:in-wm-thread-p)
+                      "so later callers run in place instead of queueing forever"))
+        (setf (symbol-function 'r::connect-to-compositor) original)))))
