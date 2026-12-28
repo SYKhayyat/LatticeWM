@@ -149,9 +149,15 @@ found this immediately: (lattice:enable) needs a world, and there was none."
                                        problems)
                                  (muffle-warning condition))))
          (handler-case
-             (let ((*package* (find-package '#:latticewm/user)))
-               (register-data-registry)
-               (load path))
+             (progn
+               (let ((*package* (find-package '#:latticewm/user)))
+                 (register-data-registry)
+                 (load path))
+               ;; #313: regenerate the keymap from the loaded configuration, as
+               ;; START does, so a bad (setf *modifier* ...) is a reported
+               ;; problem rather than a clean bill of health followed by a
+               ;; session that cannot start.
+               (install-default-keymap))
            (error (condition)
              (push (format nil "error: ~a" condition) problems))))
        (cond
@@ -360,6 +366,9 @@ useful if a non-zero exit means what it says."
          (sb-ext:exit :code 0))
         ((flag "--eval")
          (let ((forms (argument-values arguments "--eval")))
+           (unless forms
+             (format *error-output* "~&latticewm: --eval needs a value~%")
+             (sb-ext:exit :code 2))
            (sb-ext:exit :code (if (ipc-evaluate forms) 0 1))))
         ((flag "--check-config")
          (sb-ext:exit :code (if (check-config) 0 1)))
@@ -462,6 +471,22 @@ the session now has no window manager.  Start one from a TTY."
 
 So --eval can be given more than once and the forms run in the order written,
 which is what makes `--eval (setf *gaps* 8) --eval (relayout :force t)' one
-command rather than two invocations racing each other."
-  (loop for (flag value) on arguments
-        when (and (string= flag name) value) collect value))
+command rather than two invocations racing each other.
+
+Walks ARGUMENTS by arity rather than in pairs (#312): a zero-argument flag
+before or between occurrences used to shift every later pair by one, so
+`--no-config --eval FORM' collected no forms at all and exited 0.
+VALIDATE-ARGUMENTS has already refused a missing or flag-shaped value, so the
+token after NAME is its value."
+  (let ((values '()))
+    (loop with i = 0
+          while (< i (length arguments))
+          for argument = (nth i arguments)
+          do (if (string= argument name)
+                 (let ((value (nth (1+ i) arguments)))
+                   (when (and value
+                              (not (assoc value +flags+ :test #'string=)))
+                     (push value values))
+                   (incf i 2))
+                 (incf i)))
+    (nreverse values)))

@@ -43,7 +43,17 @@ Safe to call again: it takes back the generated bindings it installed last
 time (leaving any the user rebound, and everything the user or an extension
 bound), then regenerates them from the current *MODIFIER*.  START and
 RELOAD-CONFIG call it after the configuration file so that a config-file
-`(setf *modifier* :alt)` moves the default keymap with it (#252)."
+`(setf *modifier* :alt)` moves the default keymap with it (#252).
+
+A *MODIFIER* that is not a known modifier is reported and the existing keymap
+is left alone (#313): validation happens before the previous generated
+bindings are removed, so a bad value in a configuration file cannot leave the
+session with no default keys at all."
+  (let ((problem (modifier-problem *modifier*)))
+    (when problem
+      (logmsg :error "~a" problem)
+      (warn "~a" problem)
+      (return-from install-default-keymap nil)))
   (let ((previous (gethash keymap *default-bindings*))
         (custom (gethash keymap *custom-bindings*)))
     (when previous

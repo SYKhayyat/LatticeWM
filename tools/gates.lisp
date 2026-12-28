@@ -3728,8 +3728,6 @@ separately rather than silently dropped."
 ;;   eval-expression   -- the whole command is the minibuffer prompt.
 ;;   goto-named-cell   -- its only logic is READ-STRING; the jump it performs
 ;;                        is FOCUS-WINDOW-BY-NAME's, which is tested.
-;;   load-extension    -- mutates the running module table; the extension
-;;                        suites already exercise the load path's substance.
 ;;   load-font         -- reads a font file from the filesystem.
 ;;   name-this         -- same as GOTO-NAMED-CELL: the prompt is the command.
 ;;   next-keyboard-layout -- binds seats and layouts that only a session has;
@@ -3748,7 +3746,6 @@ separately rather than silently dropped."
 (defparameter *untested-commands*
   '(("browser"   . "hands the URL to the session's opener(1); no unit fact to pin")
     ("goto-named-cell" . "its only logic is READ-STRING; the jump it makes is FOCUS-WINDOW-BY-NAME's, tested")
-    ("load-extension" . "mutates the running module table; the extension suites exercise the load path")
     ("keyboard-layout" . "rebinds the seats' layouts; with no compositor there are no seats")
     ("load-font" . "reads a font file from the filesystem")
     ("name-this" . "the prompt is the command")

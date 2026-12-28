@@ -245,13 +245,18 @@ installing something new."
           (logmsg :debug "extensions may be loaded from ~a" probe))))))
 
 (defun extension-loaded-p (name)
-  "True when the ASDF system NAME is already in this image.
+  "True when ASDF has actually loaded the system NAME in this image.
+
+ASDF's own record of completed loads, not the presence of a package or of a
+registered system.  A system whose package.lisp ran before a later file failed
+has both of those and has loaded nothing: asking that question used to answer
+already loaded, so the corrected extension could never be loaded again in
+that session (#314).
 
 Checked before loading, because the shipped image *contains* the lattice — it
 is the flagship worked example and it costs a megabyte — so asking ASDF to load
 it again would send it looking for an .asd it does not need."
-  (or (and (find-package (string-upcase name)) t)
-      (and (asdf:registered-system name) t)))
+  (and (member name (asdf:already-loaded-systems) :test #'string-equal) t))
 
 (defcommand load-extension (name)
   "Load an extension system by name, from wherever it is installed.
@@ -279,6 +284,10 @@ than as an error that stops the rest of your configuration from loading."
          (logmsg :error "could not load extension ~a: ~a~%~
                          looked in: ~{~a~^, ~}"
                  name condition (data-directories))
+         ;; #311: a warning rather than only notify/logmsg, so --check-config
+         ;; (which runs with no display and no log file in sight) sees the
+         ;; failure and exits non-zero instead of reporting No problems.
+         (warn "could not load extension ~a: ~a" name condition)
          nil)))))
 
 (defun load-config (&optional (path (config-file)))
