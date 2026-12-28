@@ -197,6 +197,58 @@ not.  It is the obvious thing somebody will want back."))
       (p:on-window-close pol world c-window '(0 2))
       (is (equal "a" (c:window-app-id (c:world-focus-window world)))))))
 
+(test closing-a-window-on-another-workspace-leaves-the-cursor-alone
+  "#319: a background window closing on a workspace whose whole content is
+that window must not drag the cursor onto that hidden, now-empty leaf."
+  (let* ((a (win "a"))
+         (cwin (win "c"))
+         (b (win "b"))
+         (ws0 (c:make-split :horizontal (list (c:make-leaf a)
+                                              (c:make-leaf cwin))))
+         (ws1 (c:make-leaf b))
+         (root (c:make-stack (list ws0 ws1) 0))
+         (world (c:make-world :root root))
+         (pol (policy))
+         (p:*focus-after-close* :stay)
+         (p:*seat* nil))
+    (setf (c:world-cursor world) '(0 0)
+          (c:window-live-p b) nil)
+    (p:on-window-close pol world b '(1))
+    (is (equal '(0 0) (c:world-cursor world))
+        "the cursor stays on the focused window")
+    (is (eq a (c:world-focus-window world))
+        "and the keyboard stays with it")
+    (is (eql 0 (c:container-selection (c:world-workspaces world)))
+        "the workspace selection is untouched")
+    (is (= 2 (c:container-count (c:world-workspaces world)))
+        "workspace 1 survives")
+    (is (null (c:leaf-window (c:child-at (c:world-workspaces world) 1)))
+        "as an empty pane at its old index")))
+
+(test closing-a-background-sibling-does-not-apply-focus-after-close-next
+  "#319: *focus-after-close* :next is about the focused window closing.  An
+unfocused sibling closing must not move the cursor onto the next pane."
+  (let* ((a (win "a"))
+         (cwin (win "c"))
+         (d (win "d"))
+         (ws0 (c:make-split :horizontal (list (c:make-leaf a)
+                                              (c:make-leaf cwin)
+                                              (c:make-leaf d))))
+         (root (c:make-stack (list ws0) 0))
+         (world (c:make-world :root root))
+         (pol (policy))
+         (p:*focus-after-close* :next)
+         (p:*seat* nil))
+    (setf (c:world-cursor world) '(0 0)
+          (c:window-live-p d) nil)
+    (p:on-window-close pol world d '(0 2))
+    (is (equal '(0 0) (c:world-cursor world))
+        "the cursor stays on the pane that was focused")
+    (is (eq a (c:world-focus-window world)))
+    (is (equal '(:stack 0 (:h (:leaf "a") (:leaf "c")))
+               (shape (c:world-root world)))
+        "and the closed sibling is gone")))
+
 (test minimize-takes-the-window-out-of-the-tree
   ;; The stated requirement, honoured literally: the remaining windows retile
   ;; without it.  Not "hide it somewhere".
