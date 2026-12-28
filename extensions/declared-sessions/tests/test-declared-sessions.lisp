@@ -193,6 +193,37 @@ app-id matches (#327)."
                      "declared-sessions consumed only its own arrival")))
           (funcall ar-disable))))))
 
+(test a-floated-or-minimized-window-leaves-the-promise-for-its-pane
+  "A window of the promised app-id that floats (a dialog) or is minimized has
+not filled the pane promised to the tiled window still to come (#333)."
+  (with-sessions
+    (write-session "solo" "(workspace 1 (app \"foot\"))")
+    (is (equal "solo" (ds:load-session "solo")))
+    (let ((dialog (make-instance 'c:window :app-id "foot")))
+      (setf (c:window-parent-window dialog)
+            (make-instance 'c:window :app-id "foot"))
+      (p:on-window-open p:*policy* r:*world* dialog)
+      (is-true (c:window-floating-p dialog) "the dialog floated")
+      (p:run-hooks :window-opened dialog)
+      (is (equal (list (cons "foot" '(0)))
+                 ds::*pending-arrivals*)
+          "the float leaves the promised pane waiting"))
+    (let ((p:*window-rules* '(((:app-id "foot") :minimize t)))
+          (stashed (make-instance 'c:window :app-id "foot")))
+      (p:on-window-open p:*policy* r:*world* stashed)
+      (is-true (c:window-minimized-p stashed) "the rule minimized it")
+      (p:run-hooks :window-opened stashed)
+      (is (equal (list (cons "foot" '(0)))
+                 ds::*pending-arrivals*)
+          "the minimized window leaves the promised pane waiting"))
+    ;; The tiled window the pane was promised to now fills it.
+    (let ((window (make-instance 'c:window :app-id "foot")))
+      (is-true (p:on-window-open p:*policy* r:*world* window))
+      (is (equal '(0) (ds::leaf-path-of-window window))
+          "the tiled window landed at the promised path")
+      (p:run-hooks :window-opened window)
+      (is (null ds::*pending-arrivals*) "and consumed its own promise"))))
+
 (test unknown-applications-do-not-consume-a-slot
   "A window whose app-id nothing waits for leaves the arrivals alone."
   (with-sessions
