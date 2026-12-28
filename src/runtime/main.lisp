@@ -250,8 +250,14 @@ discovering it owes sixty ticks and running them all."
                     (+ (get-internal-real-time)
                        (* (timer-interval timer)
                           internal-time-units-per-second)))
-              (push name expired)))))
-    (dolist (name expired) (remhash name *timers*))
+              (push (cons name timer) expired)))))
+    ;; Only if the table still holds THAT timer (#339): a one-shot callback
+    ;; may re-register the same name, and the replacement it installed must
+    ;; survive the removal of the old timer it replaced.
+    (dolist (entry expired)
+      (destructuring-bind (name . timer) entry
+        (when (eq timer (gethash name *timers*))
+          (remhash name *timers*))))
     ran))
 
 (defvar *wakeup-pending* nil

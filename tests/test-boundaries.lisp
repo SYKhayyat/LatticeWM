@@ -218,3 +218,24 @@ sooner than the backstop; and never zero, because a zero timeout is a spin."
     (is (= 1 after) "the timer behind the broken one still ran")
     (is (= 2 (hash-table-count r::*timers*))
         "and the broken one keeps its place rather than being dropped")))
+
+(test a-one-shot-timer-that-re-registers-itself-survives
+  "THE REGRESSION TEST FOR #339.  ADD-TIMER under an existing name replaces it,
+and a timer thunk runs with the same API.  A one-shot timer whose callback
+re-registers the same name used to have the replacement deleted by the
+unconditional removal of the old timer after the batch, silently losing the
+future schedule."
+  (let ((r::*timers* (make-hash-table :test #'equal))
+        (runs 0))
+    (labels ((reschedule ()
+               (incf runs)
+               (r:add-timer :poll 5 #'reschedule :repeat nil)))
+      (r:add-timer :poll 5 #'reschedule :repeat nil)
+      (setf (r::timer-due (gethash :poll r::*timers*)) 0)
+      (is (= 1 (r::run-due-timers)) "the old timer was due and ran")
+      (is (= 1 runs))
+      (is (not (null (gethash :poll r::*timers*)))
+          "the replacement registered under the same name survives")
+      (setf (r::timer-due (gethash :poll r::*timers*)) 0)
+      (is (= 1 (r::run-due-timers)) "and the replacement is a live timer")
+      (is (= 2 runs) "the poll ran again on the next pass"))))
