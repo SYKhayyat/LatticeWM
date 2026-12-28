@@ -234,6 +234,63 @@ The escapes are \\\\, \\n and \\r; DECODE-LOG-TEXT undoes them."
                    (incf i 2))
                  (progn (write-char char out) (incf i))))))
 
+(defparameter +command-marker+ "[debug] command "
+  "What precedes the plist on a command log line; see LOG-COMMAND.")
+
+(defparameter +step-marker+ "[debug] step "
+  "What precedes the plist on a step log line.
+
+A step is something a person did that is not a command, so the window
+manager's own log has no line for it: turning an extension on or off, or the
+pointer half of a drag.  tools/sequences.lisp does those things, so a sequence
+it writes has to say so, and replay has to be able to do them again.  The
+vocabulary is the fixed step table in tools/session.lisp -- a name and
+arguments, never a form to EVAL -- so a log file stays data.")
+
+(defun parse-command-line (line)
+  "The plist on LINE if it is a command or step line, :UNREADABLE if it is one
+that cannot be read back (an argument printed as #<...>), and NIL otherwise.
+A step line's plist has :STEP T in it.
+
+The writer escapes the printed plist with ENCODE-LOG-TEXT (#289), so the whole
+line is decoded before the reader sees it; a line written by COMMAND-LINE goes
+through the same encode first (#323)."
+  (let* ((step-at (search +step-marker+ line))
+         (at (or (search +command-marker+ line) step-at))
+         (marker (if step-at +step-marker+ +command-marker+)))
+    (when at
+      (handler-case
+          (let ((*read-eval* nil)
+                (*package* (find-package '#:cl-user)))
+            (let ((plist (read-from-string (decode-log-text line) t nil
+                                           :start (+ at (length marker)))))
+              (cond ((not (and (listp plist) (stringp (getf plist :name))))
+                     :unreadable)
+                    (step-at (list* :step t plist))
+                    (t plist))))
+        (error () :unreadable)))))
+
+(defun command-line (plist)
+  "PLIST as the command log writes it, timestamp and all, so a file of these
+is something `make replay' reads exactly as it reads a real log.  A plist with
+:STEP T is written as a step line.
+
+The printed plist is escaped with ENCODE-LOG-TEXT, the inverse of the decode
+PARSE-COMMAND-LINE runs on every line, so backslashes and newlines inside an
+argument read back unchanged and a step stays on one physical line (#323)."
+  (multiple-value-bind (second minute hour) (decode-universal-time
+                                             (get-universal-time))
+    (format nil "~2,'0d:~2,'0d:~2,'0d ~a~a" hour minute second
+            (if (getf plist :step) +step-marker+ +command-marker+)
+            (encode-log-text
+             (let ((*print-pretty* nil) (*print-length* nil) (*print-level* nil)
+                   (*print-readably* nil) (*package* (find-package '#:cl-user)))
+               (prin1-to-string (if (getf plist :step)
+                                    (loop for (key value) on plist by #'cddr
+                                          unless (eq key :step)
+                                            append (list key value))
+                                    plist)))))))
+
 (defun log-line (text)
   "Write one already-formatted TEXT to wherever the log goes.  Never signals."
   (ignore-errors

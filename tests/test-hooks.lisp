@@ -405,6 +405,21 @@ newline must not split the command record across two physical lines."
         (is (equal (list argument) (getf plist :args))
             "and the argument reads back with its real newline")))))
 
+(test a-command-line-entry-reads-back-as-it-was-written
+  "#323: tools/session.lisp's command-line writes the same line format that
+parse-command-line decodes, so an argument with a backslash or a newline must
+survive the round trip exactly, and stay on one physical line."
+  (let* ((backslash "a\\b")
+         (newline (format nil "a~%b"))
+         (plist (list :name "eval-expression"
+                      :args (list backslash "(format nil \"x\\\\y\")" newline)
+                      :source :sequences :depth 0))
+         (line (p::command-line plist)))
+    (is (not (find #\Newline line))
+        "a newline inside an argument stays on one physical line: ~s" line)
+    (is (equal plist (p::parse-command-line line))
+        "and every argument reads back as it was written: ~s" line)))
+
 (test an-unknown-command-logs-no-command-line
   (let ((text (let ((p:*log-file* nil)
                     (p:*log-to-stderr* t)
