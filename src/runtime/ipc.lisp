@@ -612,7 +612,8 @@ session is still never touched (#293)."
   (let ((path (ignore-errors (ipc-socket-path))))
     (when path
       (let ((socket nil)
-            (bound nil))
+            (bound nil)
+            (thread nil))
         (handler-case
             (progn
               (setf socket (make-instance 'sb-bsd-sockets:local-socket
@@ -626,20 +627,22 @@ session is still never touched (#293)."
               (setf *ipc-listener* socket
                     *ipc-path* path
                     *ipc-thread* nil)
-              (let ((thread (bt:make-thread (lambda () (ipc-accept-loop socket))
-                                            :name "latticewm-ipc")))
-                (setf *ipc-thread* thread)
-                (logmsg :info "control socket at ~a" path)
-                path))
+              (setf thread (bt:make-thread (lambda () (ipc-accept-loop socket))
+                                           :name "latticewm-ipc"))
+              (setf *ipc-thread* thread)
+              (logmsg :info "control socket at ~a" path)
+              path)
           (error (condition)
-            (unless (and *ipc-listener* (eq *ipc-listener* socket) *ipc-thread*)
+            ;; Clean up only what THIS call created: a bind that failed because
+            ;; another session's live listener already owns the path must leave
+            ;; that session's published state and socket node alone (#293).
+            (when (and bound (null thread))
               (setf *ipc-listener* nil *ipc-path* nil *ipc-thread* nil)
-              (when socket
-                (ignore-errors
-                 (sb-bsd-sockets:socket-shutdown socket :direction :io))
-                (ignore-errors (sb-bsd-sockets:socket-close socket)))
-              (when bound
-                (ignore-errors (delete-file path))))
+              (ignore-errors (delete-file path)))
+            (when (and (null thread) socket)
+              (ignore-errors
+               (sb-bsd-sockets:socket-shutdown socket :direction :io))
+              (ignore-errors (sb-bsd-sockets:socket-close socket)))
             (logmsg :warn "could not open the control socket at ~a: ~a"
                     path condition)
             nil))))))

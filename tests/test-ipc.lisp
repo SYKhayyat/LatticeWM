@@ -577,14 +577,18 @@ unpublishes the listener ends it."
                  "the accept loop kept going after the unexpected error")
              (multiple-value-bind (socket stream) (connect-to-ipc path)
                (unwind-protect
-                    (let ((answer
-                            (handler-case
-                                (sb-ext:with-timeout 5
-                                  (read-line stream nil nil))
-                              (sb-ext:timeout () :timed-out))))
-                      (is (stringp answer)
-                          "the client gets an answer rather than hanging: ~s" answer)
-                      (is (and (stringp answer) (search "(:ok 3)" answer))))
+                    (progn
+                      (write-line "(+ 1 2)" stream)
+                      (force-output stream)
+                      (let ((answer
+                              (handler-case
+                                  (sb-ext:with-timeout 5
+                                    (read-line stream nil nil))
+                                (sb-ext:timeout () :timed-out))))
+                        (is (stringp answer)
+                            "the client gets an answer rather than hanging: ~s"
+                            answer)
+                        (is (and (stringp answer) (search "(:ok 3)" answer)))))
                  (ignore-errors (close stream))
                  (ignore-errors (sb-bsd-sockets:socket-close socket))))))
       (setf (symbol-function 'sb-bsd-sockets:socket-accept) original)

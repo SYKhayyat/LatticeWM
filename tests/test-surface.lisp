@@ -1436,9 +1436,10 @@ status is captured by shadowing SB-EXT:EXIT with a THROW."
     (unwind-protect
          (progn
            (sb-posix:setenv "XDG_CONFIG_HOME" (namestring temporary) 1)
-           (setf (symbol-function 'sb-ext:exit)
-                 (lambda (&rest arguments)
-                   (throw 'test-cli-exit (or (getf arguments :code) 0))))
+           (sb-ext:without-package-locks
+             (setf (symbol-function 'sb-ext:exit)
+                   (lambda (&rest arguments)
+                     (throw 'test-cli-exit (or (getf arguments :code) 0)))))
            (flet ((run-with-closed-stdout (arguments)
                     (let ((stream (make-instance 'pipe-closing-output-stream))
                           (*error-output* (make-broadcast-stream))
@@ -1467,7 +1468,8 @@ status is captured by shadowing SB-EXT:EXIT with a THROW."
                     '("latticewm" "--no-config" "--eval" "(+ 1 2)"))
                  (is (eql 1 code) "--eval exits 1 when its answer cannot be written")
                  (is (plusp writes) "and it really did try to write")))))
-      (setf (symbol-function 'sb-ext:exit) original-exit)
+      (sb-ext:without-package-locks
+        (setf (symbol-function 'sb-ext:exit) original-exit))
       (if old-config
           (sb-posix:setenv "XDG_CONFIG_HOME" old-config 1)
           (sb-posix:unsetenv "XDG_CONFIG_HOME"))
