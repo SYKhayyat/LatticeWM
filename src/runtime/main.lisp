@@ -735,7 +735,10 @@ moment with arbitrary state, which is why it is three guarded calls and not the
 ordinary shutdown."
   (when (and *layout-saving-enabled* *session-restored*)
     (ignore-errors (save-state)))
-  (ignore-errors (run-hooks :shutdown))
+  ;; #337: a start that never reached the restore is not a session, and its
+  ;; :shutdown hooks have no :startup to pair with.
+  (when *session-restored*
+    (ignore-errors (run-hooks :shutdown)))
   nil)
 
 (defun apply-cursor-theme ()

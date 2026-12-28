@@ -652,3 +652,47 @@ relayout moved the follower to an empty workspace."
               "and both still show the shared plane, not an empty workspace")
           (is (= 1 (length (r::output-contents p:*policy*)))
               "one plane, one layout entry"))))))
+
+(test a-failed-start-runs-no-shutdown-hooks-and-writes-no-snapshot
+  "#337: a start that never reached the restore is not a session.  Its cleanup
+must not run :SHUTDOWN hooks (which never had a :STARTUP to pair with) and must
+not write the replay snapshot of its fresh empty world over the diagnostics
+file beside the shared default log.  The snapshot also obeys the same
+--no-save/--no-restore gate as save-state."
+  (with-state-file (scratch)
+    (let* ((directory (uiop:pathname-directory-pathname scratch))
+           (log (merge-pathnames "session.log" directory))
+           (snapshot (r::replay-snapshot-file log))
+           (calls 0)
+           (r::*shutdown-run* nil)
+           (r::*session-restored* nil)
+           (r::*layout-saving-enabled* t)
+           (r::*world* (fresh-world))
+           (p:*hooks* (make-hash-table :test #'eq))
+           (p:*log-file* log)
+           (p:*log-level* nil))
+      (p:add-hook :shutdown (lambda () (incf calls)))
+      (r::run-shutdown-once)
+      (is (zerop calls)
+          "a start that never became a session runs no :shutdown hooks")
+      (is (not (probe-file snapshot))
+          "and writes no replay snapshot over the previous session's")
+      (r::emergency-shutdown)
+      (is (zerop calls)
+          "the emergency path does not run them for a non-session either")
+      (is (not (probe-file snapshot)))
+      ;; A restored session still does both on the way out.
+      (let ((r::*shutdown-run* nil)
+            (r::*session-restored* t))
+        (r::run-shutdown-once)
+        (is (= 1 calls) "a real session still runs its :shutdown hooks")
+        (is (probe-file snapshot) "and still writes its replay snapshot"))
+      ;; --no-save / --no-restore: no snapshot either.
+      (let ((other-log (merge-pathnames "nosave.log" directory))
+            (r::*shutdown-run* nil)
+            (r::*session-restored* t)
+            (r::*layout-saving-enabled* nil)
+            (p:*log-file* (merge-pathnames "nosave.log" directory)))
+        (r::run-shutdown-once)
+        (is (not (probe-file (r::replay-snapshot-file other-log)))
+            "a session that may not save writes no replay snapshot either")))))

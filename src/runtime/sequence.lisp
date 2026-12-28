@@ -322,16 +322,24 @@ closes a connection, which is exactly what a shutdown hook is for.
 Found by a session recorder writing its ending block twice."
   (unless *shutdown-run*
     (setf *shutdown-run* t)
-    (run-hooks :shutdown)
-    ;; Not when the session was started with --no-save, or with --no-restore,
-    ;; which implies it (#202).  The hooks still run: refusing to write the
-    ;; saved layout is not refusing to shut down.  And not when the start
-    ;; never reached the restore (#287): the world is still the fresh empty
-    ;; one START built, and writing it would destroy the saved layout of the
-    ;; session this failed instance never became.
-    (when (and *layout-saving-enabled* *session-restored*)
-      (save-state))
-    (save-replay-snapshot)))
+    ;; A START THAT NEVER REACHED THE RESTORE IS NOT A SESSION (#337).  It
+    ;; never ran :STARTUP, so running :SHUTDOWN would announce the end of
+    ;; something that never began -- a second instance refused by river ran
+    ;; auto-respawn's save over the running session's state -- and the replay
+    ;; snapshot of its fresh empty world would replace the diagnostics file
+    ;; beside the shared default log (#287 for the diagnostics as well as the
+    ;; layout).
+    (when *session-restored*
+      (run-hooks :shutdown)
+      ;; Not when the session was started with --no-save, or with --no-restore,
+      ;; which implies it (#202).  The hooks still run: refusing to write the
+      ;; saved layout is not refusing to shut down.  And not when the start
+      ;; never reached the restore (#287): the world is still the fresh empty
+      ;; one START built, and writing it would destroy the saved layout of the
+      ;; session this failed instance never became.
+      (when *layout-saving-enabled*
+        (save-state)
+        (save-replay-snapshot)))))
 
 (defun run-manage-sequence ()
   "Everything that is only legal in a manage sequence.
