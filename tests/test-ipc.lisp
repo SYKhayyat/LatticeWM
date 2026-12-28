@@ -590,3 +590,60 @@ unpublishes the listener ends it."
       (setf (symbol-function 'sb-bsd-sockets:socket-accept) original)
       (ignore-errors (r::stop-ipc-server))
       (ignore-errors (delete-file path)))))
+
+(test a-failed-control-socket-start-leaves-nothing-behind
+  "#342: START-IPC-SERVER's contract is never signals, but a failure after BIND
+-- a listen error or a thread-creation error -- returned NIL with the freshly
+bound socket node still there, and on the thread path with *IPC-LISTENER* left
+published and no thread serving it.  A failed start must leave neither a socket
+node nor a live listener behind."
+  (let* ((directory (fresh-temporary-directory "lw-ipc-fail"))
+         (path (merge-pathnames "control.sock" directory))
+         (r::*ipc-socket* path))
+    (setf r::*ipc-connections* 0)
+    (unwind-protect
+         (progn
+           ;; The listen fails after the socket has been bound into place.
+           (let ((original (symbol-function 'sb-bsd-sockets:socket-listen)))
+             (unwind-protect
+                  (progn
+                    (setf (symbol-function 'sb-bsd-sockets:socket-listen)
+                          (lambda (socket backlog)
+                            (declare (ignore socket backlog))
+                            (error "simulated listen failure")))
+                    (let ((r::*ipc-listener* nil)
+                          (r::*ipc-path* nil)
+                          (r::*ipc-thread* nil)
+                          (p:*log-level* nil))
+                      (is (null (r::start-ipc-server))
+                          "a listen failure makes START-IPC-SERVER return NIL")
+                      (is (null r::*ipc-listener*))
+                      (is (null r::*ipc-path*))
+                      (is (not (probe-file path))
+                          "and leaves no bound socket node behind")))
+               (setf (symbol-function 'sb-bsd-sockets:socket-listen) original)))
+           ;; The thread cannot be created after listen succeeded.
+           (let ((original (symbol-function 'bt:make-thread)))
+             (unwind-protect
+                  (progn
+                    (setf (symbol-function 'bt:make-thread)
+                          (lambda (&rest arguments)
+                            (declare (ignore arguments))
+                            (error "simulated thread creation failure")))
+                    (let ((r::*ipc-listener* nil)
+                          (r::*ipc-path* nil)
+                          (r::*ipc-thread* nil)
+                          (p:*log-level* nil))
+                      (is (null (r::start-ipc-server))
+                          "a thread failure makes START-IPC-SERVER return NIL")
+                      (is (null r::*ipc-listener*)
+                          "and publishes no listener")
+                      (is (null r::*ipc-path*))
+                      (is (null r::*ipc-thread*))
+                      (is (not (probe-file path))
+                          "and unlinks the path it had bound")))
+               (setf (symbol-function 'bt:make-thread) original))))
+      (ignore-errors (r::stop-ipc-server))
+      (ignore-errors (delete-file path))
+      (ignore-errors (uiop:delete-directory-tree directory :validate t
+                                                  :if-does-not-exist :ignore)))))
