@@ -205,3 +205,26 @@ to the same value as its lowercase form."
              (is-true (boundp symbol)
                       "the retry actually evaluated the fixed extension")))
       (ignore-errors (uiop:delete-directory-tree dir :validate t)))))
+
+;;; --------------------------------------------------- --eval past bare flags
+
+(test eval-forms-are-collected-past-value-less-flags
+  "Issue #312: argument-values paired the arguments two at a time, so a
+  zero-argument flag before or between --eval occurrences misaligned every
+  later pair and forms were silently dropped."
+  (is (equal '("(workspace 3)")
+             (r::argument-values '("--no-config" "--eval" "(workspace 3)")
+                                 "--eval"))
+      "--no-config before --eval does not hide the form")
+  (is (equal '("(setf *gaps* 8)" "(relayout :force t)")
+             (r::argument-values
+              '("--eval" "(setf *gaps* 8)" "--no-save"
+                "--eval" "(relayout :force t)")
+              "--eval"))
+      "a bare --no-save between --eval occurrences does not drop the second")
+  (is (equal '("a" "b")
+             (r::argument-values '("--eval" "a" "--log-level" "debug"
+                                    "--eval" "b")
+                                 "--eval"))
+      "and an option with a value is skipped as the flag-and-value it is")
+  (is (null (r::argument-values '("--no-config") "--eval"))))
