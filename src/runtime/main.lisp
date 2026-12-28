@@ -545,6 +545,26 @@ moment ends up invisible at exactly this moment."
    (finish-output *error-output*))
   nil)
 
+(declaim (ftype (function () t) stop-all-animations reset-capture-jobs))
+
+(defun reset-session-runtime-state ()
+  "Clear the runtime state a previous session in this image left behind.
+
+*TIMERS* IS AN ORDINARY GLOBAL HASH TABLE AND A DUMPED IMAGE CARRIES IT (#341).
+A resumed session -- or a second START in one image -- used to begin with the
+previous session's timers, their deadlines and their callbacks: idle-lock's
+timer fired against the new world as soon as the saved deadline arrived.  The
+frame clock, capture jobs and any queued worker thunks are per-session state of
+the same kind.  Cleared before the configuration loads, so the new session has
+only the timers its configuration and its own lifetime register."
+  (clrhash *timers*)
+  (stop-all-animations)
+  (reset-capture-jobs)
+  (setf *wakeup-pending* nil)
+  (bt:with-lock-held (*wm-thread-lock*)
+    (setf *wm-thread-queue* '()))
+  nil)
+
 (defun start (&key (swank-port :default) (ipc :default) (config t) (restore t)
                   (save t))
   "Connect to river and run.  Returns T on a clean exit and NIL on a failure
@@ -599,6 +619,9 @@ failure during startup — obeys it too, wherever the failure happens."
         ;; session, and its cleanup must not save the fresh empty world over
         ;; the layout the previous session left.
         *session-restored* nil)
+  ;; #341: a new session begins with no timer, animation or capture job
+  ;; inherited from a previous session in this image.
+  (reset-session-runtime-state)
   (p:add-emergency-thunk 'emergency-shutdown)
   (register-data-registry)
   (setf *world* (c:make-world)
