@@ -85,6 +85,26 @@ nothing is recorded."
     (record-run "cj-test-mark")
     (is (= 0 (cj:journal-entry-count)) "installed matters")))
 
+(test disable-ends-recording-and-commands-refuse-while-disabled
+  "DISABLE ends the recording session, and START/STOP refuse while the module
+is off.  Re-enabling must not silently resume the abandoned journal (#326)."
+  (with-journal
+    (cj:enable)
+    (is-true (cj:start-journal))
+    (cj:disable)
+    (is-false cj:*recording*
+              "disable ends the recording session")
+    (is-false (cj:start-journal)
+              "start-journal refuses while disabled")
+    (is-false cj:*recording*)
+    (cj:enable)
+    (record-run "cj-test-mark")
+    (is (= 0 (cj:journal-entry-count))
+        "re-enabling does not resume the abandoned recording")
+    (cj:disable)
+    (is-false (cj:stop-journal)
+              "stop-journal refuses while disabled")))
+
 (test excluded-commands-pass-through
   "The journal's own verbs are looked straight through, and so is everything a
 LOOK rather than a move: a journal replays actions, not retractions of actions
