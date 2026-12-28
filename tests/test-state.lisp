@@ -696,3 +696,44 @@ file beside the shared default log.  The snapshot also obeys the same
         (r::run-shutdown-once)
         (is (not (probe-file (r::replay-snapshot-file other-log)))
             "a session that may not save writes no replay snapshot either")))))
+
+(test nil-save-interval-saves-only-at-shutdown
+  "#340: the option's docstring says NIL saves only at a clean shutdown, but
+SAVE-STATE-IF-NEEDED treated the missing interval as `always due' and wrote the
+layout on every idle pass.  NIL must disable the debounced save; :FORCE and a
+real interval keep their behaviour."
+  (with-state-file (scratch)
+    (let* ((home (uiop:pathname-directory-pathname scratch))
+           (old (uiop:getenv "XDG_STATE_HOME")))
+      (unwind-protect
+           (progn
+             (sb-posix:setenv "XDG_STATE_HOME" (namestring home) 1)
+             (let ((layout (r:state-file))
+                   (r::*layout-saving-enabled* t)
+                   (r::*save-interval-seconds* nil)
+                   (r::*world* (fresh-world))
+                   (r::*last-save* 0)
+                   (p:*log-file* nil))
+               (ensure-directories-exist layout)
+               (write-text layout "the layout before the change")
+               (setf (c:prop r::*world* :needs-save) t)
+               (r::save-state-if-needed)
+               (is (equal "the layout before the change" (read-text layout))
+                   "with no interval the debounced save writes nothing")
+               (is-true (c:prop r::*world* :needs-save)
+                        "and leaves the change marked as owing a save")
+               (r::save-state-if-needed :force t)
+               (is (not (equal "the layout before the change"
+                               (read-text layout)))
+                   "an explicit :FORCE still writes")
+               (let ((written (read-text layout))
+                     (r::*save-interval-seconds* 60)
+                     (r::*last-save* (get-internal-real-time)))
+                 (setf (c:prop r::*world* :needs-save) t)
+                 (r::save-state-if-needed)
+                 (is-true (c:prop r::*world* :needs-save)
+                          "a non-NIL interval still debounces inside the interval")
+                 (is (equal written (read-text layout))))))
+        (if old
+            (sb-posix:setenv "XDG_STATE_HOME" old 1)
+            (sb-posix:unsetenv "XDG_STATE_HOME"))))))

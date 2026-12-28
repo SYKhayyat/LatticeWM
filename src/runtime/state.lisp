@@ -1026,15 +1026,19 @@ leaving the world unmarked means nothing downstream believes a save is owed."
 (defun save-state-if-needed (&key force)
   "Write the state out if it has changed and enough time has passed.
 
-Does nothing when the session is not allowed to save its layout (#202)."
+Does nothing when the session is not allowed to save its layout (#202).
+
+A NIL *SAVE-INTERVAL-SECONDS* DISABLES THE DEBOUNCED AUTOMATIC SAVE (#340):
+there is no interval in which a save may happen, so only :FORCE or the saves on
+the way out write the file.  It used to read as (null interval) and save on
+every idle pass of the event loop."
   (when (and *layout-saving-enabled* *world* (c:prop *world* :needs-save))
     (let ((now (get-internal-real-time))
           (interval (and *save-interval-seconds*
                          (* *save-interval-seconds*
                             internal-time-units-per-second))))
       (when (or force
-                (null interval)
-                (>= (- now *last-save*) interval))
+                (and interval (>= (- now *last-save*) interval)))
         (setf (c:prop *world* :needs-save) nil
               *last-save* now)
         (save-state)))))
