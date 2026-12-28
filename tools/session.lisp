@@ -87,53 +87,29 @@ so the log line is what a check watches.")
 
 ;;; ------------------------------------------------------ the command log line
 
-(defparameter +command-marker+ "[debug] command "
+(defparameter +command-marker+ p::+command-marker+
   "What precedes the plist on a command log line; see P::LOG-COMMAND.")
 
-(defparameter +step-marker+ "[debug] step "
-  "What precedes the plist on a STEP line.
-
-A step is something a person did that is not a command, so the window manager's
-own log has no line for it: turning an extension on or off, or the pointer
-half of a drag.  tools/sequences.lisp does those things, so a sequence it writes
-has to say so, and replay has to be able to do them again.  The vocabulary is
-the fixed table *STEPS* below -- a name and arguments, never a form to EVAL --
-so a log file stays data.")
+(defparameter +step-marker+ p::+step-marker+
+  "What precedes the plist on a STEP line; see P::+STEP-MARKER+.")
 
 (defun parse-command-line (line)
   "The plist on LINE if it is a command or step line, :UNREADABLE if it is one
 that cannot be read back (an argument printed as #<...>), and NIL otherwise.
-A step line's plist has :STEP T in it."
-  (let* ((step-at (search +step-marker+ line))
-         (at (or (search +command-marker+ line) step-at))
-         (marker (if step-at +step-marker+ +command-marker+)))
-    (when at
-      (handler-case
-          (let ((*read-eval* nil)
-                (*package* (find-package '#:cl-user)))
-            (let ((plist (read-from-string (p::decode-log-text line) t nil
-                                           :start (+ at (length marker)))))
-              (cond ((not (and (listp plist) (stringp (getf plist :name))))
-                     :unreadable)
-                    (step-at (list* :step t plist))
-                    (t plist))))
-        (error () :unreadable)))))
+A step line's plist has :STEP T in it.
+
+The format is the window manager's own, so the reader lives beside its writer
+in src/policy/log.lisp and is tested with the suite (#323)."
+  (p::parse-command-line line))
 
 (defun command-line (plist)
   "PLIST as the command log writes it, timestamp and all, so a file of these
 is something `make replay' reads exactly as it reads a real log.  A plist with
-:STEP T is written as a step line."
-  (multiple-value-bind (second minute hour) (decode-universal-time
-                                             (get-universal-time))
-    (format nil "~2,'0d:~2,'0d:~2,'0d ~a~a" hour minute second
-            (if (getf plist :step) +step-marker+ +command-marker+)
-            (let ((*print-pretty* nil) (*print-length* nil) (*print-level* nil)
-                  (*print-readably* nil) (*package* (find-package '#:cl-user)))
-              (prin1-to-string (if (getf plist :step)
-                                   (loop for (key value) on plist by #'cddr
-                                         unless (eq key :step)
-                                           append (list key value))
-                                   plist))))))
+:STEP T is written as a step line.
+
+The writer lives beside PARSE-COMMAND-LINE in src/policy/log.lisp, so the
+escape it applies is the exact inverse of the decode replay runs (#323)."
+  (p::command-line plist))
 
 (defun window-total ()
   "Windows the session knows, in the tree or floating."
