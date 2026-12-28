@@ -2751,3 +2751,87 @@ workspace that was left."
     (is (= 0 (c:prop output :workspace))
         "restore-all leaves the screen on the restored window's workspace")
     (is (eq window (r:current-window)))))
+
+(test a-start-that-cannot-connect-leaves-no-session-starting
+  "#336: a failed connect returns from START before the cleanup that clears
+*SESSION-STARTING*, leaving every later caller queued for a thread that never
+ran.  The connect now happens inside the unwind-protect, so the flag is cleared
+however the start ends."
+  (let ((r:*world* (fresh-world))
+        (r:*server* nil)
+        (r::*session-starting* nil)
+        (r::*session-restored* t)
+        (r::*shutdown-run* nil)
+        (r::*layout-saving-enabled* nil)
+        (p:*emergency-thunks* '())
+        (p:*hooks* (make-hash-table :test #'eq))
+        (p:*log-file* nil)
+        (p:*log-level* nil)
+        (p:*log-stream* (make-broadcast-stream))
+        (sb-ext:*invoke-debugger-hook* sb-ext:*invoke-debugger-hook*)
+        (*debugger-hook* *debugger-hook*)
+        (*error-output* (make-broadcast-stream)))
+    (let ((original (symbol-function 'r::connect-to-compositor)))
+      (unwind-protect
+           (progn
+             (setf (symbol-function 'r::connect-to-compositor)
+                   (lambda ()
+                     (error 'r::cannot-start
+                            :summary "no compositor in this test")))
+             (is (null (r:start :config nil :restore nil :save nil))
+                 "a connect that cannot start makes START return NIL")
+             (is (null r::*session-starting*)
+                 "and leaves *SESSION-STARTING* cleared rather than stuck true")
+             (is-true (r:in-wm-thread-p)
+                      "so later callers run in place instead of queueing forever"))
+        (setf (symbol-function 'r::connect-to-compositor) original)))))
+
+(test start-clears-timers-animations-and-capture-state-left-by-a-previous-session
+  "#341: a dumped image carries *TIMERS* (and the frame clock and capture jobs),
+so a resumed session -- or a second START in one image -- inherited the old
+session's timers and fired them against the new world.  START clears the
+per-session runtime state before it loads the configuration."
+  (let ((r:*world* (fresh-world))
+        (r:*server* nil)
+        (r::*timers* (make-hash-table :test #'equal))
+        (r::*animations* (make-hash-table :test #'eq))
+        (r::*animation-origin* nil)
+        (r::*capture-current* nil)
+        (r::*capture-queue* '())
+        (r::*sync-capture-active* nil)
+        (r::*wm-thread-queue* '())
+        (r::*session-starting* nil)
+        (r::*session-restored* t)
+        (r::*shutdown-run* nil)
+        (r::*layout-saving-enabled* nil)
+        (p:*emergency-thunks* '())
+        (p:*hooks* (make-hash-table :test #'eq))
+        (p:*log-file* nil)
+        (p:*log-level* nil)
+        (p:*log-stream* (make-broadcast-stream))
+        (sb-ext:*invoke-debugger-hook* sb-ext:*invoke-debugger-hook*)
+        (*debugger-hook* *debugger-hook*)
+        (*error-output* (make-broadcast-stream)))
+    (r:add-timer :idle-lock 60 (lambda () nil))
+    (r:start-animation :probe)
+    (setf r::*capture-current* (r::%make-capture-job))
+    (is (plusp (hash-table-count r::*timers*))
+        "the old session left timers behind")
+    (is (plusp (hash-table-count r::*animations*)))
+    (let ((original (symbol-function 'r::connect-to-compositor)))
+      (unwind-protect
+           (progn
+             (setf (symbol-function 'r::connect-to-compositor)
+                   (lambda ()
+                     (error 'r::cannot-start
+                            :summary "no compositor in this test")))
+             (is (null (r:start :config nil :restore nil :save nil)))
+             (is (zerop (hash-table-count r::*timers*))
+                 "START clears the previous session's timers before loading configuration")
+             (is (zerop (hash-table-count r::*animations*))
+                 "and stops its animations")
+             (is (null r::*animation-origin*)
+                 "the frame clock is not left running")
+             (is (null r::*capture-current*)
+                 "and no capture job outlives the session that made it"))
+        (setf (symbol-function 'r::connect-to-compositor) original)))))

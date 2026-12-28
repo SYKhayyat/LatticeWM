@@ -293,6 +293,28 @@ read."
                                      count (char/= a b)))))
                    names)))))
 
+(defun call-with-broken-pipe (thunk)
+  "Call THUNK, which writes to standard output, and answer its value.
+
+CLOSING THE PIPE IS NOT AN ERROR (#335), and every branch that writes a
+paragraph and exits has to say so in one place.  SBCL turns EPIPE into a
+condition rather than letting SIGPIPE end the process, so a reader that exits
+early -- `latticewm --version | head -c 0' -- used to send the branch into the
+debugger hook with a backtrace on the terminal.  THUNK's value is kept when
+the pipe breaks only during the final flush, so the branch still exits with the
+status it computed; when the output could not be written at all the answer is
+NIL and the branch's own failure status follows."
+  (let ((value nil)
+        (returned nil))
+    (handler-case
+        (progn
+          (setf value (funcall thunk)
+                returned t)
+          (finish-output)
+          value)
+      (#+sbcl sb-int:broken-pipe #-sbcl stream-error ()
+        (if returned value nil)))))
+
 (defmacro printing (&body body)
   "Run BODY, which writes to standard output, and exit 0.
 
@@ -313,8 +335,7 @@ flags.  The output is flushed inside the handler's reach, so a broken pipe
 during the *final* flush at exit is caught here too rather than escaping into
 the debugger hook."
   `(progn
-     (handler-case (progn ,@body (finish-output))
-       (#+sbcl sb-int:broken-pipe #-sbcl stream-error () nil))
+     (call-with-broken-pipe (lambda () ,@body))
      (sb-ext:exit :code 0 :abort t)))
 
 (defun main ()
@@ -356,28 +377,35 @@ useful if a non-zero exit means what it says."
       (cond
         ((flag "--help") (printing (write-string +usage+)))
         ((flag "--version")
-         (format t "~&LatticeWM ~a (river_window_manager_v1 v~d-v~d, ~
-                    river_xkb_bindings_v1 v~d)~%"
-                 (or (ignore-errors
-                      (asdf:component-version (asdf:find-system "latticewm")))
-                     "0.1.0")
-                 +window-management-floor+ +window-management-version+
-                 +xkb-bindings-version+)
+         (call-with-broken-pipe
+          (lambda ()
+            (format t "~&LatticeWM ~a (river_window_manager_v1 v~d-v~d, ~
+                       river_xkb_bindings_v1 v~d)~%"
+                    (or (ignore-errors
+                         (asdf:component-version (asdf:find-system "latticewm")))
+                        "0.1.0")
+                    +window-management-floor+ +window-management-version+
+                    +xkb-bindings-version+)))
          (sb-ext:exit :code 0))
         ((flag "--eval")
          (let ((forms (argument-values arguments "--eval")))
            (unless forms
              (format *error-output* "~&latticewm: --eval needs a value~%")
              (sb-ext:exit :code 2))
-           (sb-ext:exit :code (if (ipc-evaluate forms) 0 1))))
+           (sb-ext:exit
+            :code (if (call-with-broken-pipe (lambda () (ipc-evaluate forms)))
+                      0 1))))
         ((flag "--check-config")
-         (sb-ext:exit :code (if (check-config) 0 1)))
+         (sb-ext:exit
+          :code (if (call-with-broken-pipe (lambda () (check-config))) 0 1)))
         ((flag "--write-config")
-         (install-default-keymap)
-         (let ((path (write-sample-config)))
-           (format t "~&~:[~a already exists; left alone~;wrote ~a~]~%"
-                   path (config-file))
-           (sb-ext:exit :code 0)))
+         (call-with-broken-pipe
+          (lambda ()
+            (install-default-keymap)
+            (let ((path (write-sample-config)))
+              (format t "~&~:[~a already exists; left alone~;wrote ~a~]~%"
+                      path (config-file)))))
+         (sb-ext:exit :code 0))
         ((flag "--list-options") (printing (print-options)))
         ((flag "--list-commands") (printing (print-commands)))
         ((flag "--list-keys")

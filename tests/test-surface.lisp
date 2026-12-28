@@ -1402,6 +1402,80 @@ that wrote to T directly could not have been wrapped."
   (is (macro-function (find-symbol "PRINTING" '#:latticewm/runtime))
       "RUNTIME::PRINTING is what every listing flag goes through"))
 
+(defclass pipe-closing-output-stream (sb-gray:fundamental-character-output-stream)
+  ((writes :initform 0 :accessor pipe-closing-writes))
+  (:documentation
+   "An output stream that behaves like a pipe whose reader has gone away.
+
+Every write signals the condition SBCL turns EPIPE into, which is what the
+listing flags had to learn to catch and what the other stdout branches did not." ))
+
+(defmethod sb-gray:stream-write-char ((stream pipe-closing-output-stream) char)
+  (declare (ignore char))
+  (incf (pipe-closing-writes stream))
+  (error 'sb-int:broken-pipe :stream stream))
+
+(defmethod sb-gray:stream-write-string ((stream pipe-closing-output-stream)
+                                        string &optional (start 0) end)
+  (declare (ignore string start end))
+  (incf (pipe-closing-writes stream))
+  (error 'sb-int:broken-pipe :stream stream))
+
+(test every-stdout-branch-survives-a-closed-pipe
+  "#335: a closed stdout ends these branches cleanly instead of in a backtrace.
+
+PRINTING guarded the listing flags only.  --version, --write-config,
+--check-config and --eval each wrote to standard output outside any handler,
+so `latticewm --version | head -c 0' escaped to the debugger hook with SBCL's
+broken-pipe condition.  Each branch is driven through MAIN here with standard
+output bound to a stream that signals EPIPE on its first write; the exit
+status is captured by shadowing SB-EXT:EXIT with a THROW."
+  (let ((original-exit (symbol-function 'sb-ext:exit))
+        (temporary (fresh-temporary-directory "lw-cli-pipe"))
+        (old-config (uiop:getenv "XDG_CONFIG_HOME")))
+    (unwind-protect
+         (progn
+           (sb-posix:setenv "XDG_CONFIG_HOME" (namestring temporary) 1)
+           (sb-ext:without-package-locks
+             (setf (symbol-function 'sb-ext:exit)
+                   (lambda (&rest arguments)
+                     (throw 'test-cli-exit (or (getf arguments :code) 0)))))
+           (flet ((run-with-closed-stdout (arguments)
+                    (let ((stream (make-instance 'pipe-closing-output-stream))
+                          (*error-output* (make-broadcast-stream))
+                          (sb-ext:*posix-argv* arguments))
+                      (let ((*standard-output* stream))
+                        (values (catch 'test-cli-exit (r:main))
+                                (pipe-closing-writes stream))))))
+             (multiple-value-bind (code writes)
+                 (run-with-closed-stdout '("latticewm" "--version"))
+               (is (eql 0 code) "--version exits 0 when its reader went away")
+               (is (plusp writes) "and it really did try to write"))
+             (multiple-value-bind (code writes)
+                 (run-with-closed-stdout '("latticewm" "--write-config"))
+               (is (eql 0 code)
+                   "--write-config exits 0 when its confirmation cannot be written")
+               (is (plusp writes) "and it really did try to write"))
+             (multiple-value-bind (code writes)
+                 (run-with-closed-stdout '("latticewm" "--check-config"))
+               (is (eql 1 code)
+                   "--check-config reports a non-zero status when its report is lost")
+               (is (plusp writes) "and it really did try to write"))
+             (let ((r::*ipc-socket*
+                     (merge-pathnames "no-such-latticewm.sock" temporary)))
+               (multiple-value-bind (code writes)
+                   (run-with-closed-stdout
+                    '("latticewm" "--no-config" "--eval" "(+ 1 2)"))
+                 (is (eql 1 code) "--eval exits 1 when its answer cannot be written")
+                 (is (plusp writes) "and it really did try to write")))))
+      (sb-ext:without-package-locks
+        (setf (symbol-function 'sb-ext:exit) original-exit))
+      (if old-config
+          (sb-posix:setenv "XDG_CONFIG_HOME" old-config 1)
+          (sb-posix:unsetenv "XDG_CONFIG_HOME"))
+      (ignore-errors (uiop:delete-directory-tree temporary :validate t
+                                                  :if-does-not-exist :ignore)))))
+
 ;;; ------------------------------------------------- what the echo area says
 
 (test the-posted-message-is-the-message-that-is-current

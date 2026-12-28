@@ -258,6 +258,26 @@ Later requests wait in *CAPTURE-QUEUE* and start as the previous one finishes.")
 Used only by CAPTURE-REPORT and tests; drawing uses CAPTURE-WINDOW-ASYNC, so a
 render frame never sleeps in PUMP-UNTIL or re-enters dispatch mid-draw.")
 
+(declaim (ftype (function (t) t) remove-timer))
+
+(defun reset-capture-jobs ()
+  "Drop the capture jobs and their timeouts a previous session left (#341).
+
+Called by START before a new session begins.  A job from an earlier session in
+the same image holds compositor objects from a connection that no longer
+exists, and its timeout timer would fire against the new server."
+  (dolist (job (cons *capture-current* *capture-queue*))
+    (when job
+      (let ((timer (capture-job-timer job)))
+        (when timer
+          (remove-timer timer)
+          (setf (capture-job-timer job) nil)))
+      (setf (capture-job-state job) :finished)))
+  (setf *capture-current* nil
+        *capture-queue* '()
+        *sync-capture-active* nil)
+  nil)
+
 (declaim (ftype (function () t) pump-capture-queue))
 (declaim (ftype (function (t) t) start-capture-job))
 

@@ -492,12 +492,28 @@ socket and the slot it never took."
   (ignore-errors (sb-bsd-sockets:socket-close connection)))
 
 (defun ipc-accept-loop (socket)
-  "Accept connections until the socket is closed, at most the cap at a time."
+  "Accept connections until the socket is closed, at most the cap at a time.
+
+AN ACCEPT ERROR ENDS THE LOOP ONLY WHEN THE LISTENER IS BEING SHUT DOWN (#338).
+Every error used to `(return)` silently, leaving the listening socket open and
+unserved: clients connected into the kernel backlog and `latticewm --eval' hung
+in READ-LINE for ever.  STOP-IPC-SERVER unpublishes the socket before shutting
+it down, so the EINVAL that shutdown causes is the one expected error.  Any
+other error while this is still the live listener is logged, backed off briefly,
+and the loop keeps accepting."
   (loop
-    (let ((connection (handler-case (sb-bsd-sockets:socket-accept socket)
-                        (error () (return)))))
-      (unless connection (return))
-      (cond
+    (let ((connection
+            (handler-case (sb-bsd-sockets:socket-accept socket)
+              (error (condition)
+                (if (eq socket *ipc-listener*)
+                    (progn
+                      (logmsg :warn "control socket: accept on the live ~
+                                     listener failed: ~a" condition)
+                      (sleep 0.05)
+                      nil)
+                    (return nil))))))
+      (when connection
+        (cond
         ((not (ipc-claim-connection))
          (logmsg :warn "control socket: ~d connections already open, refusing one"
                  +ipc-max-connections+)
@@ -526,7 +542,7 @@ socket and the slot it never took."
              (ipc-release-connection)
              (ignore-errors (sb-bsd-sockets:socket-close connection))
              (logmsg :warn "control socket: could not start a connection thread: ~a"
-                     condition))))))))
+                     condition)))))))))
 
 (defun ipc-socket-in-use-p (path)
   "Is a live listener accepting connections on the socket at PATH?
@@ -584,24 +600,52 @@ removed before binding."
 
 A stale socket from a window manager that did not shut down cleanly is unlinked
 first, which is safe because the path is named after the Wayland display and
-there can only be one of us on it."
+there can only be one of us on it.
+
+A FAILURE AFTER BIND LEAVES NOTHING BEHIND (#342).  A listen error used to
+leave the bound socket fd and its node behind, and a thread-creation error left
+*IPC-LISTENER* published with no accept thread -- a live listener that clients
+connected into and hung on, and that made a retry refuse the path as already in
+use.  The socket is closed and the freshly bound path unlinked unless the
+accept thread was actually published; a path with a live listener from another
+session is still never touched (#293)."
   (let ((path (ignore-errors (ipc-socket-path))))
     (when path
-      (handler-case
-          (let ((socket (make-instance 'sb-bsd-sockets:local-socket
-                                       :type :stream)))
-            (bind-ipc-socket socket path)
-            (sb-bsd-sockets:socket-listen socket 8)
-            (setf *ipc-listener* socket
-                  *ipc-path* path
-                  *ipc-thread* (bt:make-thread (lambda () (ipc-accept-loop socket))
-                                               :name "latticewm-ipc"))
-            (logmsg :info "control socket at ~a" path)
-            path)
-        (error (condition)
-          (logmsg :warn "could not open the control socket at ~a: ~a"
-                  path condition)
-          nil)))))
+      (let ((socket nil)
+            (bound nil)
+            (thread nil))
+        (handler-case
+            (progn
+              (setf socket (make-instance 'sb-bsd-sockets:local-socket
+                                          :type :stream))
+              (bind-ipc-socket socket path)
+              (setf bound t)
+              (sb-bsd-sockets:socket-listen socket 8)
+              ;; Published before the thread exists so IPC-ACCEPT-LOOP can
+              ;; recognise the socket as the live listener; the error handler
+              ;; withdraws the publication when the thread cannot be created.
+              (setf *ipc-listener* socket
+                    *ipc-path* path
+                    *ipc-thread* nil)
+              (setf thread (bt:make-thread (lambda () (ipc-accept-loop socket))
+                                           :name "latticewm-ipc"))
+              (setf *ipc-thread* thread)
+              (logmsg :info "control socket at ~a" path)
+              path)
+          (error (condition)
+            ;; Clean up only what THIS call created: a bind that failed because
+            ;; another session's live listener already owns the path must leave
+            ;; that session's published state and socket node alone (#293).
+            (when (and bound (null thread))
+              (setf *ipc-listener* nil *ipc-path* nil *ipc-thread* nil)
+              (ignore-errors (delete-file path)))
+            (when (and (null thread) socket)
+              (ignore-errors
+               (sb-bsd-sockets:socket-shutdown socket :direction :io))
+              (ignore-errors (sb-bsd-sockets:socket-close socket)))
+            (logmsg :warn "could not open the control socket at ~a: ~a"
+                    path condition)
+            nil))))))
 
 (defun stop-ipc-server ()
   "Close the control socket and unlink it."
@@ -740,6 +784,10 @@ run, not about the first casualty."
                                     "(:error \"no answer\")")))))))
             (ignore-errors (close connection))
             (ignore-errors (sb-bsd-sockets:socket-close socket)))))
+    ;; A reader that went away is not a connection failure (#335): saying so
+    ;; would write another message to the closed stream.  Return NIL and let
+    ;; the caller's own broken-pipe guard decide the exit status.
+    (#+sbcl sb-int:broken-pipe () nil)
     (error (condition)
       (format stream "~&could not reach LatticeWM at ~a:~%  ~a~%~%~
                       Is it running?  The socket is named after WAYLAND_DISPLAY,~%~

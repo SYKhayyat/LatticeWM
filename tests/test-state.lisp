@@ -652,3 +652,88 @@ relayout moved the follower to an empty workspace."
               "and both still show the shared plane, not an empty workspace")
           (is (= 1 (length (r::output-contents p:*policy*)))
               "one plane, one layout entry"))))))
+
+(test a-failed-start-runs-no-shutdown-hooks-and-writes-no-snapshot
+  "#337: a start that never reached the restore is not a session.  Its cleanup
+must not run :SHUTDOWN hooks (which never had a :STARTUP to pair with) and must
+not write the replay snapshot of its fresh empty world over the diagnostics
+file beside the shared default log.  The snapshot also obeys the same
+--no-save/--no-restore gate as save-state."
+  (with-state-file (scratch)
+    (let* ((directory (uiop:pathname-directory-pathname scratch))
+           (log (merge-pathnames "session.log" directory))
+           (snapshot (r::replay-snapshot-file log))
+           (calls 0)
+           (r::*shutdown-run* nil)
+           (r::*session-restored* nil)
+           (r::*layout-saving-enabled* t)
+           (r::*world* (fresh-world))
+           (p:*hooks* (make-hash-table :test #'eq))
+           (p:*log-file* log)
+           (p:*log-level* nil))
+      (p:add-hook :shutdown (lambda () (incf calls)))
+      (r::run-shutdown-once)
+      (is (zerop calls)
+          "a start that never became a session runs no :shutdown hooks")
+      (is (not (probe-file snapshot))
+          "and writes no replay snapshot over the previous session's")
+      (r::emergency-shutdown)
+      (is (zerop calls)
+          "the emergency path does not run them for a non-session either")
+      (is (not (probe-file snapshot)))
+      ;; A restored session still does both on the way out.
+      (let ((r::*shutdown-run* nil)
+            (r::*session-restored* t))
+        (r::run-shutdown-once)
+        (is (= 1 calls) "a real session still runs its :shutdown hooks")
+        (is (probe-file snapshot) "and still writes its replay snapshot"))
+      ;; --no-save / --no-restore: no snapshot either.
+      (let ((other-log (merge-pathnames "nosave.log" directory))
+            (r::*shutdown-run* nil)
+            (r::*session-restored* t)
+            (r::*layout-saving-enabled* nil)
+            (p:*log-file* (merge-pathnames "nosave.log" directory)))
+        (r::run-shutdown-once)
+        (is (not (probe-file (r::replay-snapshot-file other-log)))
+            "a session that may not save writes no replay snapshot either")))))
+
+(test nil-save-interval-saves-only-at-shutdown
+  "#340: the option's docstring says NIL saves only at a clean shutdown, but
+SAVE-STATE-IF-NEEDED treated the missing interval as `always due' and wrote the
+layout on every idle pass.  NIL must disable the debounced save; :FORCE and a
+real interval keep their behaviour."
+  (with-state-file (scratch)
+    (let* ((home (uiop:pathname-directory-pathname scratch))
+           (old (uiop:getenv "XDG_STATE_HOME")))
+      (unwind-protect
+           (progn
+             (sb-posix:setenv "XDG_STATE_HOME" (namestring home) 1)
+             (let ((layout (r:state-file))
+                   (r::*layout-saving-enabled* t)
+                   (r::*save-interval-seconds* nil)
+                   (r::*world* (fresh-world))
+                   (r::*last-save* 0)
+                   (p:*log-file* nil))
+               (ensure-directories-exist layout)
+               (write-text layout "the layout before the change")
+               (setf (c:prop r::*world* :needs-save) t)
+               (r::save-state-if-needed)
+               (is (equal "the layout before the change" (read-text layout))
+                   "with no interval the debounced save writes nothing")
+               (is-true (c:prop r::*world* :needs-save)
+                        "and leaves the change marked as owing a save")
+               (r::save-state-if-needed :force t)
+               (is (not (equal "the layout before the change"
+                               (read-text layout)))
+                   "an explicit :FORCE still writes")
+               (let ((written (read-text layout))
+                     (r::*save-interval-seconds* 60)
+                     (r::*last-save* (get-internal-real-time)))
+                 (setf (c:prop r::*world* :needs-save) t)
+                 (r::save-state-if-needed)
+                 (is-true (c:prop r::*world* :needs-save)
+                          "a non-NIL interval still debounces inside the interval")
+                 (is (equal written (read-text layout))))))
+        (if old
+            (sb-posix:setenv "XDG_STATE_HOME" old 1)
+            (sb-posix:unsetenv "XDG_STATE_HOME"))))))

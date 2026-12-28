@@ -544,3 +544,110 @@ must be left alone; a stale socket may still be removed."
                (ignore-errors (sb-bsd-sockets:socket-close socket)))))
       (ignore-errors (r::stop-ipc-server))
       (ignore-errors (delete-file path)))))
+
+(test an-accept-error-on-the-live-listener-does-not-kill-the-control-socket
+  "#338: any accept error used to return out of IPC-ACCEPT-LOOP silently, leaving
+*IPC-LISTENER* published and the listening socket open while nobody accepted on
+it.  A client connected into the backlog and hung for ever in READ-LINE.  An
+unexpected error is logged and the loop keeps accepting; only the shutdown that
+unpublishes the listener ends it."
+  (let* ((path (merge-pathnames (format nil "latticewm-test-~d-accept.sock"
+                                        (sb-posix:getpid))
+                                (uiop:temporary-directory)))
+         (r::*ipc-socket* path)
+         (original (symbol-function 'sb-bsd-sockets:socket-accept))
+         (calls 0))
+    (setf r::*ipc-connections* 0)
+    (unwind-protect
+         (progn
+           ;; The first accept signals an unexpected error (the shape of EMFILE
+           ;; at the descriptor limit); every later accept is the real one.
+           (setf (symbol-function 'sb-bsd-sockets:socket-accept)
+                 (lambda (socket)
+                   (if (= 1 (incf calls))
+                       (error "simulated accept failure")
+                       (funcall original socket))))
+           (is (r::start-ipc-server) "the control socket opens at ~a" path)
+           (is (wait-until (lambda () (>= calls 1)) :timeout 5)
+               "the first accept failed while the listener is live")
+           (let ((thread r::*ipc-thread*))
+             (is (wait-until (lambda () (and (bt:thread-alive-p thread)
+                                             (>= calls 2)))
+                             :timeout 5)
+                 "the accept loop kept going after the unexpected error")
+             (multiple-value-bind (socket stream) (connect-to-ipc path)
+               (unwind-protect
+                    (progn
+                      (write-line "(+ 1 2)" stream)
+                      (force-output stream)
+                      (let ((answer
+                              (handler-case
+                                  (sb-ext:with-timeout 5
+                                    (read-line stream nil nil))
+                                (sb-ext:timeout () :timed-out))))
+                        (is (stringp answer)
+                            "the client gets an answer rather than hanging: ~s"
+                            answer)
+                        (is (and (stringp answer) (search "(:ok 3)" answer)))))
+                 (ignore-errors (close stream))
+                 (ignore-errors (sb-bsd-sockets:socket-close socket))))))
+      (setf (symbol-function 'sb-bsd-sockets:socket-accept) original)
+      (ignore-errors (r::stop-ipc-server))
+      (ignore-errors (delete-file path)))))
+
+(test a-failed-control-socket-start-leaves-nothing-behind
+  "#342: START-IPC-SERVER's contract is never signals, but a failure after BIND
+-- a listen error or a thread-creation error -- returned NIL with the freshly
+bound socket node still there, and on the thread path with *IPC-LISTENER* left
+published and no thread serving it.  A failed start must leave neither a socket
+node nor a live listener behind."
+  (let* ((directory (fresh-temporary-directory "lw-ipc-fail"))
+         (path (merge-pathnames "control.sock" directory))
+         (r::*ipc-socket* path))
+    (setf r::*ipc-connections* 0)
+    (unwind-protect
+         (progn
+           ;; The listen fails after the socket has been bound into place.
+           (let ((original (symbol-function 'sb-bsd-sockets:socket-listen)))
+             (unwind-protect
+                  (progn
+                    (setf (symbol-function 'sb-bsd-sockets:socket-listen)
+                          (lambda (socket backlog)
+                            (declare (ignore socket backlog))
+                            (error "simulated listen failure")))
+                    (let ((r::*ipc-listener* nil)
+                          (r::*ipc-path* nil)
+                          (r::*ipc-thread* nil)
+                          (p:*log-level* nil))
+                      (is (null (r::start-ipc-server))
+                          "a listen failure makes START-IPC-SERVER return NIL")
+                      (is (null r::*ipc-listener*))
+                      (is (null r::*ipc-path*))
+                      (is (not (probe-file path))
+                          "and leaves no bound socket node behind")))
+               (setf (symbol-function 'sb-bsd-sockets:socket-listen) original)))
+           ;; The thread cannot be created after listen succeeded.
+           (let ((original (symbol-function 'bt:make-thread)))
+             (unwind-protect
+                  (progn
+                    (setf (symbol-function 'bt:make-thread)
+                          (lambda (&rest arguments)
+                            (declare (ignore arguments))
+                            (error "simulated thread creation failure")))
+                    (let ((r::*ipc-listener* nil)
+                          (r::*ipc-path* nil)
+                          (r::*ipc-thread* nil)
+                          (p:*log-level* nil))
+                      (is (null (r::start-ipc-server))
+                          "a thread failure makes START-IPC-SERVER return NIL")
+                      (is (null r::*ipc-listener*)
+                          "and publishes no listener")
+                      (is (null r::*ipc-path*))
+                      (is (null r::*ipc-thread*))
+                      (is (not (probe-file path))
+                          "and unlinks the path it had bound")))
+               (setf (symbol-function 'bt:make-thread) original))))
+      (ignore-errors (r::stop-ipc-server))
+      (ignore-errors (delete-file path))
+      (ignore-errors (uiop:delete-directory-tree directory :validate t
+                                                  :if-does-not-exist :ignore)))))

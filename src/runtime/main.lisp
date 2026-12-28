@@ -250,8 +250,14 @@ discovering it owes sixty ticks and running them all."
                     (+ (get-internal-real-time)
                        (* (timer-interval timer)
                           internal-time-units-per-second)))
-              (push name expired)))))
-    (dolist (name expired) (remhash name *timers*))
+              (push (cons name timer) expired)))))
+    ;; Only if the table still holds THAT timer (#339): a one-shot callback
+    ;; may re-register the same name, and the replacement it installed must
+    ;; survive the removal of the old timer it replaced.
+    (dolist (entry expired)
+      (destructuring-bind (name . timer) entry
+        (when (eq timer (gethash name *timers*))
+          (remhash name *timers*))))
     ran))
 
 (defvar *wakeup-pending* nil
@@ -539,6 +545,26 @@ moment ends up invisible at exactly this moment."
    (finish-output *error-output*))
   nil)
 
+(declaim (ftype (function () t) stop-all-animations reset-capture-jobs))
+
+(defun reset-session-runtime-state ()
+  "Clear the runtime state a previous session in this image left behind.
+
+*TIMERS* IS AN ORDINARY GLOBAL HASH TABLE AND A DUMPED IMAGE CARRIES IT (#341).
+A resumed session -- or a second START in one image -- used to begin with the
+previous session's timers, their deadlines and their callbacks: idle-lock's
+timer fired against the new world as soon as the saved deadline arrived.  The
+frame clock, capture jobs and any queued worker thunks are per-session state of
+the same kind.  Cleared before the configuration loads, so the new session has
+only the timers its configuration and its own lifetime register."
+  (clrhash *timers*)
+  (stop-all-animations)
+  (reset-capture-jobs)
+  (setf *wakeup-pending* nil)
+  (bt:with-lock-held (*wm-thread-lock*)
+    (setf *wm-thread-queue* '()))
+  nil)
+
 (defun start (&key (swank-port :default) (ipc :default) (config t) (restore t)
                   (save t))
   "Connect to river and run.  Returns T on a clean exit and NIL on a failure
@@ -593,6 +619,9 @@ failure during startup — obeys it too, wherever the failure happens."
         ;; session, and its cleanup must not save the fresh empty world over
         ;; the layout the previous session left.
         *session-restored* nil)
+  ;; #341: a new session begins with no timer, animation or capture job
+  ;; inherited from a previous session in this image.
+  (reset-session-runtime-state)
   (p:add-emergency-thunk 'emergency-shutdown)
   (register-data-registry)
   (setf *world* (c:make-world)
@@ -631,14 +660,21 @@ failure during startup — obeys it too, wherever the failure happens."
   ;; command-line flag still wins, because it arrives as a real value.
   (start-swank (if (eq swank-port :default) *swank-port* swank-port))
   (unless (eq ipc :default) (setf *ipc-socket* ipc))
-  (let ((display (handler-case (connect-to-compositor)
-                   (cannot-start (condition)
-                     (report-cannot-start condition)
-                     (return-from start nil)))))
-    (setf *server* (make-instance 'server :display display)
-          (server-running *server*) t)
+  (let ((display nil))
+    ;; THE CONNECT IS INSIDE THE UNWIND-PROTECT (#336).  It used to sit in the
+    ;; LET's initializer, so a compositor that could not be reached returned
+    ;; from START before the cleanup that clears *SESSION-STARTING* -- and a
+    ;; later caller then queued for a window manager thread that would never
+    ;; run, waiting out the IPC timeout for a session that was not there.
     (unwind-protect
-         (handler-case
+         (progn
+           (handler-case (setf display (connect-to-compositor))
+             (cannot-start (condition)
+               (report-cannot-start condition)
+               (return-from start nil)))
+           (setf *server* (make-instance 'server :display display)
+                 (server-running *server*) t)
+           (handler-case
              (progn
                (bind-globals *server*)
                (attach-manager-hooks *server*)
@@ -701,7 +737,7 @@ failure during startup — obeys it too, wherever the failure happens."
                               :advice "Run with --log-level debug for the whole
 sequence, and see the backtrace in the log."))
              (p:log-backtrace 40)
-             nil))
+             nil)))
       ;; OUR OWN CODE, GUARDED DELIBERATELY, AND THE REASON IS AT THE SITE
       ;; because GUARDED's docstring is otherwise a rule this breaks.  These
       ;; are UNWIND-PROTECT cleanup forms: a failure in the first must not
@@ -710,7 +746,8 @@ sequence, and see the backtrace in the log."))
       ;; socket.  Everything here has already been asked to save.
       (guarded "shutdown" (run-shutdown-once))
       (guarded "ipc shutdown" (stop-ipc-server))
-      (ignore-errors (wl:wl-display-disconnect display))
+      (when display
+        (ignore-errors (wl:wl-display-disconnect display)))
       (setf *server* nil
             ;; A START that failed before the loop leaves this set, and every
             ;; later caller would then queue for a thread that never ran.
@@ -727,7 +764,10 @@ moment with arbitrary state, which is why it is three guarded calls and not the
 ordinary shutdown."
   (when (and *layout-saving-enabled* *session-restored*)
     (ignore-errors (save-state)))
-  (ignore-errors (run-hooks :shutdown))
+  ;; #337: a start that never reached the restore is not a session, and its
+  ;; :shutdown hooks have no :startup to pair with.
+  (when *session-restored*
+    (ignore-errors (run-hooks :shutdown)))
   nil)
 
 (defun apply-cursor-theme ()
