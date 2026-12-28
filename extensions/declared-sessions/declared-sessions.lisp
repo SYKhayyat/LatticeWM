@@ -221,6 +221,16 @@ container protocol does, because they are the same mechanism."
          (leaf (and root (c:leaf-holding root window))))
     (and leaf (c:node-path-to root leaf))))
 
+(defun synthetic-unplaced-window-p (window)
+  "True for a window no compositor announced: no proxy and no disposition.
+
+A hook-only unit test builds one and fires :WINDOW-OPENED by hand.  A real
+window that floated or was minimized has a proxy or one of those dispositions,
+and has not filled any pane's promise (#333)."
+  (and (null (c:window-proxy window))
+       (not (c:window-floating-p window))
+       (not (c:window-minimized-p window))))
+
 (defun fill-arrived-window (window)
   "Retire the arrival a window has just filled.
 
@@ -230,7 +240,8 @@ left is to stop promising the pane to the next window of the same kind.
 
 A window another module's :WINDOW-RULE placed somewhere else has not filled
 THIS promise: retiring it here would orphan the pane still waiting for its
-own arrival (#327)."
+own arrival (#327).  Nor has a window that is floating or minimized: it is
+out of the tree and filled no pane (#333)."
   (let* ((app-id (c:window-app-id window))
          (entry (assoc app-id *pending-arrivals* :test #'equal))
          (path (and entry (cdr entry)))
@@ -238,10 +249,12 @@ own arrival (#327)."
     ;; Remove ONE matching arrival per arriving window: two terminals were
     ;; declared, two arrivals exist, each window consumes its own.
     (when (and entry
-               ;; A synthetic window that was never placed (a unit test of
-               ;; this hook) has no path to compare; keep the old app-id rule.
-               ;; A placed window consumes this promise only if it landed at it.
-               (or (null actual) (equal actual path)))
+               (or (equal actual path)
+                   ;; A synthetic window that was never placed (a unit test of
+                   ;; this hook) has no path to compare; keep the old app-id
+                   ;; rule for it only.  A placed window consumes this promise
+                   ;; only if it landed at it.
+                   (and (null actual) (synthetic-unplaced-window-p window))))
       (setf *pending-arrivals* (remove entry *pending-arrivals*)))))
 
 (defun rule-hook-bridge (window)

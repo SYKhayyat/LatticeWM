@@ -421,6 +421,43 @@ through C:RESOLVE-PATH."
       (is-true (c:resolve-path (c:world-root r:*world*) path)
                "and that path resolves to the promised pane"))))
 
+;;; ------------------------------------------------ what fills a promise
+
+(test a-floated-or-minimized-window-does-not-retire-a-promise
+  "A dialog or a minimized window that arrives with the promised app-id has
+not filled the pane promised to the tiled window still to come (#333)."
+  (with-session
+    (write-recorded-session '(:leaf :window "foot" :label nil))
+    (setf ar::*spawn-function* (lambda (argv) (declare (ignore argv))))
+    (ar:respawn-session)
+    (let ((path (cdr (assoc "foot" ar::*pending-arrivals* :test #'equal))))
+      (is-true path "the recorded foot was promised a pane")
+      (let ((dialog (make-instance 'c:window :app-id "foot")))
+        (setf (c:window-parent-window dialog)
+              (make-instance 'c:window :app-id "foot"))
+        (p:on-window-open p:*policy* r:*world* dialog)
+        (is-true (c:window-floating-p dialog) "the dialog floated")
+        (p:run-hooks :window-opened dialog)
+        (is (equal path (cdr (assoc "foot" ar::*pending-arrivals*
+                                     :test #'equal)))
+            "the float leaves the promise for the tiled window"))
+      (let ((p:*window-rules* '(((:app-id "foot") :minimize t)))
+            (stashed (make-instance 'c:window :app-id "foot")))
+        (p:on-window-open p:*policy* r:*world* stashed)
+        (is-true (c:window-minimized-p stashed) "the rule minimized it")
+        (p:run-hooks :window-opened stashed)
+        (is (equal path (cdr (assoc "foot" ar::*pending-arrivals*
+                                     :test #'equal)))
+            "the minimized window leaves the promise for the tiled window"))
+      ;; The tiled window arrives and lands in the pane reserved for it.
+      (let ((window (make-instance 'c:window :app-id "foot")))
+        (is-true (p:on-window-open p:*policy* r:*world* window))
+        (is (equal path (ar::leaf-path-of-window window))
+            "the tiled window landed at the promised path")
+        (p:run-hooks :window-opened window)
+        (is (null (assoc "foot" ar::*pending-arrivals* :test #'equal))
+            "and filled its own promise")))))
+
 ;;; ------------------------------------------------------- documentation
 
 (test the-readme-nickname-ar-names-the-package

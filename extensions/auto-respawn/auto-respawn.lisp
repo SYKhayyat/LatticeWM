@@ -374,6 +374,16 @@ drop what is live."
          (leaf (and root (c:leaf-holding root window))))
     (and leaf (c:node-path-to root leaf))))
 
+(defun synthetic-unplaced-window-p (window)
+  "True for a window no compositor announced: no proxy and no disposition.
+
+A hook-only unit test builds one and fires :WINDOW-OPENED by hand.  A real
+window that floated or was minimized has a proxy or one of those dispositions,
+and has not filled any pane's promise (#333)."
+  (and (null (c:window-proxy window))
+       (not (c:window-floating-p window))
+       (not (c:window-minimized-p window))))
+
 (defun fill-arrived-window (window)
   "Retire the arrival a window has just filled.
 
@@ -383,16 +393,19 @@ placement itself already happened through the rule bridge.
 
 A window another module's :WINDOW-RULE placed somewhere else has not filled
 THIS promise: retiring it here would orphan the pane still promised to the
-recorded application (#327)."
+recorded application (#327).  Nor has a window that is floating or minimized:
+it is out of the tree and filled no pane (#333)."
   (let* ((entry (assoc (c:window-app-id window) *pending-arrivals*
                        :test #'equal))
          (path (and entry (cdr entry)))
          (actual (leaf-path-of-window window)))
     (when (and entry
-               ;; A synthetic window never placed (a unit test of this hook)
-               ;; has no path to compare; keep the old app-id rule.  A placed
-               ;; window consumes this promise only if it landed at it.
-               (or (null actual) (equal actual path)))
+               (or (equal actual path)
+                   ;; A synthetic window that was never placed (a unit test of
+                   ;; this hook) has no path to compare; keep the old app-id
+                   ;; rule for it only.  A placed window consumes this promise
+                   ;; only if it landed at it.
+                   (and (null actual) (synthetic-unplaced-window-p window))))
       (setf *pending-arrivals* (remove entry *pending-arrivals*)))))
 
 (defun spawn-command (argv)
