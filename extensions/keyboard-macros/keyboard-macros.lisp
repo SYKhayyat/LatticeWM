@@ -37,6 +37,13 @@ name, and it is THAT name which belongs in the macro.")
 
 (defun recording-p () "True while a macro is being recorded." *recording-p*)
 
+(defun require-enabled (what)
+  "Say so and answer NIL when the module is off."
+  (cond ((not *enabled*)
+         (r:notify "~a is not enabled" what)
+         nil)
+        (t t)))
+
 ;;; ============================================================ the wrapper
 
 (defun record-command (command arguments thunk)
@@ -70,6 +77,8 @@ name, and it is THAT name which belongs in the macro.")
 Starting a new macro discards the previous un-saved one -- SAVE-MACRO is how
 a sequence says it means to be kept."
   (:no-key "Reachable by name through M-x; no default keybinding.")
+  (unless (require-enabled "keyboard-macros")
+    (return-from start-macro nil))
   (cond
     (*recording-p* (r:notify "already recording") nil)
     (t (setf *macro* '() *recording-p* t) t)))
@@ -77,6 +86,8 @@ a sequence says it means to be kept."
 (r:defcommand stop-macro ()
   "Stop recording.  The macro stays ready for PLAY-MACRO."
   (:no-key "Reachable by name through M-x; no default keybinding.")
+  (unless (require-enabled "keyboard-macros")
+    (return-from stop-macro nil))
   (cond
     ((not *recording-p*) (r:notify "not recording") nil)
     (t (setf *recording-p* nil)

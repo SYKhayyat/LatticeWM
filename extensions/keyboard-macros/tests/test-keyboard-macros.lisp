@@ -125,6 +125,31 @@ takes it back off the list."
   (with-macros
     (is-false (km:save-macro "empty"))))
 
+(test disable-ends-recording-and-commands-refuse-while-disabled
+  "DISABLE ends the recording session, and START/STOP refuse while the module
+is off.  A start refused while disabled must not leave the flag set for a
+later ENABLE to resume the abandoned recording (#332)."
+  (with-macros
+    (is-false (km:start-macro) "start-macro refuses while disabled")
+    (is-false km::*recording-p*)
+    (is-false (km:stop-macro) "stop-macro refuses while disabled")
+    (km:enable)
+    (unwind-protect
+         (progn
+           (is-true (km:start-macro) "start-macro works once enabled")
+           (p:run-command "km-test-mark" "before")
+           (km:disable)
+           (is-false km::*recording-p* "disable ends the recording session")
+           (is-false (km:start-macro) "start-macro refuses while disabled")
+           (is-false km::*recording-p*)
+           (km:enable)
+           (p:run-command "km-test-mark" "after")
+           (is (equal '(("km-test-mark" . ("before"))) km:*macro*)
+               "re-enabling does not resume the abandoned recording")
+           (km:disable)
+           (is-false (km:stop-macro) "stop-macro refuses while disabled"))
+      (ignore-errors (km:disable)))))
+
 ;;; ------------------------------------------------------- a failed save
 ;;
 ;; #104.  SAVE-MACRO opened the named file with :IF-EXISTS :SUPERSEDE, which
