@@ -225,6 +225,45 @@ that window must not drag the cursor onto that hidden, now-empty leaf."
     (is (null (c:leaf-window (c:child-at (c:world-workspaces world) 1)))
         "as an empty pane at its old index")))
 
+(test mru-close-shows-the-workspace-it-focuses
+  "#320: closing the focused window under *focus-after-close* :mru may pick
+a window on another workspace, but the screen and the stack selection must
+follow the cursor so the focused window is on a workspace an output displays."
+  (let* ((a (win "a"))
+         (b (win "b"))
+         (stack (c:make-stack (list (c:make-leaf a) (c:make-leaf b)) 0))
+         (world (c:make-world :root stack))
+         (output (make-instance 'c:output :name "one"
+                                :rect (c:make-rect 0 0 1000 800)))
+         (pol (policy))
+         (r:*world* world)
+         (p:*policy* pol)
+         (p:*seat* nil)
+         (p:*focus-after-close* :mru)
+         (p:*hooks* (make-hash-table :test #'eq))
+         (p:*echo-message* nil)
+         (p:*log-level* nil)
+         (r:*server* (make-instance 'r::server)))
+    (setf (c:world-outputs world) (list output)
+          (c:prop output :workspace) 0
+          (c:world-cursor world) '(0))
+    ;; Focus B on workspace 1, then show workspace 0 and focus A, so the
+    ;; focus history is A then B.
+    (p:jump-cursor pol world '(1))
+    (setf (c:container-selection stack) 0)
+    (p:jump-cursor pol world '(0))
+    (r::detach-window a)
+    (is (eql 1 (first (c:world-cursor world)))
+        "the cursor went to the MRU window on workspace 1")
+    (is (eq b (c:world-window-at world (c:world-cursor world)))
+        "which really is B")
+    (is (eql 1 (c:container-selection stack))
+        "the workspace selection followed the cursor")
+    (is (eql 1 (c:prop output :workspace))
+        "and the screen followed it rather than showing a hidden workspace")
+    (is (eq b (c:world-focus-window world))
+        "so the keyboard focus is on a window an output displays")))
+
 (test closing-a-background-sibling-does-not-apply-focus-after-close-next
   "#319: *focus-after-close* :next is about the focused window closing.  An
 unfocused sibling closing must not move the cursor onto the next pane."

@@ -215,6 +215,18 @@ a bug, and the way to keep it documented is to assert it."
     (is (equal '(1 0) (p:jump-cursor pol world '(1)))
         "a non-directional jump lands on the first child, not an edge")))
 
+(test repair-cursor-keeps-the-workspace-selection-in-step
+  "#320: REPAIR-CURSOR can move the cursor across a workspace boundary, and
+the workspace stack's SELECTED slot has to move with it just as JUMP-CURSOR
+does."
+  (let* ((stack (c:make-stack (list (leaf-with "a") (leaf-with "b")) 0))
+         (world (c:make-world :root stack))
+         (pol (policy)))
+    (setf (c:world-cursor world) '(0))
+    (is (equal '(1) (p:repair-cursor pol world '(1))))
+    (is (eql 1 (c:container-selection stack))
+        "the stack selection now names the workspace the cursor crossed to")))
+
 (test cursor-may-rest-on-an-empty-pane
   ;; DESIGN D18: focus is a place.  This is the property everything else
   ;; downstream assumes.
