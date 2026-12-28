@@ -740,6 +740,10 @@ run, not about the first casualty."
                                     "(:error \"no answer\")")))))))
             (ignore-errors (close connection))
             (ignore-errors (sb-bsd-sockets:socket-close socket)))))
+    ;; A reader that went away is not a connection failure (#335): saying so
+    ;; would write another message to the closed stream.  Return NIL and let
+    ;; the caller's own broken-pipe guard decide the exit status.
+    (#+sbcl sb-int:broken-pipe () nil)
     (error (condition)
       (format stream "~&could not reach LatticeWM at ~a:~%  ~a~%~%~
                       Is it running?  The socket is named after WAYLAND_DISPLAY,~%~
