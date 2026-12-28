@@ -490,6 +490,29 @@ always keeps")
                (t*::shape (c:child-at grid (l:cell 3 2))))
         "the cell's whole subtree moved, splits and all")))
 
+(test transplanting-onto-an-occupied-sparse-cell-keeps-both-windows
+  "#321: a grid's INSERT-CHILD fills an address and replaces whatever was
+  there, so TREE-TRANSPLANT onto an occupied cell used to overwrite the
+  occupant and drop its live window from the tree."
+  (let* ((a (leaf "a"))
+         (b (leaf "b"))
+         (grid (l:make-grid :cols 2 :rows 1
+                            :cells (list (cons (l:cell 0 0) a)
+                                         (cons (l:cell 1 0) b)))))
+    (multiple-value-bind (root path)
+        (c:tree-transplant grid (list (l:cell 1 0)) '() (l:cell 0 0))
+      (is (eq grid root) "the tree is returned unchanged")
+      (is (= 2 (c:container-count grid)) "both cells are still occupied")
+      (is (eq a (c:child-at grid (l:cell 0 0)))
+          "the occupant is not overwritten")
+      (is (eq b (c:child-at grid (l:cell 1 0)))
+          "the moving leaf stays where it was")
+      (is (equal (list (l:cell 1 0)) path)
+          "and the returned path still names the moving leaf")
+      (let ((world (c:make-world :root root)))
+        (is (equal '(:tiled) (c:window-state world (c:leaf-window a))))
+        (is (equal '(:tiled) (c:window-state world (c:leaf-window b))))))))
+
 (test swapping-two-cells
   (let ((grid (grid-of)))
     (setf (c:child-at grid (l:cell 0 0)) (leaf "a")

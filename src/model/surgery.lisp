@@ -346,6 +346,17 @@ Returns (values NEW-ROOT NEW-PATH-OF-MOVED-SUBTREE)."
       (return-from tree-transplant (values root (repair-path root from))))
     (when (node-path-to moving target)
       (error "Refusing to transplant ~s into its own descendant." from))
+    ;; #321: a sparse container's INSERT-CHILD is simply the address to fill,
+    ;; so inserting onto a non-empty occupant would replace it and silently
+    ;; drop its window out of the tree.  Refuse before detaching anything,
+    ;; leaving both subtrees untouched; a dense ordered container shifts the
+    ;; occupant aside and is safe.
+    (let ((occupant (child-at target address)))
+      (when (and occupant
+                 (not (empty-pane-p occupant))
+                 (not (eq occupant moving))
+                 (not (container-insert-shifts-p target)))
+        (return-from tree-transplant (values root (repair-path root from)))))
     (multiple-value-bind (removed after-remove) (tree-remove-at root from :simplify nil)
       (declare (ignore removed))
       (setf root after-remove)
