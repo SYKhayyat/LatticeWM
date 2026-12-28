@@ -456,5 +456,9 @@ debounced save on layout change, a final save at shutdown, and — when
   (p:remove-hook :shutdown 'save-session)
   (r:remove-timer *save-timer-name*)
   (setf *enabled* nil
-        *save-pending* nil)
+        *save-pending* nil
+        ;; A promise made by a respawn that is now abandoned must not outlive
+        ;; the switch: otherwise re-enabling would place an unrelated window
+        ;; into a pane promised before disable (#325).
+        *pending-arrivals* '())
   nil)
