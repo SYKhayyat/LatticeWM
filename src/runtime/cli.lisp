@@ -149,9 +149,15 @@ found this immediately: (lattice:enable) needs a world, and there was none."
                                        problems)
                                  (muffle-warning condition))))
          (handler-case
-             (let ((*package* (find-package '#:latticewm/user)))
-               (register-data-registry)
-               (load path))
+             (progn
+               (let ((*package* (find-package '#:latticewm/user)))
+                 (register-data-registry)
+                 (load path))
+               ;; #313: regenerate the keymap from the loaded configuration, as
+               ;; START does, so a bad (setf *modifier* ...) is a reported
+               ;; problem rather than a clean bill of health followed by a
+               ;; session that cannot start.
+               (install-default-keymap))
            (error (condition)
              (push (format nil "error: ~a" condition) problems))))
        (cond

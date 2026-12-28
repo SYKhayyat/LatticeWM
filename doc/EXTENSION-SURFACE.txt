@@ -2279,7 +2279,7 @@ device's default, which is off.
 
 *modifier*
   now: :SUPER
-  read by: keys-hint (appearance-policy t), welcome-rows (appearance-policy), modifier-string, way-back-key
+  read by: keys-hint (appearance-policy t), welcome-rows (appearance-policy), install-default-keymap, modifier-string, way-back-key
   The modifier every default binding uses.
 
 :SUPER is the only one that does not collide with something an application
@@ -2290,7 +2290,7 @@ already wants.
         (:ALT . :MOD1) (:MOD1 . :MOD1) (:META . :MOD1) (:M . :MOD1)
         (:MOD3 . :MOD3) (:SUPER . :MOD4) (:MOD4 . :MOD4) (:LOGO . :MOD4)
         (:WIN . :MOD4) (:S . :MOD4) (:HYPER . :MOD5) (:MOD5 . :MOD5))
-  read by: modifier-mask
+  read by: modifier-mask, modifier-problem
   What people type, mapped to what the protocol calls it.
 
 Both `super' and `mod4' work, and so do `C-' and `ctrl', because muscle memory

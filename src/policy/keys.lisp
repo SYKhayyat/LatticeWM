@@ -51,6 +51,23 @@ a config file can do it without a method:
   "Canonical order, so that (:super :shift) and (:shift :super) are the same
 key as far as EQUAL is concerned — which matters, because keys are hash keys.")
 
+(defun modifier-problem (value)
+  "A sentence saying why VALUE cannot be *MODIFIER*, or NIL.
+
+*MODIFIER* names the prefix of every generated default binding; the keymap
+generator turns it into a keyword the same way PARSE-KEY does (STRING-DOWNCASE,
+then INTERN in the KEYWORD package), so it is usable exactly when that keyword
+is in *MODIFIER-ALIASES*.  Checked before the keymap is touched, so a bad value
+cannot take the previous bindings down with it (#313)."
+  (cond
+    ((not (or (symbolp value) (stringp value)))
+     (format nil "*modifier* must be a modifier name, not ~s" value))
+    ((not (assoc (intern (string-upcase (string value)) :keyword)
+                 *modifier-aliases*))
+     (format nil "unknown modifier ~s for *modifier*; known: ~{~(~a~)~^ ~}"
+             value (remove-duplicates (mapcar #'car *modifier-aliases*))))
+    (t nil)))
+
 (defun modifier-mask (modifiers)
   "The canonical keyword list for MODIFIERS.
 

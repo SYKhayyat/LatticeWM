@@ -228,3 +228,50 @@ to the same value as its lowercase form."
                                  "--eval"))
       "and an option with a value is skipped as the flag-and-value it is")
   (is (null (r::argument-values '("--no-config") "--eval"))))
+
+;;; ----------------------------------------------------------- bad *modifier*
+
+(test a-bad-modifier-is-reported-and-leaves-the-keymap-alone
+  "Issue #313: (setf *modifier* :mod2) used to make install-default-keymap
+  signal an unknown-modifier error after deleting every previous default
+  binding, taking the whole session down at startup.  It must warn, leave the
+  keymap it found in place, and let startup continue."
+  (let ((p:*keymap* (p:make-keymap :name "bad-modifier"))
+        (p:*log-level* :error)
+        (p:*log-file* nil)
+        (p:*log-stream* (make-string-output-stream)))
+    (let ((p:*modifier* :super))
+      (p:install-default-keymap p:*keymap*))
+    (let ((before (length (p:keymap-keys p:*keymap*)))
+          (p:*modifier* :mod2)
+          (warnings '()))
+      (is (> before 20) "the default keymap was installed on Super")
+      (handler-bind ((warning (lambda (condition)
+                                (push condition warnings)
+                                (muffle-warning condition))))
+        (is-false (p:install-default-keymap p:*keymap*)))
+      (is-true warnings "the bad modifier is reported as a warning")
+      (is (= before (length (p:keymap-keys p:*keymap*)))
+          "and the default bindings already installed are still there"))))
+
+(test check-config-reports-a-bad-modifier
+  "Issue #313: --check-config installed the keymap only before loading, so a
+  configuration setting an unknown *modifier* was declared clean."
+  (let ((dir (fresh-temporary-directory "lw-check-modifier"))
+        (p:*keymap* (p:make-keymap :name "check-modifier"))
+        (p:*modifier* :super)
+        (p:*log-level* :error)
+        (p:*log-file* nil)
+        (p:*log-stream* (make-string-output-stream)))
+    (unwind-protect
+         (let ((path (merge-pathnames "init.lisp" dir)))
+           (with-open-file (out path :direction :output :if-exists :supersede
+                                     :if-does-not-exist :create)
+             (format out "(in-package #:latticewm/user)~%~
+                          (setf *modifier* :mod2)~%"))
+           (let ((output (with-output-to-string (*standard-output*)
+                           (is-false (r:check-config path)
+                                     "an unknown modifier is a configuration problem"))))
+             (is (search "mod2" output :test #'char-equal)
+                 "and the report names the value that is wrong")))
+      (ignore-errors (uiop:delete-directory-tree dir :validate t)))))
