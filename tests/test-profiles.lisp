@@ -144,3 +144,39 @@ it is reported rather than rebuilt with an invented name")
 diff that says nothing every time")
     (is (notany (lambda (key) (> (count key changes) 1)) changes)
         "and once each")))
+
+(test an-unreadable-option-value-is-refused-not-written-to-a-profile
+  "Issue #315: *INPUT-RULES* allows a function as its matcher.  Saving a profile
+  used to print the function object as #<FUNCTION ...>, producing a file the
+  reader rejects so none of the profile could be loaded."
+  (with-profiles
+      (:options (p:*gaps* 7
+                 p:*input-rules*
+                 (list (cons (lambda (device)
+                               (declare (ignore device))
+                               t)
+                             '(:tap-to-click t)))))
+    (let ((path (r:profile-path "unreadable"))
+          (message nil))
+      (setf message (handler-case (progn (r:write-profile "unreadable") nil)
+                      (error (condition) (princ-to-string condition))))
+      (is-true message "the save is refused rather than writing a broken file")
+      (is (search "input-rules" message :test #'char-equal)
+          "and the message names the option that cannot be saved")
+      (is-false (probe-file path)
+                "no profile file was written, not even one that fails to load"))))
+
+(test a-quoted-function-form-in-an-option-is-readable-and-saves
+  "The refusal is about function objects, not about every list that looks like
+  a lambda: a quoted lambda form reads back, so it belongs in a profile."
+  (with-profiles
+      (:options (p:*gaps* 7
+                 p:*input-rules*
+                 '(((lambda (device) (declare (ignore device)) t)
+                    . (:tap-to-click t)))))
+    (let ((path (r:write-profile "readable"))
+          (text nil))
+      (is-true (probe-file path))
+      (setf text (uiop:read-file-string path))
+      (is (search "(setf (p:option :input-rules)" text)
+          "the readable function form is saved as data"))))

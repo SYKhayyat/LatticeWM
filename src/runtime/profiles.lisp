@@ -140,20 +140,45 @@ honest in the suite is exactly `save twice, compare the two files'."
           (push (list key value) out))))
     (sort out #'string< :key (lambda (row) (symbol-name (first row))))))
 
+(defun readable-value-p (value)
+  "True when VALUE has a printed form the Lisp reader reads back.
+
+*PRINT-READABLY* is what turns an unreadable object -- a function object, a
+hash table, a stream -- into a signalled PRINT-NOT-READABLE error instead of a
+#<...> the reader will reject later.  Circular structure prints as #n= labels
+that read back too."
+  (handler-case
+      (progn
+        (let ((*print-readably* t)
+              (*print-circle* t)
+              (*print-pretty* nil))
+          (with-output-to-string (out)
+            (prin1 value out)))
+        t)
+    (error () nil)))
+
 (defun profile-forms ()
   "The forms a profile file holds, as a list of forms rather than text.
 
-Built as data and printed by one printer, so that a value that cannot be read
-back is a fact this function can be asked about rather than a file that fails
-to load six months later."
+Built as data and printed by one printer, and every value is checked to print
+and read back here.  A value that cannot -- a function object in an option
+that accepts one, such as a function matcher in *INPUT-RULES* -- signals an
+error naming the option rather than being written as #<...> into a profile
+that cannot be loaded (#315)."
   (let ((forms '()))
     ;; Options first: they are what most profiles are.
     (dolist (change (option-changes))
       (destructuring-bind (key value) change
+        (unless (readable-value-p value)
+          (error "option ~s has a value that cannot be written and read back: ~s"
+                 key value))
         (push `(setf (p:option ,key) ',value) forms)))
     ;; The gesture table, when it is not what shipped: it is a list of conses
     ;; and it reads back.
     (unless (equal p:*gestures* (p:option-default :gestures))
+      (unless (readable-value-p p:*gestures*)
+        (error "the gesture table cannot be written and read back: ~s"
+               p:*gestures*))
       (push `(setf p:*gestures* ',p:*gestures*) forms))
     ;; Key bindings last, because they are the largest section and the one a
     ;; reader is most likely to edit by hand.
@@ -183,7 +208,10 @@ worse than one that says it did not carry it."
 
 (defun write-profile (name)
   "Write NAME with the session's current changes.  Answers the path written."
-  (let ((path (profile-path name)))
+  (let ((path (profile-path name))
+        ;; Before creating anything: a profile whose values would not read back
+        ;; is refused rather than written (#315).
+        (forms (profile-forms)))
     (ensure-directories-exist path)
     (call-with-replacement-file
      path
@@ -204,7 +232,7 @@ worse than one that says it did not carry it."
        (let ((*print-pretty* t)
              (*print-case* :downcase)
              (*print-right-margin* 78))
-         (dolist (form (profile-forms))
+         (dolist (form forms)
            (when (and (consp form) (eq (first form) :key-bindings))
              (format stream "~a;;; ---- keys ~a" #\Newline #\Newline))
            (if (stringp form)
