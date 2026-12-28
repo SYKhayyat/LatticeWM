@@ -121,3 +121,28 @@ to the same value as its lowercase form."
     (p:logmsg :error "this must not be written")
     (is (string= "" (get-output-stream-string p:*log-stream*))
         "--log-level NONE silences logging at every level")))
+
+;;; ------------------------------------------- a config check that sees failures
+
+(test a-failed-extension-is-a-problem-check-config-reports
+  "Issue #311: load-extension used to notify and log, neither of which reaches
+  a --check-config process with no display.  A configuration that loads a
+  missing extension was declared clean and exited 0."
+  (let ((dir (fresh-temporary-directory "lw-check-extension"))
+        (p:*keymap* (p:make-keymap))
+        (p:*modifier* :super)
+        (p:*log-level* :error)
+        (p:*log-file* nil)
+        (p:*log-stream* (make-string-output-stream)))
+    (unwind-protect
+         (let ((path (merge-pathnames "init.lisp" dir)))
+           (with-open-file (out path :direction :output :if-exists :supersede
+                                     :if-does-not-exist :create)
+             (format out "(in-package #:latticewm/user)~%~
+                          (load-extension \"w63-no-such-extension\")~%"))
+           (let ((output (with-output-to-string (*standard-output*)
+                           (is-false (r:check-config path)
+                                     "a failed extension makes --check-config say so"))))
+             (is (search "w63-no-such-extension" output)
+                 "and the report names the extension that failed")))
+      (ignore-errors (uiop:delete-directory-tree dir :validate t)))))

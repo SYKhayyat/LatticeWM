@@ -279,6 +279,10 @@ than as an error that stops the rest of your configuration from loading."
          (logmsg :error "could not load extension ~a: ~a~%~
                          looked in: ~{~a~^, ~}"
                  name condition (data-directories))
+         ;; #311: a warning rather than only notify/logmsg, so --check-config
+         ;; (which runs with no display and no log file in sight) sees the
+         ;; failure and exits non-zero instead of reporting No problems.
+         (warn "could not load extension ~a: ~a" name condition)
          nil)))))
 
 (defun load-config (&optional (path (config-file)))
