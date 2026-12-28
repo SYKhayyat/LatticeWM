@@ -556,6 +556,16 @@ one linear pass; anything else keeps the general answer."
                     (subseq (children c) (1+ address)))))
     kid))
 
+(defun container-insert-shifts-p (container)
+  "True when INSERT-CHILD on CONTAINER shifts an existing occupant aside.
+
+The dense ordered containers the core ships -- SPLIT and STACK -- inherit from
+SEQUENTIAL-CONTAINER and move later children up.  A sparse container's
+INSERT-CHILD contract only says it fills an address and may replace whatever
+was there.  A caller about to insert onto an occupied address asks this rather
+than relying on INSERT-CHILD to preserve the occupant.  (#321)"
+  (typep container 'sequential-container))
+
 ;;; ------------------------------------------------------------------ split
 
 (defclass split (sequential-container)

@@ -362,6 +362,9 @@ this; it is REPAIR-PATH plus the focus-change hook."
          (target (c:repair-path root was))
          (old (c:world-cursor world *seat*)))
     (setf (c:world-cursor world *seat*) target)
+    ;; #320: a repair can cross a workspace boundary just as a jump can, so
+    ;; the stack's SELECTED slot follows the cursor here too.
+    (note-workspace-selection world target)
     (unless (c:path-equal old target)
       (note-cursor-arrival policy world old target))
     target))

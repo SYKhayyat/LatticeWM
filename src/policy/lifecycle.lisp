@@ -619,6 +619,12 @@ can spawn into and must survive, in place, index unchanged."
          (loop for i below (c:container-count workspaces)
                thereis (eq node (c:child-at workspaces i))))))
 
+(defun path-inside-p (path ancestor)
+  "True when PATH is ANCESTOR itself or lies beneath it."
+  (and ancestor
+       (<= (length ancestor) (length path))
+       (equal ancestor (subseq path 0 (length ancestor)))))
+
 (defun remove-window-from-tree (policy world window)
   "Take WINDOW's pane out of the tree, keeping every workspace standing.
 
@@ -640,7 +646,10 @@ ready to spawn into."
       (if (workspace-node-p world leaf)
           (progn
             (setf (c:leaf-window leaf) nil)
-            (c:repair-path root path))
+            ;; #319: the emptied leaf's path says nothing about where the
+            ;; cursor is.  Repair from the cursor so a background close on
+            ;; another workspace leaves the user standing where they were.
+            (c:repair-path root (c:world-cursor world *seat*)))
           (multiple-value-bind (removed new-root suggested)
               (c:tree-remove-at root path
                                 :simplify (lambda (node)
@@ -658,12 +667,21 @@ This is DESIGN D17's CLOSE.  The other half of D17 — CLEAR, which empties the
 pane but leaves it standing, so that you are now *in* an empty pane — is a
 separate command rather than a mode, because they are different intentions and
 a mode would make you remember which one you were in."
-  (let ((root (c:world-root world)))
+  (let* ((root (c:world-root world))
+         (cursor (c:world-cursor world *seat*))
+         ;; #319: FOCUS-AFTER-REMOVE is the policy for where the cursor goes
+         ;; when the *focused* window closes.  Closing a background window
+         ;; must still repair the tree (the focused node may have been
+         ;; renumbered by a collapse), but it must not move the cursor off the
+         ;; pane the user is typing into.
+         (closing-cursor (and path (path-inside-p cursor path))))
     (unless (and path (c:resolve-path root path))
-      (return-from on-window-close (c:world-cursor world *seat*)))
+      (return-from on-window-close cursor))
     (let ((suggested (remove-window-from-tree policy world window)))
       (when suggested
-        (let ((landed (focus-after-remove policy world path suggested)))
+        (let ((landed (if closing-cursor
+                          (focus-after-remove policy world path suggested)
+                          suggested)))
           ;; THROUGH REPAIR-CURSOR, NOT INTO THE SLOT.  This is the commonest
           ;; focus change there is — close a window and the cursor lands
           ;; somewhere else — and writing the slot here skipped both halves of

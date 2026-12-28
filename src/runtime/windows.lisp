@@ -180,8 +180,23 @@ the window."
          (leaf (c:leaf-holding root window))
          (path (and leaf (c:node-path-to root leaf))))
     (when path
-      (guarded "on-window-close"
-        (p:on-window-close (p:current-policy) *world* window path))))
+      (let ((output (current-output)))
+        (guarded "on-window-close"
+          (p:on-window-close (p:current-policy) *world* window path))
+        ;; A CLOSE-FOCUS POLICY CAN LAND ON ANOTHER WORKSPACE (#320).  ON-
+        ;; WINDOW-CLOSE moves the cursor and the stack selection, but the
+        ;; output still displays the workspace that was left and the keyboard
+        ;; focus follows the cursor onto a workspace no screen shows.  Show it
+        ;; through the one writer of :WORKSPACE, as RESTORE-WINDOW and
+        ;; FOCUS-EXISTING-WINDOW do, and announce the switch.
+        (let ((cursor (c:world-cursor *world* p:*seat*)))
+          (when (and output (integerp (first cursor)))
+            (let* ((index (first cursor))
+                   (stack (c:world-workspaces *world*))
+                   (switched (not (eql (c:prop output :workspace) index))))
+              (when stack (setf (c:container-selection stack) index))
+              (show-workspace-on output index)
+              (when switched (run-hooks :workspace-changed index))))))))
   (setf (c:window-proxy window) nil)
   (run-hooks :window-closed window)
   (mark-dirty)
