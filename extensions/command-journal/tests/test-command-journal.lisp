@@ -105,6 +105,28 @@ is off.  Re-enabling must not silently resume the abandoned journal (#326)."
     (is-false (cj:stop-journal)
               "stop-journal refuses while disabled")))
 
+(test disable-removes-the-wrapper-after-a-redefinition
+  "An extension's command wrapper is installed by symbol, so reloading the
+function cannot strand an old wrapper object in *command-wrappers* that
+DISABLE then fails to remove (#328)."
+  (with-journal
+    (let ((p:*command-wrappers* '())
+          (original (symbol-function 'cj::record-command)))
+      (unwind-protect
+           (progn
+             (cj:enable)
+             (is (equal '(cj::record-command) p:*command-wrappers*)
+                 "the wrapper is installed by symbol")
+             ;; Reevaluating the extension replaces the function object.
+             (setf (symbol-function 'cj::record-command)
+                   (lambda (command arguments thunk)
+                     (declare (ignore command arguments))
+                     (funcall thunk)))
+             (cj:disable)
+             (is (null p:*command-wrappers*)
+                 "disable still removes the wrapper enable installed"))
+        (setf (symbol-function 'cj::record-command) original)))))
+
 (test excluded-commands-pass-through
   "The journal's own verbs are looked straight through, and so is everything a
 LOOK rather than a move: a journal replays actions, not retractions of actions

@@ -100,7 +100,7 @@ them back.  Membership, not counts."
            (is-true (member 'ar::note-window-opened
                             (gethash :window-opened p:*hooks*))
                     "the recorder listens to :window-opened")
-           (is-true (member #'ar::record-spawn-wrapper p:*command-wrappers*)
+           (is-true (member 'ar::record-spawn-wrapper p:*command-wrappers*)
                     "the spawn wrapper is installed")
            (ar:disable)
            (is-false (member 'ar::note-window-opened

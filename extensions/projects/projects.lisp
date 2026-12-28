@@ -37,13 +37,13 @@ child starts wherever the compositor did."
 
 Idempotent: the wrapper is added by identity, so enabling twice installs
 one wrapper, not two."
-  (p:add-command-wrapper #'spawn-directory-wrapper)
+  (p:add-command-wrapper 'spawn-directory-wrapper)
   (setf *enabled* t)
   nil)
 
 (defun disable ()
   "Stop resolving spawns against projects.  The registry is untouched."
-  (p:remove-command-wrapper #'spawn-directory-wrapper)
+  (p:remove-command-wrapper 'spawn-directory-wrapper)
   (setf *enabled* nil)
   nil)
 

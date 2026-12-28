@@ -451,7 +451,7 @@ when an application has gone missing."
 Idempotent.  Installs the spawn wrapper, the recording handler, the
 debounced save on layout change, a final save at shutdown, and — when
 *RESPAWN-ON-STARTUP* — the respawn-on-restore hook."
-  (p:add-command-wrapper #'record-spawn-wrapper)
+  (p:add-command-wrapper 'record-spawn-wrapper)
   (p:add-hook :window-rule 'rule-hook-bridge)
   (p:add-hook :window-opened 'note-window-opened)
   (p:add-hook :window-opened 'fill-arrived-window)
@@ -463,7 +463,7 @@ debounced save on layout change, a final save at shutdown, and — when
 
 (defun disable ()
   "Stop recording.  What was already saved is still there to respawn."
-  (p:remove-command-wrapper #'record-spawn-wrapper)
+  (p:remove-command-wrapper 'record-spawn-wrapper)
   (p:remove-hook :window-rule 'rule-hook-bridge)
   (p:remove-hook :window-opened 'note-window-opened)
   (p:remove-hook :window-opened 'fill-arrived-window)

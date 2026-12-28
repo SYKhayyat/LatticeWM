@@ -75,14 +75,14 @@ broken window: say so, remember who it was, and offer the menu."
 (defun enable ()
   "Start noticing.  Idempotent: the wrapper and the hook are added by
 identity and by name respectively."
-  (p:add-command-wrapper #'note-user-close)
+  (p:add-command-wrapper 'note-user-close)
   (p:add-hook :window-closed 'note-window-closed)
   (setf *enabled* t)
   nil)
 
 (defun disable ()
   "Stop noticing.  A remembered crash stays remembered until dismissed."
-  (p:remove-command-wrapper #'note-user-close)
+  (p:remove-command-wrapper 'note-user-close)
   (p:remove-hook :window-closed 'note-window-closed)
   (setf *enabled* nil)
   nil)

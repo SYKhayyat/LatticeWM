@@ -51,13 +51,13 @@ name, and it is THAT name which belongs in the macro.")
 
 (defun enable ()
   "Install the recorder.  Idempotent by identity."
-  (p:add-command-wrapper #'record-command)
+  (p:add-command-wrapper 'record-command)
   (setf *enabled* t)
   nil)
 
 (defun disable ()
   "Uninstall the recorder.  The last macro and the named ones stay."
-  (p:remove-command-wrapper #'record-command)
+  (p:remove-command-wrapper 'record-command)
   (setf *enabled* nil
         *recording-p* nil)
   nil)

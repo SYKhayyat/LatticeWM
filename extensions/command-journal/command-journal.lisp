@@ -64,14 +64,14 @@ must never be journaled are named once rather than special-cased here."
 
 (defun enable ()
   "Install the recorder.  Idempotent by identity."
-  (p:add-command-wrapper #'record-command)
+  (p:add-command-wrapper 'record-command)
   (setf *enabled* t)
   nil)
 
 (defun disable ()
   "Uninstall the recorder.  The journal itself survives; DISABLE is not
 permission to lose what was recorded."
-  (p:remove-command-wrapper #'record-command)
+  (p:remove-command-wrapper 'record-command)
   (setf *enabled* nil
         ;; A recording session belongs to the enabled lifetime that started
         ;; it; leaving the flag set made START-JOURNAL lie while disabled and
