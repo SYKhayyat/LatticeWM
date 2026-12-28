@@ -30,6 +30,13 @@ Bound by tests; left alone by everybody else.")
 
 (defun enabled-p () "True when the recording wrapper is installed." *enabled*)
 
+(defun require-enabled (what)
+  "Say so and answer NIL when the module is off."
+  (cond ((not *enabled*)
+         (r:notify "~a is not enabled" what)
+         nil)
+        (t t)))
+
 (defun journal-entry-count ()
   "How many commands the journal holds."
   (length *journal*))
@@ -57,15 +64,19 @@ must never be journaled are named once rather than special-cased here."
 
 (defun enable ()
   "Install the recorder.  Idempotent by identity."
-  (p:add-command-wrapper #'record-command)
+  (p:add-command-wrapper 'record-command)
   (setf *enabled* t)
   nil)
 
 (defun disable ()
   "Uninstall the recorder.  The journal itself survives; DISABLE is not
 permission to lose what was recorded."
-  (p:remove-command-wrapper #'record-command)
-  (setf *enabled* nil)
+  (p:remove-command-wrapper 'record-command)
+  (setf *enabled* nil
+        ;; A recording session belongs to the enabled lifetime that started
+        ;; it; leaving the flag set made START-JOURNAL lie while disabled and
+        ;; made a later ENABLE silently resume the old journal (#326).
+        *recording* nil)
   nil)
 
 ;;; ============================================================== commands
@@ -76,12 +87,16 @@ permission to lose what was recorded."
 A journal in progress keeps its entries: START twice is one journal with
 more in it, not two journals."
   (:no-key "Reachable by name through M-x; no default keybinding.")
+  (unless (require-enabled "command-journal")
+    (return-from start-journal nil))
   (cond (*recording* (r:notify "already recording") nil)
         (t (setf *recording* t) t)))
 
 (r:defcommand stop-journal ()
   "Stop recording.  The entries stay until cleared or saved-and-cleared."
   (:no-key "Reachable by name through M-x; no default keybinding.")
+  (unless (require-enabled "command-journal")
+    (return-from stop-journal nil))
   (cond ((not *recording*) (r:notify "not recording") nil)
         (t (setf *recording* nil) t)))
 

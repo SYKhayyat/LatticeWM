@@ -133,6 +133,66 @@ two arrivals exist, each window consumes its own."
     (p:run-hooks :window-opened (make-instance 'c:window :app-id "foot"))
     (is (= 0 (length (ds:pending-arrivals))) "all filled")))
 
+(test a-window-placed-by-another-extension-does-not-retire-this-promise
+  "Two extensions may each wait for the same app-id at different panes.  The
+window is placed by one extension's :PATH rule; the other extension's
+:WINDOW-OPENED handler must not consume its own arrival just because the
+app-id matches (#327)."
+  (unless (find-package "AUTO-RESPAWN")
+    (asdf:load-system "auto-respawn"))
+  (let* ((auto-respawn (find-package "AUTO-RESPAWN"))
+         (ar-enable (find-symbol "ENABLE" auto-respawn))
+         (ar-disable (find-symbol "DISABLE" auto-respawn))
+         (ar-pending (find-symbol "*PENDING-ARRIVALS*" auto-respawn)))
+    ;; Scenario one: AUTO-RESPAWN's rule answers first and places the window;
+    ;; DECLARED-SESSIONS must keep its own arrival for the pane it promised.
+    (with-sessions
+      (write-session "both-extensions"
+                     "(workspace 1 (split :horizontal
+                                          (app \"foot\")
+                                          (app \"bar\")))")
+      (is (equal "both-extensions" (ds:load-session "both-extensions")))
+      (progv (list ar-pending) (list (list (cons "foot" '(0 1))))
+        (funcall ar-enable)
+        (unwind-protect
+             (let ((window (make-instance 'c:window :app-id "foot")))
+               (is-true (p:on-window-open p:*policy* r:*world* window))
+               (is (equal '(0 1) (ds::leaf-path-of-window window))
+                   "auto-respawn's rule is the one that placed the window")
+               (p:run-hooks :window-opened window)
+               (is (equal '(0 0) (cdr (assoc "foot" ds::*pending-arrivals*
+                                             :test #'equal)))
+                   "declared-sessions keeps the promise it did not fill")
+               (is (null (symbol-value ar-pending))
+                   "auto-respawn's promise was the one filled"))
+          (funcall ar-disable))))
+    ;; Scenario two: the reverse hook order.  DECLARED-SESSIONS places the
+    ;; window and consumes its own arrival; AUTO-RESPAWN must keep its own.
+    (with-sessions
+      (ds:disable)
+      (write-session "reverse-order"
+                     "(workspace 1 (split :horizontal
+                                          (app \"foot\")
+                                          (app \"bar\")))")
+      (progv (list ar-pending) (list (list (cons "foot" '(0 1))))
+        (funcall ar-enable)
+        (ds:enable)
+        (unwind-protect
+             (progn
+               (is (equal "reverse-order" (ds:load-session "reverse-order")))
+               (let ((window (make-instance 'c:window :app-id "foot")))
+                 (is-true (p:on-window-open p:*policy* r:*world* window))
+                 (is (equal '(0 0) (ds::leaf-path-of-window window))
+                     "declared-sessions' rule placed the window")
+                 (p:run-hooks :window-opened window)
+                 (is (equal (list (cons "foot" '(0 1)))
+                            (symbol-value ar-pending))
+                     "auto-respawn keeps the promise it did not fill")
+                 (is (equal (list (cons "bar" '(0 1)))
+                            ds::*pending-arrivals*)
+                     "declared-sessions consumed only its own arrival")))
+          (funcall ar-disable))))))
+
 (test unknown-applications-do-not-consume-a-slot
   "A window whose app-id nothing waits for leaves the arrivals alone."
   (with-sessions

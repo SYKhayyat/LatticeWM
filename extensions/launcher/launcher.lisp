@@ -806,10 +806,15 @@ number out of is a calculator you have to retype."
 ;;; ============================================================ running it
 
 (defun spawn-argv (argv)
-  "Start ARGV, through *SPAWN-FUNCTION* when it is bound."
+  "Start ARGV, through *SPAWN-FUNCTION* when it is bound.
+
+Otherwise through the ordinary command seam, so the wrappers that apply to
+SPAWN -- a project's working directory, auto-respawn's recorder -- apply to a
+program started from the launcher exactly as they do to one started from a
+keybinding (#330)."
   (if *spawn-function*
       (funcall *spawn-function* argv)
-      (apply #'r:spawn argv)))
+      (apply #'p:run-command "spawn" argv)))
 
 (defun clipboard-program ()
   "How to put text on the Wayland clipboard, or NIL with nothing installed.
@@ -858,20 +863,27 @@ person can type, so nothing it accepts may be executed as code."
   (unless *enabled*
     (r:notify "launcher is not enabled")
     (return-from launcher nil))
-  (r:read-string
-   "run: "
-   (lambda (title)
-     (when (and title (plusp (length title)))
-       (run-entry (entry-by-title title))))
-   :completions (lambda (input)
-                  (let ((records (candidates input)))
-                    ;; The calculation is offered against what has been
-                    ;; typed rather than against the whole world, so it is
-                    ;; the one candidate that is *about* the input.
-                    (let ((sum (calculator-record input)))
-                      (mapcar (lambda (record) (getf record :title))
-                              (if sum (cons sum records) records)))))
-   :history "launcher"))
+  ;; The callback below runs after this command has returned, outside any
+  ;; command wrapper's dynamic binding.  Capture the spawn directory that is
+  ;; in force now (a project's directory, usually) and put it back in force
+  ;; around the action, so a launcher-started program still lands where it
+  ;; would have from a keybinding (#330).
+  (let ((directory r:*spawn-directory*))
+    (r:read-string
+     "run: "
+     (lambda (title)
+       (when (and title (plusp (length title)))
+         (let ((r:*spawn-directory* directory))
+           (run-entry (entry-by-title title)))))
+     :completions (lambda (input)
+                    (let ((records (candidates input)))
+                      ;; The calculation is offered against what has been
+                      ;; typed rather than against the whole world, so it is
+                      ;; the one candidate that is *about* the input.
+                      (let ((sum (calculator-record input)))
+                        (mapcar (lambda (record) (getf record :title))
+                                (if sum (cons sum records) records)))))
+     :history "launcher")))
 
 (r:defcommand launch (entry)
   "Run ENTRY, named the way the launcher names it.

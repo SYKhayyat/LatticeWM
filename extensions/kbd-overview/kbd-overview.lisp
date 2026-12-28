@@ -15,6 +15,7 @@ invisible until ENABLE.")
 
 (defun enable ()
   "Turn the keyboard overview on.  Idempotent."
+  (p:add-hook :draw-overlays 'draw-badges)
   (setf *enabled* t)
   t)
 
@@ -327,5 +328,6 @@ changes shape is noise."
   "Turn the keyboard overview off, snapping back if it is on screen."
   (when (and *enabled* *active*)
     (exit-overview))
+  (p:remove-hook :draw-overlays 'draw-badges)
   (setf *enabled* nil)
   t)

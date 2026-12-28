@@ -100,13 +100,27 @@ them back.  Membership, not counts."
            (is-true (member 'ar::note-window-opened
                             (gethash :window-opened p:*hooks*))
                     "the recorder listens to :window-opened")
-           (is-true (member #'ar::record-spawn-wrapper p:*command-wrappers*)
+           (is-true (member 'ar::record-spawn-wrapper p:*command-wrappers*)
                     "the spawn wrapper is installed")
            (ar:disable)
            (is-false (member 'ar::note-window-opened
                              (gethash :window-opened p:*hooks*))
                      "and detached"))
       (ignore-errors (ar:disable)))))
+
+(test disable-forgets-pending-arrivals
+  "A pending arrival belongs to the enabled lifetime that promised it.  DISABLE
+must clear it so that re-enabling never places a fresh window into a pane
+promised during an earlier, abandoned respawn (#325)."
+  (with-session
+    (setf ar::*pending-arrivals* '(("foot" . (0 0))))
+    (ar:disable)
+    (is (null ar::*pending-arrivals*)
+        "disable forgets every pending arrival")
+    (ar:enable)
+    (is (null (ar::rule-hook-bridge
+               (make-instance 'c:window :app-id "foot")))
+        "and re-enabling installs no rule that can place an unrelated window")))
 
 (test the-wrapper-records-the-launcher-commands-only
   "The wrapper leaves every non-launcher command alone."

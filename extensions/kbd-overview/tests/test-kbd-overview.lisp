@@ -222,6 +222,20 @@ is the same perfect no-op it always is."
       (is-false (member w2 (c:node-windows
                             (c:child-at (c:world-workspaces r:*world*) 1)))))))
 
+(test enable-installs-and-disable-removes-the-badge-painter
+  "DRAW-BADGES is attached to :DRAW-OVERLAYS by ENABLE and detached by
+DISABLE, so entering the overview actually draws the promised letter
+badges instead of defining a painter nothing calls (#329)."
+  (let ((ko::*enabled* nil)
+        (ko::*active* nil)
+        (p:*hooks* (make-hash-table :test #'eq)))
+    (ko:enable)
+    (is-true (member 'ko::draw-badges (gethash :draw-overlays p:*hooks*))
+             "ENABLE installs the badge painter on the overlay hook")
+    (ko:disable)
+    (is-false (member 'ko::draw-badges (gethash :draw-overlays p:*hooks*))
+              "DISABLE removes it again")))
+
 (test enable-disable-round-trip-and-double-enable
   "Loading kbd-overview is invisible until ENABLE: the toggle refuses while
 disabled, DISABLE snaps back if active, and enabling twice is safe."
