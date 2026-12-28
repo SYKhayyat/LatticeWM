@@ -105,3 +105,97 @@ was lost.  The property must be forgotten when there was nowhere to send it."
     (r::emit-window-management-state)
     (is (eq :none (r::emitted window :fullscreen))
         "the unsent request is not remembered as sent")))
+
+(test layer-shell-set-default-is-manage-only
+  "#317: river_layer_shell_output_v1.set_default modifies window management
+state and may only be sent in a manage sequence.  Its wrapper was classified
+:ANY, so a key-bound command or an extension callback -- both of which run
+outside every sequence -- marshalled it, and river's answer to that is
+sequence_order, which kills the connection.  The wrapper must refuse with a
+sequence-violation before writing anything, the way every other manage-only
+request does."
+  ;; REQUEST-SEQUENCE-CLASS is keyed on the generated wrapper, which is what
+  ;; the alias calls and what CHECK-SEQUENCE reports.
+  (is (eq :manage
+          (w:request-sequence-class
+           (find-symbol "RIVER-LAYER-SHELL-OUTPUT-V1.SET-DEFAULT"
+                        '#:latticewm/wire)))
+      "the wrapper the alias calls is classified as a manage-only request")
+  (flet ((caught (sequence)
+           ;; HANDLER-CASE rather than HANDLER-BIND: CERROR'S "Send it anyway"
+           ;; restart must not be taken, and nothing may reach the marshaller.
+           (let ((w::*enforce-sequence* t)
+                 (w:*sequence* sequence))
+             (handler-case (progn (w:layer-output-set-default :not-a-proxy) nil)
+               (w:sequence-violation (condition) condition)
+               (error (condition) condition)))))
+    (let ((outside (caught nil)))
+      (is (typep outside 'w:sequence-violation)
+          "outside a sequence the request is refused, not sent")
+      (when (typep outside 'w:sequence-violation)
+        ;; The wrapper reports the generated request it stands for, which is
+        ;; the aliased request under its protocol name.
+        (is (string= "RIVER-LAYER-SHELL-OUTPUT-V1.SET-DEFAULT"
+                     (symbol-name (w:sequence-violation-request outside))))
+        (is (eq :manage (w:sequence-violation-required outside)))
+        (is (null (w:sequence-violation-actual outside)))))
+    (let ((in-render (caught :render)))
+      (is (typep in-render 'w:sequence-violation)
+          "a render sequence does not permit window-management state")
+      (when (typep in-render 'w:sequence-violation)
+        (is (eq :render (w:sequence-violation-actual in-render)))))))
+
+(defun %protocol-interface-name (text interface-hit)
+  "The name attribute of the <interface> tag at INTERFACE-HIT."
+  (let ((start (+ interface-hit (length "<interface name=\""))))
+    (subseq text start (position #\" text :start start))))
+
+(defun %stated-manage-only-requests (file)
+  "Every request in FILE whose description says it may only be sent in a
+manage sequence, as <INTERFACE>.<REQUEST> wrapper symbol names."
+  (let* ((text (with-open-file (in file :external-format :utf-8)
+                 (let ((string (make-string (file-length in))))
+                   (read-sequence string in)
+                   string)))
+         (out '()))
+    (loop for hit = (search "<request name=\"" text)
+          then (search "<request name=\"" text :start2 (1+ hit))
+          while hit
+          do (let* ((start (+ hit (length "<request name=\"")))
+                    (name (subseq text start (position #\" text :start start)))
+                    (tag-end (position #\> text :start start))
+                    (close (search "</request>" text :start2 tag-end))
+                    (body (subseq text tag-end close))
+                    (interface-hit (search "<interface name=\"" text :end2 hit :from-end t)))
+               (when (and interface-hit
+                          ;; The XML wraps its prose across lines, so compare
+                          ;; with all whitespace removed.
+                          (search "mayonlybemadeaspartofamanagesequence"
+                                  (remove-if (lambda (char) (member char '(#\Space #\Newline #\Tab #\Return)))
+                                             body)))
+                 (push (format nil "~a.~a"
+                               (string-upcase
+                                (substitute #\- #\_
+                                            (%protocol-interface-name text interface-hit)))
+                               (string-upcase (substitute #\- #\_ name)))
+                       out))))
+    out))
+
+(test every-layer-shell-request-stated-manage-only-is-classified-so
+  "The other half of the same rule: the protocol's own words are read, so the
+next request in a layer shell interface that says it modifies window management
+state has to be in the manage-only table.  Before #317 this test fails on
+RIVER-LAYER-SHELL-OUTPUT-V1.SET-DEFAULT, which the protocol text at
+river-layer-shell-v1.xml:121-122 classifies and the table omitted."
+  (let* ((directory (merge-pathnames "src/protocol/"
+                                     (asdf:system-source-directory "latticewm")))
+         (files (directory (merge-pathnames "river-layer-shell*.xml" directory))))
+    (is (not (null files)) "the vendored layer shell protocol is found")
+    (dolist (file files)
+      (let ((requests (%stated-manage-only-requests file)))
+        (is (not (null requests))
+            "~a states at least one manage-only request" (file-namestring file))
+        (dolist (name requests)
+          (is (eq :manage (w:request-sequence-class
+                           (find-symbol name '#:latticewm/wire)))
+              "~a is stated manage-only in ~a" name (file-namestring file)))))))

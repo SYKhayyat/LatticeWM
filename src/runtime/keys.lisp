@@ -17,7 +17,7 @@ user did.  It was nevertheless invisible: GUARDED turned it into a log line on
 a stderr nobody reads, so Super+q refused to close a window seven times in a
 row and the screen said nothing at all.
 
-Twenty-nine requests are manage-sequence-only and every command runs outside a
+Thirty requests are manage-sequence-only and every command runs outside a
 sequence, so this is a mistake that can be made again.  The echo area is where
 this program tells you things; a violation belongs there."
   `(handler-bind ((w:sequence-violation

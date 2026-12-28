@@ -70,7 +70,13 @@
     "RIVER-TOUCH-GESTURE-V1.SET-DIRECTION"
     "RIVER-TOUCH-GESTURE-V1.SET-EDGE"
     "RIVER-TOUCH-GESTURE-V1.SET-THRESHOLD-MOTION"
-    "RIVER-TOUCH-GESTURE-V1.SET-THRESHOLD-SCALE")
+    "RIVER-TOUCH-GESTURE-V1.SET-THRESHOLD-SCALE"
+    ;; river_layer_shell_output_v1 (#317).  The protocol states it in as many
+    ;; words: set_default "modifies window management state and may only be
+    ;; made as part of a manage sequence".  Without the entry the wrapper was
+    ;; :ANY, so a key-bound command or extension callback calling it marshalled
+    ;; outside a sequence and river answered with sequence_order -- fatal.
+    "RIVER-LAYER-SHELL-OUTPUT-V1.SET-DEFAULT")
   "Requests that modify window-management state and are manage-sequence only.
 
 Transcribed from river-window-management-v1.xml's own classification.  If the
