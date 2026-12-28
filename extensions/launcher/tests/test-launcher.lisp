@@ -167,6 +167,42 @@ one in the middle of a word, and consecutive letters beat scattered ones."
                              :test #'string=) :action))
         (is (equal '("runme") (first spawned)))))))
 
+(test spawn-argv-goes-through-the-command-seam
+  "A launcher action launches through RUN-COMMAND, so command wrappers --
+projects' directory binding and auto-respawn's recorder -- see it (#330)."
+  (with-launcher
+    (let ((seen '()))
+      (let ((p:*command-wrappers*
+             (list (lambda (command arguments thunk)
+                     (declare (ignore thunk))
+                     (push (list (p:command-name command) arguments) seen)))))
+        (l:define-source "probe"
+          (lambda ()
+            (list (l:a-record "probe" "probe"
+                              (lambda () (l:spawn-argv '("foot")))))))
+        (is (equal "probe" (l:run-entry (l:entry-by-title "probe"))))
+        (is (equal '(("spawn" ("foot"))) seen)
+            "the action reached SPAWN through the wrapper chain")))))
+
+(test launcher-captures-the-spawn-directory-for-the-prompt-callback
+  "The prompt callback runs after the command returned, so the spawn directory
+in force when LAUNCHER opened is captured and bound again for the action
+(#330)."
+  (with-launcher
+    (let ((captured :unset)
+          (directory (uiop:ensure-directory-pathname
+                      (t*:fresh-temporary-directory "lp-project"))))
+      (l:define-action "probe-dir" "record the directory"
+        (lambda () (setf captured r:*spawn-directory*)))
+      (let ((r:*spawn-directory* directory))
+        (is-true (p:run-command "launcher")))
+      (is-true r::*prompt* "the launcher prompt is open")
+      ;; The command has returned, so the wrapper's binding is gone; the
+      ;; callback is delivered later with no project in force.
+      (r::end-prompt "probe-dir")
+      (is (equal directory captured)
+          "the callback restored the directory captured at prompt time"))))
+
 ;;; =============================================================== actions
 
 (test actions-are-records-run-through-run-entry
